@@ -4,6 +4,13 @@
 # (a ring of HEARD_MAX lines, with their time; in a --goods world also what you made, used and bought, and a seller
 # who had none, goods_table.gd's words). Everything in it came to this body: the views, the events and the
 # words the server sent it. The data half is plain functions over those, so tests/test_journal.gd runs headless.
+# Aorangi Wave B (03-client-ux-spec.md §2.3, §2.4; PD3): the Promises tab opens on your word as a ledger, the
+# tallies of your own kept, late, broken and made-good promises (and the word kept and broken to you), then the
+# households' signs (view.standing, E156), a line a household as the engine words it: never a tier, a score or a
+# count of anyone's regard. A fourth tab, Household, is the day-book: an entry a village day, newest first, headed by
+# that day's dawn card as it was said, then the day's facts (chronicle.gd's row: made, sold, the purse's change,
+# promises kept and broken, the tasks done, what was said of you) and its chapters' beats; away from the plaza, the
+# chest's last reading leads it.
 extends Control
 
 const Art := preload("res://scripts/art.gd")
@@ -11,9 +18,13 @@ const Look := preload("res://scripts/game_look.gd")
 const Words := preload("res://scripts/inhabit_ui.gd")
 const Promises := preload("res://scripts/promise_list.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
+const Chronicle := preload("res://scripts/chronicle.gd")
+const NoticeBoard := preload("res://scripts/notice_board.gd")
 
-const TABS := ["promises", "people", "log"]
-const TAB_NAME := {"promises": "Promises", "people": "People Met", "log": "Heard Log"}
+const TABS := ["promises", "people", "log", "household"]
+const TAB_NAME := {"promises": "Promises", "people": "People Met", "log": "Heard Log", "household": "Household"}
+const WORD_KINDS := {"kept": "kept", "missed": "late", "breach": "broken", "mended": "mended"}  # your promise events
+const HEARD_A_DAY := 2   # the day-book's heard lines a day at most
 const HEARD_MAX := 200
 const TALK := ["said", "reply", "talk"]
 
@@ -169,6 +180,125 @@ func log_rows(per_day: int) -> Array:
 			Words.clock(int(x[0]), per_day).split(", ")[1], x[1]])
 
 
+static func word_tally(evs: Array, me_id: int) -> Dictionary:
+	## Your word as a ledger (03 §2.3), from the engine's own promise events, each once: your `kept`, `missed` (late),
+	## `breach` (broken) and `mended` (made good), where you are the actor; and owed to you, the `kept` and `breach`
+	## where you were the one promised (`to`). {kept, late, broken, mended, owed_kept, owed_broken}.
+	var t := {"kept": 0, "late": 0, "broken": 0, "mended": 0, "owed_kept": 0, "owed_broken": 0}
+	if me_id < 0:
+		return t
+	var seen := {}
+	for e in evs:
+		if not e is Dictionary or not WORD_KINDS.has(str(e.get("kind", ""))):
+			continue
+		if typeof(e.get("id")) in [TYPE_INT, TYPE_FLOAT]:
+			if seen.has(int(e["id"])):
+				continue
+			seen[int(e["id"])] = true
+		var kind := str(e["kind"])
+		var d = e.get("data")
+		var actor := int(e["actor"]) if typeof(e.get("actor")) in [TYPE_INT, TYPE_FLOAT] else -1
+		var to := int(d["to"]) if d is Dictionary and typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] else -1
+		if actor == me_id:
+			t[WORD_KINDS[kind]] += 1
+		elif to == me_id and kind in ["kept", "breach"]:
+			t["owed_kept" if kind == "kept" else "owed_broken"] += 1
+	return t
+
+
+static func tally_lines(t: Dictionary) -> Array:
+	## The Promises tab's header strips: "Your word: 4 kept · 1 late · 0 broken · 1 made good" once your word was kept,
+	## late, broken or made good anywhere, and "Owed to you: 2 kept · 1 broken" once anyone's word to you came to either.
+	## Counts of your own promise events only: no tier, no score, no bar (PD3).
+	var out := []
+	var k := int(t.get("kept", 0))
+	var l := int(t.get("late", 0))
+	var b := int(t.get("broken", 0))
+	var m := int(t.get("mended", 0))
+	if k + l + b + m > 0:
+		out.append("Your word: %d kept · %d late · %d broken · %d made good" % [k, l, b, m])
+	var ok := int(t.get("owed_kept", 0))
+	var ob := int(t.get("owed_broken", 0))
+	if ok + ob > 0:
+		out.append("Owed to you: %d kept · %d broken" % [ok, ob])
+	return out
+
+
+static func sign_lines(signs: Array, names: Dictionary = {}, evs: Array = [], me_id: int = -1, pd: int = Chronicle.DAY) -> Array:
+	## The households' signs (view.standing.signs, E156; PD3), a line a household, the newest first: its latest sign
+	## (by tick, then event) worded via Chronicle.sign_line (explicit `line` if present, else Engine 156's real shape
+	## {event, tick, kind, word, with, family}), after the house: "The Mika house: You kept your word to Deanba
+	## (Day 5, 07:40)." Only a sign's own fields are read: never standing's tier, its cloud or its counts.
+	var ev_by_id := {}
+	for e in evs:
+		if e is Dictionary and e.get("id") != null:
+			ev_by_id[int(e["id"])] = e
+	var latest := {}
+	for s in signs:
+		if not s is Dictionary:
+			continue
+		var line := Chronicle.sign_line(s, names, ev_by_id, me_id, pd, true)
+		if line == "":
+			continue
+		var fam = s.get("family")
+		var house := Chronicle.sign_house(s, names)
+		var key := ("f%d" % int(fam)) if typeof(fam) in [TYPE_INT, TYPE_FLOAT] else "h" + house
+		if key == "h":
+			continue
+		var at := [int(s["tick"]) if typeof(s.get("tick")) in [TYPE_INT, TYPE_FLOAT] else -1,
+				int(s["event"]) if typeof(s.get("event")) in [TYPE_INT, TYPE_FLOAT] else -1]
+		if not latest.has(key) or at > latest[key][0]:
+			latest[key] = [at, house, line]
+	var rows := latest.values()
+	rows.sort_custom(func(a, b): return a[0] > b[0])
+	var out := []
+	for r in rows:
+		var house := str(r[1])
+		var line := str(r[2])
+		out.append(("%s: %s" % [house.left(1).to_upper() + house.substr(1), line]) if house != "" else line)
+	return out
+
+
+static func household_lines(rows: Array, cards: Dictionary, reading: String = "", chapters: Array = [], tbl = null) -> Array:
+	## The Household tab's day-book (03 §2.4), BBCode lines, an entry a village day, newest first: "Day 3" in bold,
+	## that day's dawn card as it was said (dawn_card.cards), the day's facts (chronicle.day_line), what was said of
+	## you (HEARD_A_DAY at most) and its chapters' beats. `rows` and `chapters` are chronicle.build's; `reading`, the
+	## chest's last reading away from the plaza (notice_board.reading_line), leads the page. Facts only: no forecast,
+	## no need. [] with nothing to write.
+	var muted := Look.PARCHMENT_MUTED.to_html(false)
+	var esc := func(x) -> String: return str(x).replace("[", "[lb]")
+	var out := []
+	if reading != "":
+		out.append("[color=#%s]%s[/color]" % [muted, esc.call(reading)])
+	var days := rows.duplicate()
+	days.reverse()
+	for r in days:
+		var d := int(r["day"])
+		var entry := []
+		var card = cards.get(d)
+		if card is Array:
+			for l in card:
+				entry.append("[i][color=#%s]%s[/color][/i]" % [muted, esc.call(l.get("text", "") if l is Dictionary else l)])
+		var facts := Chronicle.day_line(r, tbl)
+		if facts != "":
+			entry.append(esc.call(facts.left(1).to_upper() + facts.substr(1)))
+		var heard: Array = r.get("heard", [])
+		for h in heard.slice(maxi(0, heard.size() - HEARD_A_DAY)):
+			entry.append("Heard: %s" % esc.call(h["line"]))
+		for c in chapters:
+			if int(c["day"]) != d:
+				continue
+			for b in c["beats"]:
+				entry.append("[color=#%s]%s[/color]  %s" % [muted, str(c["label"]), esc.call(b["line"])])
+		if entry.is_empty():
+			continue
+		if not out.is_empty():
+			out.append("")
+		out.append("[b]Day %d[/b]" % (d + 1))
+		out.append_array(entry)
+	return out
+
+
 # ---------------------------------------------------------------- the page
 
 func build() -> void:
@@ -290,9 +420,14 @@ func _refresh() -> void:
 	var key := ""
 	var wn = ctl.get("_welcome_n")
 	var wel: int = int(wn) if wn != null else 0
+	var sg = ctl.get("signs_seen")
+	var signs: Array = sg if sg is Array else []
 	match tab:
 		"promises":
-			key = JSON.stringify([tab, wel, now, ctl.promises.size(), ctl.promises_at])
+			key = JSON.stringify([tab, wel, now, ctl.promises.size(), ctl.promises_at, ctl.client.seen_events.size(), signs.size(), ctl.names.size()])
+		"household":
+			var dw = ctl.get("dawn")
+			key = JSON.stringify([tab, wel, now, ctl.client.seen_events.size(), dw.cards.size() if dw != null else 0, ctl.get("chest_read")])
 		"log":
 			key = JSON.stringify([tab, heard_log.size(), heard_log.back() if not heard_log.is_empty() else ""])
 		_:
@@ -307,9 +442,26 @@ func _refresh() -> void:
 	var me_id := int(ctl.client.me.get("id", -1))
 	match tab:
 		"promises":
+			var head := tally_lines(word_tally(ctl.client.seen_events, me_id))
+			var told := sign_lines(signs, ctl.names, ctl.client.seen_events, me_id, ctl.client.ticks_per_day())
+			var top := ""
+			if not head.is_empty() or not told.is_empty():
+				top = "\n".join(head.map(func(l): return "[b]%s[/b]" % l) + told.map(func(l): return "[color=#%s]%s[/color]" % [
+						Look.PARCHMENT_MUTED.to_html(false), str(l).replace("[", "[lb]")])) + "\n\n"
 			var lines := Promises.lines(ctl.promises, me_id, ctl.names, now)
-			_body.text = "\n".join(lines.map(func(l): return Look.ink(str(l)))) if not lines.is_empty() else \
-					"[color=#%s]No promises stand between you and anyone. A deal on credit, a promise to meet: they are written here.[/color]" % Look.PARCHMENT_MUTED.to_html(false)
+			_body.text = top + ("\n".join(lines.map(func(l): return Look.ink(str(l)))) if not lines.is_empty() else \
+					"[color=#%s]No promises stand between you and anyone. A deal on credit, a promise to meet: they are written here.[/color]" % Look.PARCHMENT_MUTED.to_html(false))
+		"household":
+			var ch: Dictionary = ctl.chronicle_now() if ctl.has_method("chronicle_now") else {}
+			var dw = ctl.get("dawn")
+			var reading := ""
+			var cr = ctl.get("chest_read")
+			if cr is Dictionary and not cr.is_empty() and NoticeBoard.civic_of(ctl.client.view).is_empty():
+				reading = NoticeBoard.reading_line(int(cr["chest"]), int(cr["tick"]), ctl.client.ticks_per_day())
+			var lines := household_lines(ch.get("day_rows", []), dw.cards if dw != null else {}, reading, ch.get("chapters", []),
+					ctl.get("goods_tbl"))
+			_body.text = "\n".join(lines) if not lines.is_empty() else \
+					"[color=#%s]Your days are written here, one a day: what you made and sold, your purse, the promises kept and broken.[/color]" % Look.PARCHMENT_MUTED.to_html(false)
 		"log":
 			var rows := log_rows(ctl.client.ticks_per_day())
 			_body.text = "\n".join(rows) if not rows.is_empty() else \

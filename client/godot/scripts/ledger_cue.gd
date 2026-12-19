@@ -1,7 +1,9 @@
 # P2 words-only ledger cues: quiet, plate-less confirmations when a line or act creates, updates or settles a
 # promise or gift on the ledger. Reads the engine's own contract, deal and receipt events (`contract`, `kept`,
 # `breach`, `mended`, `missed`, `deal`, and give/settle/ask receipts — including Engine 98 typed-act receipts,
-# which arrive as the body's own `agree`, `decline`, `give_food`, `give_coin` and `settle` receipts).
+# which arrive as the body's own `agree`, `decline`, `give_food`, `give_coin` and `settle` receipts), and the village
+# chest's own two (Aorangi Wave B, 03-client-ux-spec.md §2.2): the midnight `tithe` the body paid in, neutral, and the
+# `alms` the chest paid toward its food, good.
 # Pure functions so tests/test_ledger_cue.gd runs headless with no server.
 extends RefCounted
 
@@ -75,6 +77,16 @@ static func from_event(e: Dictionary, me_id: int, names: Dictionary, kinds: Dict
 	var actor := int(e["actor"]) if e.get("actor") != null else -1
 	var mine := actor == me_id
 	match kind:
+		"tithe":  # the midnight tithe off your purse (actor: who paid)
+			var coin := int(d.get("coin", 0)) if typeof(d.get("coin")) in [TYPE_INT, TYPE_FLOAT] else 0
+			if not mine or coin <= 0:
+				return {}
+			return _cue("Paid %d coin to the village chest" % coin, "muted", -1)
+		"alms":  # the chest's coin toward a meal you couldn't pay for whole (actor: who it fed)
+			var coin := int(d.get("coin", 0)) if typeof(d.get("coin")) in [TYPE_INT, TYPE_FLOAT] else 0
+			if not mine or coin <= 0:
+				return {}
+			return _cue("The chest paid %d coin toward your food" % coin, "good", -1)
 		"contract":
 			var parties = d.get("parties", [])
 			if not (parties is Array and parties.any(func(p): return int(p) == me_id)):

@@ -7,7 +7,9 @@
 # someone who asked; a household's first sign; a promise made; kin recovered; a granary draw; a trade) with its
 # words, at most five turning points by rank then tick then id, each citing a real event; the chapters and their
 # beats; the open threads (owed each way, a broken word, sick kin, the winter gap); the rows' counts and what was
-# heard; the same chronicle from the same events in any order and with repeats; and every word in the font's glyphs.
+# heard; the same chronicle from the same events in any order and with repeats; coin paid ahead for food bought by
+# hand (buy x hands), its hand-back and a debt paid never counted as aid; a day row in words; and every word in the
+# font's glyphs.
 extends SceneTree
 
 const Chron := preload("res://scripts/chronicle.gd")
@@ -291,6 +293,23 @@ func _test_ranks() -> void:
 	check(lines_of(day3["open_threads"]) == ["You owe Ande Moss 4 coin by noon on Day 3.", "Ande Moss owes you 1 food by dusk on Day 3.",
 			"Ismi Anan is sick.", "Winter in 2 days · neighbours lay in 6 food on harvest day · you hold 2."],
 			"Day 4's open threads: %s" % [lines_of(day3["open_threads"])])
+	# real Engine 156 sign shape (no `line`, no `house`): worded from kind, with, names, and event dict
+	var r_evs := [
+		ev(600, PD + 20, "receipt", ME, {"action": "give_food", "ok": true, "why": "gave", "to": 1, "food": 2}),
+		ev(601, PD + 25, "receipt", 2, {"action": "give_coin", "ok": true, "why": "gave", "to": ME, "coin": 5}),
+	]
+	var r_signs := [
+		{"event": 600, "tick": PD + 20, "kind": "give_food", "word": "well", "with": 1, "family": 6},
+		{"event": 601, "tick": PD + 25, "kind": "give_coin", "word": "well", "with": 2, "family": 2},
+	]
+	var r_ctx := {"family": FAMILY, "me": {"id": ME, "role": "farmer"}, "signs": r_signs, "sick_kin": [], "food": 2}
+	var r_ranked := Chron.ranked_events(r_evs, ME, NAMES, tbl, r_ctx, 0, 2 * PD, PD)
+	check(r_ranked.map(func(x): return [int(x["event"]), str(x["kind"]), str(x["line"])]) == [
+		[600, "sign", "You gave Ari 2 food."],
+		[601, "sign", "Ande gave you 5 coin."],
+	], "real E156 sign chronicle lines: %s" % [r_ranked])
+	for x in r_ranked:
+		check(not "A first sign from a household" in str(x["line"]), "chronicle fell back on real sign: %s" % [x])
 	var mine_broken := [ev(500, 10, "contract", ME, {"parties": [ME, 1], "clauses": [{"by": ME, "to": 1, "kind": "hand", "what": {"food": 2}, "due": 72, "state": "open"}]}),
 			ev(501, 73, "breach", ME, {"contract": 500, "clause": 0, "to": 1, "owed": {"food": 2}})]
 	var mb := Chron.build(mine_broken, ME, 0, 100, NAMES, ROLES, null)
@@ -325,6 +344,50 @@ func _test_ranks() -> void:
 	var ghost := Chron.build([], ME, 0, 100, NAMES, ROLES, null, {}, PD, {},
 			{"signs": [{"family": 2, "house": "the Moss house", "word": "well", "event": 99999, "tick": 20}]})
 	check(ghost["turning_points"].is_empty(), "ghost sign citing absent event dropped: %s" % [ghost["turning_points"]])
+	# buy x hands as the engine runs it (sim_talk: the buyer's coin handed first, then the seller's quote and the sale):
+	# coin paid ahead is a purchase, not aid, though the seller asked the buyer for food that same day; whether the
+	# quote (sell_to, its `gift`) or only the deal (its `paid`, citing the gift) reached the client
+	var hands := [ev(610, 40, "ask", 1, {"action": "ask_food", "to": ME}),
+			ev(611, 45, "receipt", ME, {"action": "give_coin", "ok": true, "why": "gave", "to": 1, "coin": 3}),
+			ev(612, 46, "ask", 1, {"action": "sell_to", "to": ME, "price": 5, "paid": 3, "gift": 611})]
+	var sale := ev(613, 47, "deal", 1, {"move": "wants_to_buy_food", "from": 1, "to": ME, "food": 1, "coin": 2, "paid": 3, "ok": true})
+	sale["parents"] = [612, 611]
+	hands.append(sale)
+	var hc := Chron.build(hands, ME, 0, 100, NAMES, ROLES, null)
+	check(lines_of(hc["turning_points"]) == ["You bought 1 food from Ari Tane for 5 coin."] and int(hc["turning_points"][0]["event"]) == 613,
+			"coin paid ahead for food, after an ask for food that day: %s" % [lines_of(hc["turning_points"])])
+	var cited := [hands[0], hands[1], sale]
+	check(lines_of(Chron.build(cited, ME, 0, 100, NAMES, ROLES, null)["turning_points"]) == ["You bought 1 food from Ari Tane for 5 coin."],
+			"coin paid ahead, the deal alone citing it: %s" % [lines_of(Chron.build(cited, ME, 0, 100, NAMES, ROLES, null)["turning_points"])])
+	# ...and the seller's hand-back of it where the line bought nothing (Talk._buy_back: a give citing the buyer's gift)
+	var handed := ev(633, 46, "receipt", ME, {"action": "give_coin", "ok": true, "why": "gave", "to": 2, "coin": 3})
+	handed["parents"] = [632, 631]
+	var back := [ev(630, 40, "ask", 2, {"action": "ask_food", "to": ME}),
+			ev(631, 45, "receipt", 2, {"action": "give_coin", "ok": true, "why": "gave", "to": ME, "coin": 3}),
+			ev(632, 46, "mind_answer", ME, {"answer": "no"}), handed]
+	check(Chron.build(back, ME, 0, 100, NAMES, ROLES, null)["turning_points"].is_empty(),
+			"a gift handed back counted as aid: %s" % [Chron.build(back, ME, 0, 100, NAMES, ROLES, null)["turning_points"]])
+	# a debt paid ("paid", toward a promise) to someone who asked for food that day isn't aid either; a gift beside it is
+	var debt := [ev(640, 60, "ask", 2, {"action": "ask_food", "to": ME}),
+			ev(641, 62, "receipt", ME, {"action": "give_food", "ok": true, "why": "paid", "to": 2, "food": 2, "toward": [600, 0], "pays": 2}),
+			ev(642, 63, "receipt", ME, {"action": "give_coin", "ok": true, "why": "paid", "to": 2, "coin": 4, "toward": [601, 0], "pays": 4})]
+	check(Chron.build(debt, ME, 0, 100, NAMES, ROLES, null)["turning_points"].is_empty(),
+			"a debt paid counted as aid: %s" % [Chron.build(debt, ME, 0, 100, NAMES, ROLES, null)["turning_points"]])
+	var mixed := hands + debt + [ev(643, 64, "receipt", ME, {"action": "give_coin", "ok": true, "why": "gave", "to": 2, "coin": 2})]
+	var mc := Chron.build(mixed, ME, 0, 100, NAMES, ROLES, null)
+	check(lines_of(mc["turning_points"]) == ["You gave Ande Moss 2 coin when they asked.", "You bought 1 food from Ari Tane for 5 coin."]
+			and mc["turning_points"].map(func(x): return int(x["event"])) == [643, 613],
+			"a gift beside a purchase and a debt paid: %s" % [lines_of(mc["turning_points"])])
+	# a day row in words, facts only (the recap's and the day-book's)
+	check(say(Chron.day_line({"made": {"food": 3}, "sold": {"food": 2}, "coin_delta": 6, "kept": 1, "broken": 1, "tasks_n": 2}))
+			== "made 3 food · sold 2 food · coin +6 · 1 promise kept · 1 broken · 2 tasks done", "a day's line")
+	check(say(Chron.day_line({"made": {}, "sold": {}, "coin_delta": -3, "kept": 2, "broken": 0, "tasks_n": 1})) == "coin −3 · 2 promises kept · 1 task done",
+			"a day's line, the purse down: %s" % Chron.day_line({"made": {}, "sold": {}, "coin_delta": -3, "kept": 2, "broken": 0, "tasks_n": 1}))
+	check(Chron.day_line({"made": {}, "sold": {}, "coin_delta": null, "kept": 0, "broken": 0, "tasks_n": 0}) == "" and Chron.day_line({"coin_delta": 0}) == ""
+			and Chron.day_line({}) == "", "a day with nothing in it has a line")
+	var dl := say(Chron.day_line(day1["day_rows"][0], tbl))
+	check(day1["day_rows"].size() == 1 and dl.begins_with("made 4 food and 2 axes · sold 6 food") and dl.ends_with(" · 1 promise kept · 1 broken")
+			and not "coin" in dl, "Day 2's row in words (no purse read, no coin said): %s" % dl)
 
 
 func _test_glyphs() -> void:

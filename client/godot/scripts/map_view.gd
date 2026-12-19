@@ -1224,6 +1224,7 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	var st := Game.status_parts(v, client.me, client.ticks_per_day())
 	var need := Words.needs(v, player.goods_tbl)
 	var due := VillageMap.due_line(player.promises, int(client.me.get("id", -1)), player.names, int(v.get("tick", 0)))
+	var alm: Array = player.almanac_rows()  # Aorangi Wave B (03 §2.1): the season's clause, the tithe at midnight; [] in E155
 	Art.day = int(v.get("tick", 0)) / maxi(1, client.ticks_per_day())  # slice C's crops ripen with the world's day
 	var day: bool = float(st["hour"]) >= 6.0 and float(st["hour"]) < 19.0
 	var counts := [["icon_food", "food", int(st["food"])], ["icon_coin", "coin", int(st["coin"])]]
@@ -1236,7 +1237,9 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	var w := maxf(name_w + 16.0 + 18.0 + Look.width(st["clock"], Look.FS_SMALL + 1), row2)
 	for extra in [st["note"], need, due]:
 		w = maxf(w, Look.width(extra, Look.FS_SMALL))
-	var rows := 2 + int(st["note"] != "") + int(need != "") + int(due != "")
+	for r in alm:
+		w = maxf(w, Look.width(str(r[0]), Look.FS_SMALL))
+	var rows := 2 + int(st["note"] != "") + int(need != "") + int(due != "") + alm.size()
 	var box := Rect2(Vector2(12, 12.0 if str(ui["status"].text) == "" else 38.0), Vector2(w + 28.0, 14.0 + rows * 24.0 + 6.0))
 	Look.plate(self, box)
 	_hud_bottom = box.end.y
@@ -1267,6 +1270,9 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	if due != "":
 		y += 24.0
 		Look.text(self, Vector2(x, y - 1.0), due, Look.FS_SMALL, Look.WARM)
+	for r in alm:
+		y += 24.0
+		Look.text(self, Vector2(x, y - 1.0), str(r[0]), Look.FS_SMALL, r[1])
 	# Whoever asked you for something: their ask and the two keys that answer it, top centre, its edge breathing.
 	var ask := Game.ask_prompt(v)
 	if ask.is_empty():

@@ -116,8 +116,8 @@ static func goods_line(e: Dictionary, me: Dictionary, names: Dictionary, kinds :
 
 static func goods_sign(e: Dictionary, me: Dictionary) -> int:
 	## §1.5 #1: which way a change goods_line words went for you: -1 when it only took from you (the tithe, a meal,
-	## a household's coin toward a good, what you gave, handed or put down, what your answer gave away, a theft
-	## from you), else 1 (something came to you, or a trade: something for something).
+	## a household's coin toward a good, what you gave, handed or put down, what your answer gave away, a good your
+	## kin asked of you, a theft from you), else 1 (something came to you, or a trade: something for something).
 	var me_id := int(me.get("id", -1))
 	var d: Dictionary = e.get("data", {})
 	var mine: bool = e.get("actor") != null and int(e["actor"]) == me_id
@@ -132,7 +132,8 @@ static func goods_sign(e: Dictionary, me: Dictionary) -> int:
 			var why := str(d.get("why", ""))
 			if mine:
 				return -1 if action in ["give", "give_food", "give_coin", "hand", "drop"] else 1
-			if why == "stolen" or (action in ASKS_OF_YOU and why in ["gave", "kin gave food"]):
+			if why == "stolen" or (action in ASKS_OF_YOU and why in ["gave", "kin gave food"]) \
+					or (action == "kin_good" and why == "supplied"):  # kin asked you for a good: it left your hands
 				return -1
 	return 1
 
@@ -453,6 +454,8 @@ static func _receipt(e: Dictionary, d: Dictionary, mine: bool, a: String, me: Di
 			line = "%s gave you %d coin" % [a, int(d["coin"])]
 		if str(d.get("action", "")) == "give_food" and why == "gave" and int(d.get("food", 1)) > 1:
 			line = "%s gave you %d food" % [a, int(d["food"])]
+		if str(d.get("action", "")) == "kin_good":
+			line = "%s got supplies from you" % a if why == "supplied" else "%s asked you for supplies" % a
 		# C2 (62's AI playtest): a gift to you is no ask, and nothing of yours answered it. Its "gave" read as an
 		# ask's answer: "Ankade Sasa gave you food: you didn't answer, so your habits did: you gave them 1 food."
 		var ask := str(d.get("action", "")) in ASKS_OF_YOU

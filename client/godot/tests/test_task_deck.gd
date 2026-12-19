@@ -4,11 +4,13 @@
 # (never by the backlog it arrived with), the "Completed:" line and task_completed, the slot moving on after the
 # hold, the header's count and collapse, a row's click asking for a waypoint; its place on screen clear of
 # check_frame.py's regions at two sizes, its words fitting the rows at 7:1 and 4.5:1 on the plate (through the
-# completion flash), no Control in it that takes the keys, and no trouble with no parent or a CanvasLayer.
+# completion flash), no Control in it that takes the keys, and no trouble with no parent or a CanvasLayer. Wave B
+# (03 §2.5): the stakes line over the tasks, at its longest still ending above MAX_BOTTOM with a toast under it.
 extends SceneTree
 
 const Deck := preload("res://scripts/task_deck.gd")
 const Look := preload("res://scripts/game_look.gd")
+const Almanac := preload("res://scripts/almanac.gd")
 const PER_DAY := 144
 const FIELDS := ["detail", "done", "id", "progress", "slot", "target", "title"]
 const NAMES := {3: "Roellen Kaorri", 5: "Nebane Kaorri", 6: "Saro Talenba", 7: "Tariel Talenba", 8: "Mianro Talenba",
@@ -548,6 +550,57 @@ func _test_layout() -> void:
 		all.append(d)
 		check(all.size() > 10 and all.all(func(c): return c.focus_mode == Control.FOCUS_NONE), "a Control in the deck takes the keys")
 		check(d.find_children("*", "BaseButton", true, false).size() == 1, "the deck's buttons")
+		# Wave B (03 §2.5): the stakes line, the village's custom as winter nears at its longest, over the tasks and in
+		# the foot's stead: the deck still ends above MAX_BOTTOM (and clear of check_frame's regions); a completion's
+		# toast takes the stakes line's room at its height (the rows stay put, the card no taller), then the line is
+		# back; 4.5:1 on the plate, the toast's green too; never a key-taker or a button
+		var toast_l := d.find_child("Toast", true, false) as Control
+		var sl := d.find_child("StakesLine", true, false) as Label
+		check(sl != null and not sl.visible and d.stakes_line() == "", "%s: a stakes line before any was set" % size)
+		var stake := Almanac.custom_line(100, 100, 2)
+		check(stake == "Winter in 2 days · neighbours lay in 100 food on harvest day · you hold 100", "the longest stake: %s" % stake)
+		d.set_stakes(stake)
+		await process_frame
+		await process_frame
+		r = d.get_global_rect()
+		check(sl.visible and sl.text == stake and d.stakes_line() == stake and not toast_l.visible, "%s: the stakes line in the foot's stead" % size)
+		check(r.end.y <= Deck.MAX_BOTTOM and absf(r.size.x - 276.0) <= 1.0, "%s: the deck with its stakes line: %s" % [size, r])
+		var sr: Rect2 = sl.get_global_rect()
+		var row0: Rect2 = (d.find_child("Task0", true, false) as Control).get_global_rect()
+		check(r.encloses(sr) and sr.end.y <= row0.position.y and sl.get_line_count() <= 2,
+				"%s: the stakes line %s (%d lines) in the deck %s" % [size, sr, sl.get_line_count(), r])
+		check(Look.contrast(sl.get_theme_color("font_color"), plate) >= 4.5, "the stakes line's contrast")
+		var kept := ev(502, 70, "kept", 5, {"contract": 500, "clause": 0, "to": 0, "gives": {"coin": 6}})
+		var busy_later := snap("farmer", {"tick": 70, "place": "field", "activity": "work", "work": {"source": 3, "progress": 1, "of": 4, "kind": "plot"},
+				"asks": [{"from": 6, "name": "Saro Talenba", "action": "give_food", "until": 90, "says": "Could you spare a loaf of bread for my family tonight?"}]},
+				[owed, part])
+		d.update_from_snap(busy_later, 0, [kept])
+		await process_frame
+		await process_frame
+		var rt: Rect2 = d.get_global_rect()
+		check(completed.size() == 1 and sl.visible and sl.text == "Completed: Collect 4 coin from Nebane" and foot() == sl.text and not toast_l.visible,
+				"%s: a completion's toast in the stakes line's room: %s / %s" % [size, sl.text, completed])
+		check(rt.end.y <= Deck.MAX_BOTTOM and is_equal_approx(sl.get_global_rect().size.y, sr.size.y)
+				and is_equal_approx((d.find_child("Task0", true, false) as Control).get_global_rect().position.y, row0.position.y),
+				"%s: the toast moved the rows or ran the deck to %s (stakes %s, then %s)" % [size, rt, sr, sl.get_global_rect()])
+		check(Look.contrast(sl.get_theme_color("font_color"), plate) >= 4.5 and sl.get_theme_color("font_color") == Look.GOOD, "the toast's green")
+		for region in [Rect2(24, 24, 176, 60), Rect2(20, h - 46, 140, 30), Rect2(w - 330, h - 290, 316, 230)]:
+			check(not rt.intersects(region), "%s: the deck and its stakes line %s cover check_frame's %s" % [size, rt, region])
+		check(sl.focus_mode == Control.FOCUS_NONE and sl.mouse_filter == Control.MOUSE_FILTER_IGNORE
+				and d.find_children("*", "BaseButton", true, false).size() == 1, "%s: the stakes line takes the keys or the pointer" % size)
+		d.toggle_collapsed()
+		check(d.is_collapsed() and not sl.visible and not toast_l.visible, "%s: a collapsed deck's stakes line" % size)
+		d.toggle_collapsed()
+		check(sl.visible and not toast_l.visible, "%s: the stakes line back with the tasks" % size)
+		later(Deck.TOAST_S + 0.2)
+		await process_frame
+		check(sl.visible and sl.text == stake and sl.get_theme_color("font_color") == Look.WARM and is_equal_approx(sl.modulate.a, 1.0)
+				and sl.custom_minimum_size.y == 0.0 and not toast_l.visible and foot() == Deck.HINT, "%s: the stakes line after the toast: %s" % [size, sl.text])
+		d.set_stakes("")
+		check(not sl.visible and d.stakes_line() == "" and toast_l.visible and foot() == Deck.HINT, "%s: no stakes line, the hint back" % size)
+		d.set_stakes(stake)
+		d.reset()
+		check(d.stakes_line() == "" and not sl.visible and toast_l.visible, "%s: a reset kept the stakes line" % size)
 
 
 func _test_parents() -> void:

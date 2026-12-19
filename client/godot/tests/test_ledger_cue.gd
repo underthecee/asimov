@@ -1,7 +1,8 @@
 # Headless, no server:  godot --headless --path client/godot --script res://tests/test_ledger_cue.gd
 # P2 words-only ledger cues (ledger_cue.gd, convo_stage.gd): quiet confirmations when a line or act creates,
 # updates or settles a promise or gift (contract, missed, kept, mended, breach, deal, and give/yes-no/settle
-# receipts — including Engine 98 typed-act receipts). Pure functions over events and viewport rects.
+# receipts — including Engine 98 typed-act receipts — and the village chest's tithe and alms). Pure functions over
+# events and viewport rects.
 extends SceneTree
 
 const LedgerCue := preload("res://scripts/ledger_cue.gd")
@@ -163,6 +164,25 @@ func _init() -> void:
 	r = cue([offer_gift])
 	check(r.size() == 1 and r[0]["text"] == "Gave Ari 2 coin", "offer gift: " + str(r))
 
+	# 4b. The village chest's own (Aorangi Wave B, 03 §2.2; sim_economy): the midnight tithe your purse paid in, neutral,
+	# and the alms the chest paid toward your food, good; someone else's, or one of nothing, says nothing.
+	var tithe := {"id": 40, "tick": DAY, "kind": "tithe", "origin": "rule", "actor": 1, "data": {"coin": 7.0}, "parents": []}
+	r = cue([tithe])
+	check(r.size() == 1 and r[0]["text"] == "Paid 7 coin to the village chest" and r[0]["tone"] == "muted" and int(r[0]["who"]) == -1,
+			"tithe: " + str(r))
+	var alms := {"id": 41, "tick": DAY + 50, "kind": "alms", "origin": "rule", "actor": 1, "data": {"coin": 2, "chest": 40}, "parents": [39]}
+	r = cue([alms])
+	check(r.size() == 1 and r[0]["text"] == "The chest paid 2 coin toward your food" and r[0]["tone"] == "good" and int(r[0]["who"]) == -1,
+			"alms: " + str(r))
+	check(cue([tithe, alms]).map(func(x): return x["tone"]) == ["muted", "good"], "a tithe and alms in one batch")
+	check(cue([{"id": 42, "tick": DAY, "kind": "tithe", "actor": 4, "data": {"coin": 5}}]).is_empty()
+			and cue([{"id": 43, "tick": DAY + 50, "kind": "alms", "actor": 5, "data": {"coin": 1, "chest": 30}}]).is_empty(),
+			"someone else's tithe or alms gave a cue")
+	check(cue([{"id": 44, "tick": DAY, "kind": "tithe", "actor": 1, "data": {"coin": 0}}]).is_empty()
+			and cue([{"id": 45, "tick": DAY, "kind": "tithe", "actor": 1, "data": {}}]).is_empty()
+			and cue([{"id": 46, "tick": DAY, "kind": "alms", "actor": 1, "data": {"coin": "2"}}]).is_empty(), "a tithe or alms of nothing gave a cue")
+	check(LedgerCue.sound_for([tithe, alms], 1) == "", "the chest's cues rang a sound of their own (the purse's change sounds it)")
+
 	# 5. ConvoStage.ledger_receipts keeps give/yes-no receipts in thread and skips started + duplicate settle.
 	var conv_evs := [mended, settle_rcpt, g_started_coin, g_coin, agree, no_coin, other_rcpt]
 	var kept_rcpts := ConvoStage.ledger_receipts(conv_evs, 1, 4)
@@ -199,7 +219,7 @@ func _init() -> void:
 		check(drawable(str(x["text"])), "undrawable glyph in cue: " + str(x))
 
 	if bad.is_empty():
-		print("ledger cue: ok (%d cues; contracts, missed, kept, mended, breach, deals, receipts, layout)" % seen.size())
+		print("ledger cue: ok (%d cues; contracts, missed, kept, mended, breach, deals, receipts, the tithe and alms, layout)" % seen.size())
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

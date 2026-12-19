@@ -83,6 +83,70 @@ static func events_upto(evs: Array, hi: int) -> Array:
 
 # ---------------------------------------------------------------- what turned
 
+static func sign_house(s: Dictionary, names: Dictionary) -> String:
+	## Household label for a view.standing.signs entry: explicit `house` if present, else the surname of `with`
+	## ("the Mika house"), else "a household" if `family` is numeric.
+	var house := str(s.get("house", "")).strip_edges()
+	if house != "":
+		return house
+	var who_id := _int(s.get("with"))
+	if who_id >= 0:
+		var full := _full(names, who_id)
+		if full != "":
+			var parts := full.split(" ", false)
+			return ("the %s house" % parts[-1]) if parts.size() >= 2 else ("%s's house" % parts[0])
+	return "a household" if typeof(s.get("family")) in [TYPE_INT, TYPE_FLOAT] else ""
+
+
+static func sign_line(s: Dictionary, names: Dictionary = {}, ev_by_id: Dictionary = {}, me_id: int = -1, pd: int = DAY, with_when: bool = false) -> String:
+	## Plain-English wording for a view.standing.signs item: explicit `line` if present, else built from Engine 156's
+	## real shape {event, tick, kind, word, with, family} (never reading standing's tier, cloud, or counts).
+	var explicit := str(s.get("line", "")).strip_edges()
+	if explicit != "":
+		return explicit
+	var kind := str(s.get("kind", ""))
+	if kind == "":
+		return ""
+	var who_id := _int(s.get("with"))
+	var full := _full(names, who_id) if who_id >= 0 else ""
+	var who := _first(names, who_id) if full != "" else "someone"
+	var who_open := _first(names, who_id) if full != "" else "Someone"
+	var ev = ev_by_id.get(_int(s.get("event")))
+	var ev_actor := _int(ev.get("actor")) if ev is Dictionary else -1
+	var ev_data: Dictionary = ev.get("data") if (ev is Dictionary and ev.get("data") is Dictionary) else {}
+	var body := ""
+	match kind:
+		"kept":
+			body = "You kept your word to %s" % who
+		"breach":
+			body = "You broke your word to %s" % who
+		"mended":
+			body = "You made good your word to %s" % who
+		"give_food":
+			var n := maxi(1, _int(ev_data.get("food"), 1))
+			var what := "%d food" % n if n > 1 else "food"
+			if ev is Dictionary and me_id >= 0 and ev_actor == me_id:
+				body = "You gave %s %s" % [who, what]
+			elif ev is Dictionary and who_id >= 0 and ev_actor == who_id:
+				body = "%s gave you %s" % [who_open, what]
+			else:
+				body = "Food shared with %s" % who
+		"give_coin":
+			var c := _int(ev_data.get("coin"), 0)
+			var what := "%d coin" % c if c > 0 else "coin"
+			if ev is Dictionary and me_id >= 0 and ev_actor == me_id:
+				body = "You gave %s %s" % [who, what]
+			elif ev is Dictionary and who_id >= 0 and ev_actor == who_id:
+				body = "%s gave you %s" % [who_open, what]
+			else:
+				body = "Coin shared with %s" % who
+		_:
+			return ""
+	if with_when and typeof(s.get("tick")) in [TYPE_INT, TYPE_FLOAT]:
+		return "%s (%s)." % [body, when_words(int(s["tick"]), pd)]
+	return "%s." % body
+
+
 static func ranked_events(evs: Array, me_id: int, names: Dictionary, tbl, ctx: Dictionary, lo: int, hi: int, pd: int) -> Array:
 	## Every event of ticks [lo, hi] that RANKS counts, as {event, tick, when, kind, rank, line}, in (tick, id) order.
 	## `evs` in (tick, id) order (events_upto); earlier ones are read for what they explain (a promise's clauses, an
@@ -90,13 +154,14 @@ static func ranked_events(evs: Array, me_id: int, names: Dictionary, tbl, ctx: D
 	var kin := _kin(ctx, me_id)
 	var clauses := {}  # contract event id -> its clauses
 	var asked := {}    # someone in need -> the tick of their latest ask of you
-	var ev_ids := {}   # real event ids present in evs
+	var ev_ids := {}   # real event id -> event dict present in evs
+	var prepaid := _prepaid(evs)  # gift receipts of a "buy x hands" purchase (paid ahead, or handed back): not aid
 	var out := []
 	for e in evs:
 		var tick := _int(e.get("tick"), -1)
 		var eid := _int(e.get("id"))
 		if eid >= 0:
-			ev_ids[eid] = true
+			ev_ids[eid] = e
 		var kind := str(e.get("kind", ""))
 		var d: Dictionary = e.get("data") if e.get("data") is Dictionary else {}
 		var actor := _int(e.get("actor"))
@@ -123,7 +188,9 @@ static func ranked_events(evs: Array, me_id: int, names: Dictionary, tbl, ctx: D
 			var action := str(d.get("action", ""))
 			if actor != me_id and to == me_id and action in ASKS:
 				item = _item(e, "aid", "You gave %s food when they asked." % _who(names, actor), pd)
-			elif actor == me_id and action in GIFTS and asked.has(to) and Almanac.day_index(int(asked[to]), pd) == Almanac.day_index(tick, pd):
+			elif actor == me_id and action in GIFTS and asked.has(to) and Almanac.day_index(int(asked[to]), pd) == Almanac.day_index(tick, pd) \
+					and str(d.get("why", "")) != "paid" and not prepaid.has(eid):
+				# a debt paid ("paid", toward a promise), or coin paid ahead for food bought by hand (or handed back), isn't aid
 				var gave := {}
 				for k in ["food", "coin"]:
 					if _int(d.get(k), 0) > 0:
@@ -165,9 +232,10 @@ static func ranked_events(evs: Array, me_id: int, names: Dictionary, tbl, ctx: D
 				first[fam] = s
 	for fam in first:
 		var s: Dictionary = first[fam]
-		var line := str(s.get("line", "")).strip_edges()
+		var line := sign_line(s, names, ev_ids, me_id, pd, false)
 		if line == "":
-			line = "A first sign from %s: %s." % [str(s.get("house", "a household")), str(s.get("word", "noted"))]
+			var house := sign_house(s, names)
+			line = "A first sign from %s: %s." % [house if house != "" else "a household", str(s.get("word", "noted"))]
 		out.append({"event": _int(s["event"]), "tick": _int(s["tick"]), "when": when_words(_int(s["tick"]), pd),
 				"kind": "sign", "rank": RANKS["sign"], "line": line})
 	# one line an event: where a sign cites an event ranked already (a kept word, a gift asked for), the better rank
@@ -178,6 +246,37 @@ static func ranked_events(evs: Array, me_id: int, names: Dictionary, tbl, ctx: D
 			best[id] = x
 	out = best.values()
 	out.sort_custom(func(a, b): return [int(a["tick"]), int(a["event"])] < [int(b["tick"]), int(b["event"])])
+	return out
+
+
+static func _prepaid(evs: Array) -> Dictionary:
+	## The gift receipts of a "buy x hands" purchase (asiimov.sim_talk: the buyer's give_coin first, then the sale):
+	## coin paid ahead, which the seller's sell_to ask names as its gift or a deal that carries `paid` cites among its
+	## parents; and the seller's hand-back of it where the line bought nothing (Talk._buy_back: a give of the seller's
+	## that cites the buyer's gift to them).
+	var out := {}
+	var gifts := {}  # an ok gift receipt's id -> [giver, receiver]
+	for e in evs:
+		if not e is Dictionary:
+			continue
+		var d: Dictionary = e.get("data") if e.get("data") is Dictionary else {}
+		var parents: Array = e.get("parents") if e.get("parents") is Array else []
+		match str(e.get("kind", "")):
+			"ask":
+				if str(d.get("action", "")) == "sell_to" and _int(d.get("gift")) >= 0:
+					out[_int(d.get("gift"))] = true
+			"deal":
+				if _int(d.get("paid"), 0) > 0:
+					for p in parents:
+						if _int(p) >= 0:
+							out[_int(p)] = true
+			"receipt":
+				if bool(d.get("ok", false)) and str(d.get("action", "")) in GIFTS and _int(e.get("id")) >= 0:
+					var giver := _int(e.get("actor"))
+					var to := _int(d.get("to"))
+					if parents.any(func(p): return gifts.has(_int(p)) and gifts[_int(p)] == [to, giver]):
+						out[_int(e["id"])] = true  # handed back: their own coin, not a gift
+					gifts[_int(e["id"])] = [giver, to]
 	return out
 
 
@@ -440,6 +539,32 @@ static func day_rows(span: Array, me_id: int, names: Dictionary, lo: int, hi: in
 		row["heard"] = heard(evs, me_id, names, a, b)
 		rows.append(row)
 	return rows
+
+
+static func day_line(row: Dictionary, tbl = null) -> String:
+	## A day row (day_rows) in words, facts only, as the recap and the Journal's day-book say it: "made 3 food · sold 2
+	## axes · coin +6 · 1 promise kept · 1 broken · 2 tasks done". A part with nothing in it is left out, and so is the
+	## purse when no two readings bracket the day's change (coin_delta null); "" when the row holds none of these.
+	var parts := []
+	var made := side_words(row.get("made", {}), tbl)
+	if made != "":
+		parts.append("made " + made)
+	var sold := side_words(row.get("sold", {}), tbl)
+	if sold != "":
+		parts.append("sold " + sold)
+	var cd = row.get("coin_delta")
+	if typeof(cd) in [TYPE_INT, TYPE_FLOAT] and int(cd) != 0:
+		parts.append(("coin +%d" % int(cd)) if int(cd) > 0 else ("coin −%d" % -int(cd)))
+	var kept := _int(row.get("kept"), 0)
+	if kept > 0:
+		parts.append("%d %s kept" % [kept, "promise" if kept == 1 else "promises"])
+	var broken := _int(row.get("broken"), 0)
+	if broken > 0:
+		parts.append("%d broken" % broken)
+	var tasks := _int(row.get("tasks_n"), 0)
+	if tasks > 0:
+		parts.append("%d %s done" % [tasks, "task" if tasks == 1 else "tasks"])
+	return " · ".join(parts)
 
 
 static func _add(bag: Dictionary, k: String, n: int) -> void:

@@ -1,7 +1,9 @@
 # Headless, no server:  godot --headless --path client/godot --script res://tests/test_journal.gd
 # The pocket journal (journal_ui.gd; Lane 4 slice C): whom your body met awake and spoke with (by name, never by a
 # number), each event taken in once however often it comes, the heard log with its times and its cap, and the page:
-# its tabs open with their console line and none of its buttons takes the keys.
+# its tabs open with their console line and none of its buttons takes the keys. Aorangi Wave B (03 §2.3, §2.4; PD3):
+# the Promises tab's tallies of your word and the households' signs (never a tier word or a count), and the Household
+# tab's day-book.
 extends SceneTree
 
 const Journal := preload("res://scripts/journal_ui.gd")
@@ -73,7 +75,8 @@ func _init() -> void:
 	page.build()
 	root.add_child(page)
 	var buttons: Array = page.find_children("*", "BaseButton", true, false)
-	check(buttons.size() == 4 and buttons.all(func(b): return b.focus_mode == Control.FOCUS_NONE), "a journal button takes the keys")
+	check(buttons.size() == Journal.TABS.size() + 1 and Journal.TABS.size() == 4
+			and buttons.all(func(b): return b.focus_mode == Control.FOCUS_NONE), "a journal button takes the keys")
 	check(not page.visible, "the journal opens by itself")
 	page.open_page("people")
 	check(page.visible and page.tab == "people", "J didn't open the people")
@@ -83,8 +86,101 @@ func _init() -> void:
 	check(page.visible and page.tab == "log", "Tab to the log")
 	page.open_page("nonsense")
 	check(page.tab == "log", "an unknown tab was opened")
+	page.open_page("household")
+	check(page.visible and page.tab == "household" and Journal.TAB_NAME["household"] == "Household", "the Household tab")
 	page.close_page()
 	page.free()
+
+	# Wave B (03 §2.3; PD3): your word as a ledger, the engine's own promise events, each once however often they come;
+	# owed to you apart (the kept and broken to you); someone else's word to someone else isn't yours
+	var wevs := [
+		{"id": 30, "tick": 100, "kind": "kept", "actor": 1, "data": {"to": 4, "contract": 20}},
+		{"id": 31, "tick": 101, "kind": "kept", "actor": 1, "data": {"to": 5, "contract": 21}},
+		{"id": 32, "tick": 102, "kind": "missed", "actor": 1, "data": {"to": 4, "contract": 22}},
+		{"id": 33, "tick": 103, "kind": "breach", "actor": 1, "data": {"to": 6, "contract": 23}},
+		{"id": 34, "tick": 104, "kind": "mended", "actor": 1, "data": {"to": 6, "contract": 23}},
+		{"id": 35, "tick": 105, "kind": "kept", "actor": 4, "data": {"to": 1, "contract": 24}},
+		{"id": 36, "tick": 106, "kind": "breach", "actor": 5, "data": {"to": 1, "contract": 25}},
+		{"id": 37, "tick": 106, "kind": "breach", "actor": 5, "data": {"to": 6, "contract": 26}},
+		{"id": 38, "tick": 107, "kind": "said", "actor": 1, "data": {"with": 4, "text": "kept"}},
+	]
+	var tally := Journal.word_tally(wevs + wevs, 1)
+	check(tally == {"kept": 2, "late": 1, "broken": 1, "mended": 1, "owed_kept": 1, "owed_broken": 1}, "your word's tally: %s" % [tally])
+	check(Journal.tally_lines(tally) == ["Your word: 2 kept · 1 late · 1 broken · 1 made good", "Owed to you: 1 kept · 1 broken"],
+			"the tallies: %s" % [Journal.tally_lines(tally)])
+	check(Journal.tally_lines(Journal.word_tally([], 1)).is_empty() and Journal.tally_lines(Journal.word_tally(wevs, -1)).is_empty(),
+			"a tally with no word given")
+	check(Journal.tally_lines(Journal.word_tally(wevs.slice(5, 7), 1)) == ["Owed to you: 1 kept · 1 broken"],
+			"only words owed to you: %s" % [Journal.tally_lines(Journal.word_tally(wevs.slice(5, 7), 1))])
+	# the households' signs (view.standing, E156): a line a household, its latest, the newest first, in the engine's
+	# words; never standing's tier, its cloud or its counts
+	var standing := {"tier": "trusted", "cloud": "warm", "households_other": 83, "spoken_of": 61, "signs": [
+		{"family": 2, "house": "the Mika house", "word": "kept", "event": 40, "tick": 150, "kind": "kept", "line": "You kept your word to Deanba (Day 2, 01:00)."},
+		{"family": 2, "house": "the Mika house", "word": "late", "event": 44, "tick": 170, "kind": "missed", "line": "You were late with Deanba's food (Day 2, 03:20)."},
+		{"family": 3, "house": "the Sala house", "word": "noted", "event": 42, "tick": 160, "kind": "gift", "line": "You gave Tavi food when asked (Day 2, 02:30)."},
+		{"family": 5, "house": "the Oro house", "word": "noted", "event": 46, "tick": 172, "line": "  "},
+		"not a sign"]}
+	var told := Journal.sign_lines(standing["signs"])
+	check(told == ["The Mika house: You were late with Deanba's food (Day 2, 03:20).", "The Sala house: You gave Tavi food when asked (Day 2, 02:30)."],
+			"the signs: %s" % [told])
+	for l in told + Journal.tally_lines(tally):
+		for w in ["trusted", "warm", "83", "61", "tier", "standing"]:
+			check(not w in str(l).to_lower(), "a Promises line says %s: %s" % [w, l])
+	# real Engine 156 shape (no `line`, no `house`): worded from kind, with, tick, names, and matching events
+	var rnames := {6: "Deanba Mika", 7: "Tavi Sala", 8: "Ari Oran", 9: "Kalu Tane", 10: "Bo Vero"}
+	var revs := [
+		{"id": 60, "tick": 150, "kind": "kept", "actor": 1, "data": {"to": 6}},
+		{"id": 61, "tick": 155, "kind": "breach", "actor": 1, "data": {"to": 6}},
+		{"id": 62, "tick": 160, "kind": "mended", "actor": 1, "data": {"to": 6}},
+		{"id": 63, "tick": 165, "kind": "receipt", "actor": 1, "data": {"action": "give_food", "ok": true, "why": "gave", "to": 7, "food": 2}},
+		{"id": 64, "tick": 170, "kind": "receipt", "actor": 8, "data": {"action": "give_food", "ok": true, "why": "gave", "to": 1, "food": 1}},
+		{"id": 65, "tick": 175, "kind": "receipt", "actor": 1, "data": {"action": "give_coin", "ok": true, "why": "gave", "to": 9, "coin": 4}},
+		{"id": 66, "tick": 180, "kind": "receipt", "actor": 10, "data": {"action": "give_coin", "ok": true, "why": "gave", "to": 1, "coin": 3}},
+	]
+	var rsigns := [
+		{"event": 60, "tick": 150, "kind": "kept", "word": "well", "with": 6, "family": 2},
+		{"event": 61, "tick": 155, "kind": "breach", "word": "ill", "with": 6, "family": 2},
+		{"event": 62, "tick": 160, "kind": "mended", "word": "well", "with": 6, "family": 2},
+		{"event": 63, "tick": 165, "kind": "give_food", "word": "well", "with": 7, "family": 3},
+		{"event": 64, "tick": 170, "kind": "give_food", "word": "well", "with": 8, "family": 4},
+		{"event": 65, "tick": 175, "kind": "give_coin", "word": "well", "with": 9, "family": 5},
+		{"event": 66, "tick": 180, "kind": "give_coin", "word": "well", "with": 10, "family": 6},
+	]
+	var rtold := Journal.sign_lines(rsigns, rnames, revs, 1, 144)
+	check(rtold == [
+		"The Vero house: Bo gave you 3 coin (Day 2, 06:00).",
+		"The Tane house: You gave Kalu 4 coin (Day 2, 05:10).",
+		"The Oran house: Ari gave you food (Day 2, 04:20).",
+		"The Sala house: You gave Tavi 2 food (Day 2, 03:30).",
+		"The Mika house: You made good your word to Deanba (Day 2, 02:40).",
+	], "real E156 signs: %s" % [rtold])
+	var kept_only := Journal.sign_lines([rsigns[0], rsigns[1]], rnames, revs, 1, 144)
+	check(kept_only == ["The Mika house: You broke your word to Deanba (Day 2, 01:50)."], "real breach sign: %s" % [kept_only])
+	check(Journal.sign_lines([rsigns[0]], rnames, revs, 1, 144) == ["The Mika house: You kept your word to Deanba (Day 2, 01:00)."], "real kept sign")
+	for l in rtold:
+		for w in ["trusted", "warm", "83", "61", "tier", "standing"]:
+			check(not w in str(l).to_lower(), "a real sign line says %s: %s" % [w, l])
+	# the Household tab's day-book (03 §2.4): an entry a day, newest first, headed by that day's dawn card, then its
+	# facts, at most HEARD_A_DAY of what was said of you (the latest) and its beats; the chest's reading leads it
+	var drows := [
+		{"day": 0, "made": {"food": 3}, "sold": {}, "coin_delta": 4, "kept": 1, "broken": 0, "tasks_n": 0, "heard": []},
+		{"day": 1, "made": {}, "sold": {"food": 2}, "coin_delta": -2, "kept": 0, "broken": 1, "tasks_n": 2,
+				"heard": [{"event": 50, "tick": 150, "line": "Ari said “one”"}, {"event": 51, "tick": 151, "line": "Bo said “two”"},
+						{"event": 52, "tick": 152, "line": "Cal said “[b]three”"}]},
+		{"day": 2, "made": {}, "sold": {}, "coin_delta": null, "kept": 0, "broken": 0, "tasks_n": 0, "heard": []},
+	]
+	var cards := {1: [{"key": "tithe", "text": "The tithe took 3 coin at midnight."}, {"key": "due", "text": "Due today: 2 food to Ari."}]}
+	var chs := [{"day": 1, "label": "Morning", "beats": [{"event": 33, "line": "You broke your word to Cal."}]}]
+	var hl := Journal.household_lines(drows, cards, "Chest 41 coin · read Day 1, 08:00", chs)
+	var plain := hl.map(func(l): return _plain(str(l)))
+	check(plain == ["Chest 41 coin · read Day 1, 08:00", "", "Day 2", "The tithe took 3 coin at midnight.", "Due today: 2 food to Ari.",
+			"Sold 2 food · coin −2 · 1 broken · 2 tasks done", "Heard: Bo said “two”", "Heard: Cal said “[b]three”",
+			"Morning  You broke your word to Cal.", "", "Day 1", "Made 3 food · coin +4 · 1 promise kept"], "the day-book: %s" % [plain])
+	check("[lb]b]three" in str(hl[7]) and str(hl[2]) == "[b]Day 2[/b]" and str(hl[3]).begins_with("[i]"), "the day-book's markup: %s" % [hl.slice(0, 8)])
+	var bare := Journal.household_lines(drows, {})
+	check(bare.size() == 7 and _plain(str(bare[0])) == "Day 2" and _plain(str(bare[1])).begins_with("Sold 2 food"),
+			"the day-book with no reading or card starts on its latest day with something in it: %s" % [bare])
+	check(Journal.household_lines([], {}).is_empty() and Journal.household_lines([drows[2]], {}).is_empty(), "a day-book of empty days")
 
 	# economy-1 step 3a: a price that moved goes in the log once, in plain words; the first view only sets them
 	var gt = GoodsTable.from_welcome({"world": {"goods": [{"id": "wood", "label": "wood", "plural": "wood", "price": 1},
@@ -109,8 +205,16 @@ func _init() -> void:
 	none.free()
 
 	if bad.is_empty():
-		print("journal: ok (met awake, by name; each event once; the heard log's times and cap; the tabs; no button takes the keys)")
+		print("journal: ok (met awake, by name; each event once; the heard log's times and cap; the tabs; no button takes the keys;"
+				+ " your word's tallies, the households' signs without a tier or a count, the day-book newest first)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
 	quit(0 if bad.is_empty() else 1)
+
+
+static func _plain(bb: String) -> String:
+	## A BBCode line's words: its tags out, an escaped "[lb]" back to "[".
+	var re := RegEx.new()
+	re.compile("\\[(/?)(b|i|color(=#[0-9a-f]+)?)\\]")
+	return re.sub(bb, "", true).replace("[lb]", "[")

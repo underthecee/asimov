@@ -125,6 +125,21 @@ func _init() -> void:
 	check(acts == ["give_food", "give_coin", "settle", "offer", "buy_food", "work"], "with a deal the E list holds %s" % [acts])
 	check(Game.items(view, 4, names, 4)[3]["label"] == "Offer Ari Kaor a deal", "the deal's entry doesn't name them")
 	check(not Game.items(view, 4, names, 9).map(func(x): return x["action"]).has("offer"), "a deal is offered to someone the server doesn't list")
+	# Wave B (03 §2.2): at the plaza's chest the notice board joins the place's picks: after a person's, ahead of the
+	# rest (so it keeps to the list's nine), once
+	var boarded := Game.with_board(Game.items(view, 4, names, 4))
+	check(boarded.map(func(x): return x["action"]) == ["give_food", "give_coin", "settle", "offer", "notice_board", "buy_food", "work"]
+			and boarded[4]["label"] == "Read the notice board" and int(boarded[4]["target"]) == -1, "the board on the E list: %s" % [boarded.map(func(x): return x["action"])])
+	check(Game.with_board(boarded) == boarded, "the board twice on the E list")
+	check(Game.with_board([]).map(func(x): return x["action"]) == ["notice_board"]
+			and Game.with_board(Game.items(view, -1, names)).map(func(x): return x["action"]) == ["notice_board", "buy_food", "work"],
+			"the board with nobody near: %s" % [Game.with_board(Game.items(view, -1, names)).map(func(x): return x["action"])])
+	var full := []
+	for i in 9:
+		full.append({"label": "Give %d" % i, "action": "give_food", "target": 4} if i < 5 else {"label": "Do %d" % i, "action": "work", "target": -1})
+	var full_b := Game.with_board(full)
+	check(full_b.size() == 9 and full_b[5]["action"] == "notice_board" and full_b[8]["label"] == "Do 7", "the board on a full list: %s" % [full_b.map(func(x): return x["label"])])
+	check(Game.with_board(full.slice(0, 5)).map(func(x): return x["action"])[-1] == "notice_board", "the board after a person's picks only")
 	# the terms, a pick at a time. No promises held: buy and sell only, hand to hand, and no time to pick
 	var dv := {"tick": 60, "food": 2, "coin": 7, "food_price": 3}
 	var dm := Game.deal_menu({"to": 4}, dv, false, "Ari Kaor")

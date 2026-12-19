@@ -19,6 +19,7 @@ signal status_changed(msg: Dictionary)
 signal failed(reason: String)
 signal events_received(evs: Array)  # an "events" frame (the welcome's backlog, in chunks), once its events are in seen_events
 signal heard(msg: Dictionary)  # inhabitant: words spoken near it (readable-world E2), after the tick
+signal sent(what: String)  # inhabitant: the player's own "act" or "step" (a walk) just went out (the dawn card fades at it)
 
 var model := WorldModel.new()
 var ws := WebSocketPeer.new()
@@ -201,6 +202,7 @@ func act(action: String, target: int = -1, place: String = "", text: String = ""
 		args["want"] = args.get("want", {})
 		args["later"] = later
 	_send({"type": "intent", "id": id, "verb": "act", "args": args, "seen_tick": view_tick})
+	sent.emit("act")
 	return id
 
 
@@ -215,6 +217,7 @@ func walk(tile: Vector2i) -> String:
 	walks[id] = tile
 	_send({"type": "intent", "id": id, "verb": "act", "args": {"action": "walk", "to": [tile.x, tile.y]},
 			"seen_tick": view_tick})
+	sent.emit("step")
 	return id
 
 

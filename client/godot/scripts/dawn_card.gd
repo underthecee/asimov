@@ -245,6 +245,17 @@ func arrive(day: int) -> void:
 	_arrival_day = day
 
 
+func reset() -> void:
+	## Another session (a second welcome, another body): no card up, none said, no arrival marked yet.
+	close_now()
+	cards = {}
+	_done = {}
+	_arrival_day = -1
+	_day = -1
+	_lines = []
+	_ask_up = false
+
+
 func take_view(v: Dictionary, per_day: int = DAY) -> int:
 	## Each view as it comes: the day to build a card for when this is the first awake view of a day that began after
 	## the arrival, else -1. A day slept through gets its card at the first view awake; a day never gets two. A view
@@ -291,6 +302,7 @@ func show_day(day: int, lines: Array) -> bool:
 func set_ask_up(up: bool) -> void:
 	## An ask banner went up or down. While one is up the card waits, unseen (one up already steps aside and keeps
 	## what time it had left, at least BACK_MIN_S); when the ask goes, the card comes back. One fading goes on fading.
+	## (ctl_inhabitant holds it the same way while a page sits over its slot: the goods stall's, the notice board's.)
 	_ask_up = up
 	if up and _state == "open":
 		_left = maxf(BACK_MIN_S, _left - (_now() - _shown_at))
