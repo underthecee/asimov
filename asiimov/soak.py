@@ -35,6 +35,13 @@ from .sim import ENGINE_VERSION, TICKS_PER_DAY, Sim
 KEEP = 50
 
 
+def max_rss_mb() -> int:
+    """This process's peak resident memory so far, in MiB. getrusage's ru_maxrss is in bytes on macOS and in KiB on
+    Linux (the E156 R0 gate read a macOS soak's "378864" as KiB: it was about 370 MiB)."""
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return rss // (1024 * 1024) if sys.platform == "darwin" else rss // 1024
+
+
 def health(sim) -> dict:
     ag = sim.state["agents"]
     return {"hunger_mean": sum(a["needs"]["hunger"] for a in ag) // len(ag),
@@ -68,7 +75,7 @@ def soak(out: str, seed: int, agents: int, days: int, mind_kind: str = "stub", p
             res["per_day"].append({"day": tick // TICKS_PER_DAY, "wall_s": round(time.monotonic() - day_t, 2),
                                    "events": len(sim.events) - n0,
                                    "snapshot_kb": os.path.getsize(snap) // 1024 if os.path.exists(snap) else None,
-                                   "max_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
+                                   "max_rss_mb": max_rss_mb(),
                                    **health(sim)})
             print(json.dumps(res["per_day"][-1]), flush=True)
         run.finish()

@@ -10,11 +10,21 @@ torn last line (a world still running, or a kill) is skipped.
 Sections: the session overview (each possess to its release, with the wall time from the runner's inhabit to
 leave), timing (act received->applied, tick wall time, the click on a line said to its reply), the moments of
 each session in order, the could-nots (refused acts in the world, intents the runner refused, engine errors,
-and the narrator's dropped and fallback lines, which are narration, not world), and the commands that turn the
-run into a playback pack and play it. --pack runs that first command too; if it fails, the digest is still
-written and the exit code is 3.
+and the narrator's dropped and fallback lines, which are narration, not world), honesty, civic and rest (below),
+and the commands that turn the run into a playback pack and play it. --pack runs that first command too; if it
+fails, the digest is still written and the exit code is 3.
 
-Standard library only, and nothing from `asiimov`: the digest reads any run without loading an engine.
+Honesty, civic and rest read the sessions' ticks only, and each part is left out, of the JSON too, when the run has
+none of it, so an older log's digest is as it was. Honesty: the player's lines that held nothing (`unheld`, by why,
+with the line said), the replies to them the engine guarded (`guard`), and the say-backs that closed with no promise
+(`sayback_closed`, by why). Civic (Engine 157): the watch paid from the chest (`produce` from "chest"), work done for
+another villager (`produce` with `for`), the granary's buys and meals (`store_in`, `store_out`), gifts to the chest
+(`chest_gift`), the chest's spending (`chest_spent`) and the market's commission. Rest (Wave F): the runner's night
+fast-forwards (runner.jsonl `rest`, on=1 to on=0), which set the pace only and are never world.
+
+Standard library only, and nothing from `asiimov`: the digest reads any run without loading an engine. A promise's
+reckoning (PRIVATE, on its breach and its mend) is never read into a digest; every other `why` (a missed delivery's,
+a line's that held nothing, a say-back's close, a granary meal's) is the world's own word, and is.
 """
 import argparse
 import json
@@ -28,6 +38,7 @@ SLOTS = {72: "noon", 108: "dusk"}  # asiimov.contracts.SLOTS: the ticks of a day
 TICKS_PER_DAY = 144                # asiimov.sim.TICKS_PER_DAY, when genesis doesn't say
 FIRST_DAY = 1                      # asiimov.claims.FIRST_DAY: days count from 1
 PRIVATE = ("why", "paid", "cost", "mend", "short", "back")  # a breach's (and a mend's) reckoning: never in a digest
+RECKONED = ("kept", "breach", "mended")  # the events PRIVATE is dropped from (kept carries none of it today)
 
 
 # ------------------------------------------------------------------ reading
@@ -113,6 +124,50 @@ def wall_words(s) -> str:
     return f"{s // 3600}h {s % 3600 // 60:02d}m {s % 60:02d}s" if s >= 3600 else f"{s // 60}m {s % 60:02d}s"
 
 
+def public(e: dict) -> dict:
+    """Event `e`'s data as the digest may read it: a promise's reckoning (PRIVATE) is dropped from its kept, breach
+    and mended events, and nothing else is."""
+    d = e.get("data") or {}
+    return {k: v for k, v in d.items() if k not in PRIVATE} if e.get("kind") in RECKONED else d
+
+
+def is_int(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def num(x) -> int:
+    """An amount the log names, or 0 where it names none (or something that isn't one)."""
+    return x if is_int(x) else 0
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def tally(xs) -> dict:
+    """How many of each, by name ("?" for none), in name order."""
+    out = {}
+    for x in xs:
+        k = "?" if x is None else str(x)
+        out[k] = out.get(k, 0) + 1
+    return dict(sorted(out.items()))
+
+
+def tally_words(t: dict) -> str:
+    return ", ".join(f"{k} {v}" for k, v in t.items())
+
+
+def payees(d: dict) -> list[tuple[int, int]]:
+    """Who a commission paid, and how much: its `to` ([[id, share], ...], Engine 157 K3), or a `payees` list of the
+    same pairs or of bare ids (a share of 0)."""
+    out, lists = [], [d.get(k) for k in ("to", "payees") if isinstance(d.get(k), list)]
+    for p in next((xs for xs in lists if xs), ()):
+        aid, share = (p[0], p[1] if len(p) > 1 else 0) if isinstance(p, (list, tuple)) and p else (p, 0)
+        if is_int(aid):
+            out.append((aid, num(share)))
+    return out
+
+
 class Digest:
     def __init__(self, run: dict, run_dir: str, agent: int | None = None, pack: str | None = None):
         self.run_dir, self.agent_filter, self.pack = run_dir, agent, pack
@@ -127,7 +182,7 @@ class Digest:
         self.by_id = {e["id"]: e for e in self.events}
 
     def name(self, aid) -> str:
-        a = self.agents.get(aid)
+        a = self.agents.get(aid) if is_int(aid) else None  # (an id of another shape, in an odd log, names nobody)
         return f"{a['name']} (#{aid})" if a else f"#{aid}"
 
     def who(self, aid, body) -> str:
@@ -254,7 +309,7 @@ class Digest:
         return out
 
     def _moment(self, e: dict, body: int) -> str | None:
-        k, d, actor = e["kind"], e.get("data") or {}, e.get("actor")
+        k, d, actor = e["kind"], public(e), e.get("actor")
         n = lambda aid: self.who(aid, body)
         if k == "possess" and d.get("agent", actor) == body:
             return f"took over {self.name(body)}"
@@ -271,6 +326,8 @@ class Digest:
                 bits.append(f"to {d['place']}")
             if d.get("thing") is not None:
                 bits.append(f"(thing #{d['thing']})")
+            if d.get("for") is not None:  # Engine 157 P1-1: work_at for another villager
+                bits.append(f"for {n(d['for'])}")
             if "give" in d or "want" in d:
                 bits.append(f"(give {side_words(d.get('give'))}, want {side_words(d.get('want'))})")
             if d.get("text"):
@@ -283,9 +340,17 @@ class Digest:
             out = f"{n(actor)} {verb}: {json.dumps(d.get('says', ''), ensure_ascii=False)}"
             if k == "reply" and d.get("gives"):
                 out += f" (gives {side_words(d['gives'])})"
+            if k == "reply" and d.get("guard"):  # Engine 156: a yes to a line that held nothing is never said
+                out += " (the engine's words, in place of a yes)" if d["guard"] == "accept" else f" (guard {d['guard']})"
             return out + (" (out of earshot)" if d.get("apart") else "")
         if k == "ask" and body in (d.get("with"), d.get("to")):
+            if d.get("action") == "sayback" and isinstance(d.get("question"), str):
+                return f"{n(actor)} asked you to confirm: {json.dumps(d['question'], ensure_ascii=False)}"
             return f"{n(actor)} asked you to {str(d.get('action', '?')).replace('_', ' ')}"
+        if k == "unheld" and actor == body:
+            return f"your line to {n(d.get('to'))} held nothing ({d.get('why', '?')})"
+        if k == "sayback_closed" and self._asked(e) == body:
+            return f"{n(actor)}'s say-back closed with no promise ({d.get('why', '?')})"
         if k == "offered" and body in (actor, d.get("with")):
             return f"{n(actor)} offered {n(d.get('with'))}: gives {side_words(d.get('gives'))}, " \
                    f"gets {side_words(d.get('gets'))}"
@@ -297,16 +362,44 @@ class Digest:
             clauses = "; ".join(self._clause(c) for c in d.get("clauses", ()))
             return f"promise #{e['id']} between {' and '.join(self.name(p) for p in d['parties'])}: {clauses}"
         if k in ("kept", "breach", "missed", "mended") and body in (actor, d.get("by"), d.get("to")):
-            d = {x: v for x, v in d.items() if x not in PRIVATE}
             by, to, c = n(d.get("by", actor)), n(d.get("to")), f"promise #{d.get('contract')}"
             if k == "kept":
                 return f"{by} kept {c}: handed {side_words(d.get('gives'))} to {to}"
             if k == "breach":
                 return f"{by} broke {c}: owed {to} {side_words(d.get('owed'))}"
-            if k == "missed":
-                when = f", next try {due_words(d['due'], self.tpd)}" if d.get("due") is not None else ""
+            if k == "missed":  # its why is the world's: it waited alone, the body was held, or the one owing was sick
+                when = f", next try {due_words(d['due'], self.tpd)}" if is_int(d.get("due")) else ""
+                why, keep = d.get("why"), "come for" if d.get("come") else "keep"
+                if why == "alone":
+                    return f"{by} waited with what {c} holds, and {to} didn't come: owed when the two next meet"
+                if why == "held":
+                    return f"{by} couldn't {keep} {c} while held{when}"
+                if why == "sick":
+                    return f"{by} was sick and couldn't {keep} {c}{when}"
+                if why is not None:
+                    return f"{by} couldn't {keep} {c} ({why}){when}"
                 return f"{by} couldn't find {to} to keep {c}{when}"
             return f"{by} made good on {c}: handed {side_words(d.get('gives'))} to {to}"
+        # Engine 157: the village chest and granary, as the body met them
+        if k == "produce" and d.get("from") == "chest" and actor == body:
+            return f"the village chest paid you {num(d.get('coin'))} coin for the watch"
+        if k == "produce" and d.get("for") is not None and body in (actor, d["for"]):
+            return f"{n(actor)} worked for {n(d['for'])}: {side_words(d)}"
+        if k == "chest_gift" and actor == body:
+            if d.get("food"):
+                return f"you gave {num(d['food'])} food to the village granary" + (
+                    f" (it holds {d['store']})" if is_int(d.get("store")) else "")
+            return f"you gave {num(d.get('coin'))} coin to the village chest" + (
+                f" (it holds {d['chest']})" if is_int(d.get("chest")) else "")
+        if k == "store_out" and actor == body:
+            if d.get("why") == "kin":
+                return "you ate a meal from the village granary"
+            return f"the village granary gave you {num(d.get('food'))} food ({d.get('why', '?')})"
+        if k == "commission":
+            share = sum(s for aid, s in payees(d) if aid == body)
+            if any(aid == body for aid, _ in payees(d)):
+                meals = num(d.get("meals"))
+                return f"you were paid {share} coin commission on {plural(meals, 'meal')} sold at the market"
         if k == "fire":
             f = self.families.get(d.get("family"))
             return f"fire at the {f['surname']} home (family {d.get('family')})" if f else f"fire (family {d.get('family')})"
@@ -319,6 +412,134 @@ class Digest:
         what = "comes to" if c.get("kind") == "come" else f"hands {side_words(c.get('what'))} to"
         when = due_words(c["due"], self.tpd) if c.get("due") is not None else "now"
         return f"{by} {what} {to} {when}" + (" (done)" if c.get("state") == "done" else "")
+
+    def _ask_of(self, e: dict) -> dict | None:
+        """The say-back ask a `sayback_closed` closes: the event it cites first (TwoWay._tw_finish), if an ask."""
+        ps = e.get("parents") or ()
+        q = self.by_id.get(ps[0]) if ps and is_int(ps[0]) else None
+        return q if q is not None and q.get("kind") == "ask" else None
+
+    def _asked(self, e: dict):
+        """Who a `sayback_closed`'s ask was put to: the player's body (its close names nobody)."""
+        q = self._ask_of(e)
+        return (q.get("data") or {}).get("to") if q is not None else None
+
+    # -------------------------------------------------------------- honesty, civic and rest
+    def _in_sessions(self, sessions: list[dict]):
+        """Each event in a session's ticks, once, with that session's body."""
+        seen = set()
+        for s in sessions:
+            for e in self.events:
+                if s["start_tick"] <= e["tick"] <= s["end_tick"] and e["id"] not in seen:
+                    seen.add(e["id"])
+                    yield e, s["agent"]
+
+    def honesty(self, sessions: list[dict]) -> dict | None:
+        """The body's lines that held nothing, with the line said; the replies to it the engine guarded; and the
+        say-backs put to it that closed with no promise. None when the sessions hold none of them."""
+        lines, guards, closed = [], [], []
+        for e, body in self._in_sessions(sessions):
+            k, d, at = e["kind"], public(e), {"tick": e["tick"], "clock": self.clock(e["tick"]), "event": e["id"]}
+            if k == "unheld" and e.get("actor") == body:
+                said = self.by_id.get(d.get("line")) if is_int(d.get("line")) else None
+                text = (said.get("data") or {}).get("text") if said is not None and said.get("kind") == "said" else None
+                lines.append({**at, "agent": body, "to": d.get("to"), "why": d.get("why"), "line": d.get("line"),
+                              **({"said": text} if isinstance(text, str) else {}),
+                              "text": f"to {self.name(d.get('to'))}, {d.get('why', '?')}"
+                                      + (f": {json.dumps(text, ensure_ascii=False)}" if isinstance(text, str) else "")})
+            elif k == "reply" and d.get("with") == body and d.get("guard"):
+                guards.append(d["guard"])
+            elif k == "sayback_closed" and self._asked(e) == body:
+                ask = self._ask_of(e)
+                q = (ask.get("data") or {}).get("question")
+                closed.append({**at, "agent": e.get("actor"), "to": body, "why": d.get("why"),
+                               "ask": ask["id"], **({"question": q} if isinstance(q, str) else {}),
+                               "text": f"{self.name(e.get('actor'))}"
+                                       + (f" asked {json.dumps(q, ensure_ascii=False)}" if isinstance(q, str) else "")
+                                       + f": {d.get('why', '?')}"})
+        if not (lines or guards or closed):
+            return None
+        return {"unheld": {"n": len(lines), "why": tally(x["why"] for x in lines), "lines": lines},
+                "guarded": {"n": len(guards), "guard": tally(guards)},
+                "sayback_closed": {"n": len(closed), "why": tally(x["why"] for x in closed), "closed": closed}}
+
+    def civic(self, sessions: list[dict]) -> dict | None:
+        """The village's chest and granary while the player was in the world (Engine 157). None when the sessions
+        hold none of it."""
+        c = {"watch_pay": {"n": 0, "coin": 0, "below_wage": 0}, "worked_for": {"n": 0, "food": 0, "coin": 0},
+             "granary_in": {"n": 0, "food": 0, "coin": 0}, "granary_out": {"n": 0, "food": 0, "why": []},
+             "chest_gifts": {"n": 0, "coin": 0, "food": 0}, "chest_spent": {"n": 0, "coin": 0, "for": []},
+             "commission": {"n": 0, "coin": 0, "meals": 0, "payees": set()}}
+
+        def add(part, **amounts):
+            c[part]["n"] += 1
+            for key, x in amounts.items():
+                c[part][key] += num(x)
+
+        for e, _ in self._in_sessions(sessions):
+            k, d = e["kind"], public(e)
+            if k == "produce" and d.get("from") == "chest":
+                add("watch_pay", coin=d.get("coin"))
+            elif k == "receipt" and d.get("action") == "watch" and d.get("ok") is False:
+                c["watch_pay"]["below_wage"] += 1  # the chest held less than the wage
+            elif k == "produce" and d.get("for") is not None:
+                add("worked_for", food=d.get("food"), coin=d.get("coin"))
+            elif k == "store_in":
+                add("granary_in", food=d.get("food"), coin=d.get("coin"))
+            elif k == "store_out":
+                add("granary_out", food=d.get("food"))
+                c["granary_out"]["why"].append(d.get("why"))
+            elif k == "chest_gift":
+                add("chest_gifts", coin=d.get("coin"), food=d.get("food"))
+            elif k == "chest_spent":
+                add("chest_spent", coin=d.get("coin"))
+                if d.get("for") is not None:
+                    c["chest_spent"]["for"].append(d["for"])
+            elif k == "commission":
+                add("commission", coin=d.get("coin"), meals=d.get("meals"))
+                c["commission"]["payees"].update(aid for aid, _ in payees(d))
+        if not any(part["n"] for part in c.values()):
+            return None
+        c["granary_out"]["why"] = tally(c["granary_out"]["why"])
+        c["chest_spent"]["for"] = tally(c["chest_spent"]["for"])
+        c["commission"]["payees"] = len(c["commission"]["payees"])
+        return c
+
+    def rest(self, sessions: list[dict]) -> dict | None:
+        """The runner's rests (Wave F night fast-forward: pace only, never world): each `rest` on=1 to the next on=0
+        in the sidecar, in the session whose ticks hold its start. One with no on=0 before the next on=1 or the end of
+        the sidecar has no end recorded (a world still resting, or a kill). None when the sessions hold none."""
+        rests, cur = [], None
+        for r in self.side:
+            if r.get("kind") != "rest" or r.get("on") not in (0, 1):
+                continue
+            if r["on"] == 1:
+                if cur is not None:
+                    rests.append((cur, None))
+                cur = r
+            elif cur is not None:
+                rests.append((cur, r))
+                cur = None
+        if cur is not None:
+            rests.append((cur, None))
+        out = []
+        for on, off in rests:
+            start, end = on.get("tick"), (off or {}).get("tick")
+            s = next((s for s in sessions if is_int(start) and s["start_tick"] <= start <= s["end_tick"]
+                      and on.get("agent") in (None, s["agent"])), None)
+            if s is None:
+                continue
+            walls = [x.get("wall") for x in (on, off or {})]
+            out.append({"agent": s["agent"], "start_tick": start, "start_clock": self.clock(start), "until": on.get("until"),
+                        "ended": off is not None, "end_tick": end, "end_clock": self.clock(end) if is_int(end) else None,
+                        "why": (off or {}).get("why"), "ticks": end - start if is_int(end) else None,
+                        "wall_s": round(walls[1] - walls[0], 3)
+                        if all(isinstance(w, (int, float)) and not isinstance(w, bool) for w in walls) else None})
+        if not out:
+            return None
+        return {"n": len(out), "ticks": sum(x["ticks"] for x in out if x["ticks"] is not None),
+                "why": tally(x["why"] for x in out if x["ended"]), "open": sum(1 for x in out if not x["ended"]),
+                "rests": out}
 
     # -------------------------------------------------------------- could-nots
     def could_nots(self, sessions: list[dict]) -> dict:
@@ -354,18 +575,80 @@ class Digest:
             sessions = [s for s in sessions if s["agent"] == self.agent_filter]
         for s in sessions:
             s["moments"] = self.moments(s)
-        return {"run_dir": self.run_dir,
-                "overview": {"engine": self.g.get("engine"), "seed": self.g.get("seed"), "agents": len(self.agents),
-                             "stakes": self.stakes, "mind": self.cfg.get("mind"), "model": self.cfg.get("model"),
-                             "agent_filter": self.agent_filter},
-                "sessions": sessions, "timing": timing, "could_nots": self.could_nots(sessions),
-                "commands": self.commands()}
+        out = {"run_dir": self.run_dir,
+               "overview": {"engine": self.g.get("engine"), "seed": self.g.get("seed"), "agents": len(self.agents),
+                            "stakes": self.stakes, "mind": self.cfg.get("mind"), "model": self.cfg.get("model"),
+                            "agent_filter": self.agent_filter},
+               "sessions": sessions, "timing": timing, "could_nots": self.could_nots(sessions)}
+        for key, part in (("honesty", self.honesty(sessions)), ("civic", self.civic(sessions)),
+                          ("rest", self.rest(sessions))):
+            if part is not None:  # an older log has none of it, and its digest is as it was
+                out[key] = part
+        out["commands"] = self.commands()
+        return out
 
 
 def _stat_line(label: str, s: dict) -> str:
     if not s or not s.get("n"):
         return f"- {label}: no data"
     return f"- {label}: p50 {s['p50']:.2f} s, p95 {s['p95']:.2f} s (n={s['n']})"
+
+
+def _counted(line: str, t: dict) -> str:
+    return line + (f" ({tally_words(t)})" if t else "")
+
+
+def honesty_civic_rest(d: dict) -> list[str]:
+    """The digest's honesty, civic and rest section: no lines at all for a run that has none of it."""
+    h, c, r = d.get("honesty"), d.get("civic"), d.get("rest")
+    if not (h or c or r):
+        return []
+    L = ["", "## Honesty, civic & rest"]
+    if h:
+        L += ["", "### Honesty", ""]
+        u, g, s = h["unheld"], h["guarded"], h["sayback_closed"]
+        if u["n"]:
+            L.append(_counted(f"- Lines that held nothing: {u['n']}", u["why"]))
+            L += [f"  - {x['clock']} {x['text']}" for x in u["lines"]]
+        if g["n"]:
+            L.append(_counted(f"- Replies the engine guarded: {g['n']}", g["guard"]))
+        if s["n"]:
+            L.append(_counted(f"- Say-backs closed with no promise: {s['n']}", s["why"]))
+            L += [f"  - {x['clock']} {x['text']}" for x in s["closed"]]
+    if c:
+        L += ["", "### Civic", ""]
+        w, f, gi, go = c["watch_pay"], c["worked_for"], c["granary_in"], c["granary_out"]
+        gifts, spent, com = c["chest_gifts"], c["chest_spent"], c["commission"]
+        if w["n"]:
+            L.append(f"- Watch pay from the village chest: {plural(w['n'], 'payment')}, {w['coin']} coin"
+                     + (f" ({w['below_wage']} below the wage: the chest ran low)" if w["below_wage"] else ""))
+        if f["n"]:
+            L.append(f"- Work done for another villager: {plural(f['n'], 'time')}, "
+                     + side_words({"food": f["food"], "coin": f["coin"]}))
+        if gi["n"]:
+            L.append(f"- Granary bought in: {gi['food']} food for {gi['coin']} coin ({plural(gi['n'], 'night')})")
+        if go["n"]:
+            L.append(_counted(f"- Granary handed out: {go['food']} food", go["why"]))
+        if gifts["n"]:
+            L.append(f"- Gifts to the village chest and granary: {gifts['n']} "
+                     f"({side_words({'coin': gifts['coin'], 'food': gifts['food']})})")
+        if spent["n"]:
+            L.append(_counted(f"- Chest spent: {spent['coin']} coin, {plural(spent['n'], 'time')}", spent["for"]))
+        if com["n"]:
+            L.append(f"- Market commission: {com['coin']} coin on {plural(com['meals'], 'meal')}, "
+                     f"{plural(com['n'], 'sale')}, to {plural(com['payees'], 'trader')}")
+    if r:
+        L += ["", "### Rest", ""]
+        L.append(_counted(f"- Rests: {r['n']}, {plural(r['ticks'], 'tick')} rested", r["why"])
+                 + (f", {r['open']} with no end recorded" if r["open"] else ""))
+        for x in r["rests"]:
+            if not x["ended"]:
+                L.append(f"  - {x['start_clock']} – no end recorded")
+                continue
+            span = f"{x['end_clock'] or '?'}: {plural(x['ticks'], 'tick') if x['ticks'] is not None else '? ticks'}"
+            L.append(f"  - {x['start_clock']} – {span}"
+                     + (f" in {wall_words(x['wall_s'])}" if x["wall_s"] is not None else "") + f", {x['why'] or '?'}")
+    return L
 
 
 def markdown(d: dict) -> str:
@@ -406,6 +689,7 @@ def markdown(d: dict) -> str:
     nr = c["narration"]
     L += ["", f"### {nr['label']}", "",
           f"- {nr['dropped']} dropped, {nr['fallback']} fallback, of {nr['records']} narrated exchanges"]
+    L += honesty_civic_rest(d)
     L += ["", "## Replay & clip", "", "```"]
     L += [d["commands"][0], "# desktop", d["commands"][1], "# web export", d["commands"][2], "```", ""]
     return "\n".join(L)
