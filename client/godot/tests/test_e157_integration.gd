@@ -285,10 +285,17 @@ func _pure() -> void:
 	check(not (stripped["offer"] as Dictionary).has("give_chest") and _same(stripped["offer"], {"offer": [3]}) and NoticeBoard.give_chips(stripped).is_empty()
 			and (pz["offer"] as Dictionary).has("give_chest") and Inhabitant.board_view(pz, true) == pz and not NoticeBoard.give_chips(pz).is_empty(),
 			"board_view: %s" % [stripped])
-	# a source that no walk would let you work (§3.6)
+	# a source that no walk would let you work (§3.6); own-trade full sources wait for the engine (side-worker displacement)
+	var src_tbl := WorkUI.from_welcome({"world": {"sources": SOURCES}})
 	check(Inhabitant.full_source_reason({}) == "" and Inhabitant.full_source_reason({"id": 1, "room": 2, "working": 2}) == "no room"
+			and Inhabitant.full_source_reason({"id": 1, "kind": "plot", "room": 2, "working": 2}, src_tbl, "crafter") == "no room"
+			and Inhabitant.full_source_reason({"id": 1, "kind": "plot", "room": 2, "working": 2}, src_tbl, "farmer") == ""
+			and Inhabitant.full_source_reason({"id": 1, "kind": "plot", "room": 2, "working": 2}, src_tbl, "") == ""
+			and Inhabitant.full_source_reason({"id": 1, "kind": "other", "room": 2, "working": 2}, src_tbl, "farmer") == ""
+			and Inhabitant.full_source_reason({"id": 1, "kind": "plot", "room": 2, "working": 2}, {}, "farmer") == ""
 			and Inhabitant.full_source_reason({"id": 1, "stock": 0, "room": 2, "working": 0}) == "nothing left"
 			and Inhabitant.full_source_reason({"id": 1, "stock": 0, "room": 1, "working": 1}) == "nothing left"
+			and Inhabitant.full_source_reason({"id": 1, "kind": "tree", "stock": 0, "room": 2, "working": 2}, src_tbl, "woodcutter") == "nothing left"
 			and Inhabitant.full_source_reason({"id": 1, "room": 2, "working": 1}) == "" and Inhabitant.full_source_reason({"id": 1}) == "",
 			"full_source_reason")
 	check(Inhabitant.works_at({"work": {"source": 1, "kind": "plot", "progress": 0, "of": 300}}, 1)
@@ -685,6 +692,30 @@ func _p2() -> void:
 			ctl._click(spots[31])
 			check(str(ctl.nav.goal.get("kind", "")) == "source" and int(ctl.nav.goal.get("id", -1)) == 31 and not _chat_has("it's full", c4),
 					"a click on the plot your work holds: goal %s, chat %s" % [ctl.nav.goal, ctl.chat_lines.slice(c4)])
+			# own-trade full plot: a farmer may displace an unheld side worker, so the click walks and lets the engine decide
+			ctl.nav.cancel()
+			ctl.client.me["role"] = "farmer"
+			_tick(day2 + 3, [], _view(w, day2 + 3, {"present": [], "sources": [full, free], "offer": {"work": []}}))
+			await process_frame
+			var c5: int = ctl.chat_lines.size()
+			ctl._click(spots[31])
+			check(str(ctl.nav.goal.get("kind", "")) == "source" and int(ctl.nav.goal.get("id", -1)) == 31 and not _chat_has("it's full", c5),
+					"a farmer's click on a full plot (§3.6): goal %s, chat %s" % [ctl.nav.goal, ctl.chat_lines.slice(c5)])
+			# own-trade empty tree: stock 0 is still refused at the click
+			ctl.nav.cancel()
+			var empty_tree := {"id": 33, "kind": "tree", "pos": [-5, 3], "stock": 0, "room": 2, "working": 2}
+			ctl.client.me["role"] = "woodcutter"
+			_tick(day2 + 4, [], _view(w, day2 + 4, {"present": [], "sources": [full, free, empty_tree], "offer": {"work": []}}))
+			for _i in 3:
+				await process_frame
+			var spots2: Dictionary = map.frame.get("sources", {})
+			check(spots2.has(33), "the empty tree wasn't drawn: %s" % [spots2])
+			if spots2.has(33):
+				var c6: int = ctl.chat_lines.size()
+				ctl._click(spots2[33])
+				check(ctl.nav.goal.is_empty() and _chat_has("Can't cut wood: it's empty, with nothing left to work.", c6),
+						"a woodcutter's click on an empty tree (§3.6): goal %s, chat %s" % [ctl.nav.goal, ctl.chat_lines.slice(c6)])
+			ctl.client.me["role"] = "crafter"
 		ctl.nav.cancel()
 	# §3.7: while the chat's plate shows, the place tags keep off it
 	for n in 5:  # a plate some lines tall, as a minute's play leaves it

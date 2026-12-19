@@ -3064,12 +3064,14 @@ func _click(at: Vector2) -> void:
 			var sid := int(p["id"])
 			var work_ids: Array = WorkUI.work_at_ids(client.view)
 			var src := _source_by_id(client.view, sid)
+			var full_why := full_source_reason(src, source_tbl, str(client.me.get("role", "")))
 			if work_ids.has(sid):
 				nav.cancel()
 				_start_source(sid)
-			elif full_source_reason(src) != "" and not works_at(client.view, sid):  # playtest §3.6: refused at the
-				# click, with no walk there first (never your own work's source, whose count holds you a tick after you step off)
-				_chat_note(WorkUI.refusal_line(src, source_tbl, full_source_reason(src)))
+			elif full_why != "" and not works_at(client.view, sid):  # playtest §3.6: refused at the
+				# click, with no walk there first (never your own work's source, whose count holds you a tick after you
+				# step off, nor your own trade's full one, where you may displace an unheld rule-based side worker)
+				_chat_note(WorkUI.refusal_line(src, source_tbl, full_why))
 			elif can_walk():
 				nav.set_goal(p)
 			else:
@@ -3112,15 +3114,22 @@ func _nav_arrived(got: Dictionary) -> void:
 			_chat_note("You lost them on the way.")
 
 
-static func full_source_reason(s: Dictionary) -> String:
+static func full_source_reason(s: Dictionary, table: Dictionary = {}, role: String = "") -> String:
 	## Playtest §3.6: why a source in sight can't be worked from any tile you walk to, by what the view shows now:
 	## "nothing left" (its stock is 0) or "no room" (all its room is worked), in work_ui.cant_reason's words and order.
+	## When `table` or `role` is passed, a full source returns "" for its own trade (where sim_work._source_available
+	## may let you displace an unheld rule-based side worker) or when the role or job is unknown.
 	## "" otherwise, where a walk up to it may still let you work it.
 	if s.is_empty():
 		return ""
 	if s.has("stock") and typeof(s.get("stock")) in [TYPE_INT, TYPE_FLOAT] and int(s["stock"]) <= 0:
 		return "nothing left"
 	if int(s.get("working", 0)) >= maxi(1, int(s.get("room", 1))):
+		if not table.is_empty() or role != "":
+			var row = table.get(str(s.get("kind", "")), {})
+			var job := str(row.get("job", "")) if row is Dictionary else ""
+			if role == "" or job == "" or job == role:
+				return ""
 		return "no room"
 	return ""
 

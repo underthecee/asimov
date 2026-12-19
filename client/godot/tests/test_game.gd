@@ -483,7 +483,11 @@ func _init() -> void:
 	check(Inhabitant.market_nudge({"stall": {}, "offer": {"sell_food": [5]}}, GoodsTable.from_welcome({"world": {"goods": [
 			{"id": "axe", "label": "axe", "plural": "axes", "price": 4}]}}), false, false) == "", "the market nudge without `count`")
 	check(not (Inhabitant.board_view({"offer": {"give_chest": []}}, false)["offer"] as Dictionary).has("give_chest"), "gift chips without `what`")
-	check(Inhabitant.full_source_reason({"room": 2, "working": 2}) == "no room" and Inhabitant.full_source_reason({"room": 2, "working": 1}) == "",
+	check(Inhabitant.full_source_reason({"room": 2, "working": 2}) == "no room"
+			and Inhabitant.full_source_reason({"kind": "plot", "room": 2, "working": 2}, {"plot": {"job": "farmer"}}, "crafter") == "no room"
+			and Inhabitant.full_source_reason({"kind": "plot", "room": 2, "working": 2}, {"plot": {"job": "farmer"}}, "farmer") == ""
+			and Inhabitant.full_source_reason({"kind": "tree", "stock": 0, "room": 2, "working": 2}, {"tree": {"job": "woodcutter"}}, "woodcutter") == "nothing left"
+			and Inhabitant.full_source_reason({"room": 2, "working": 1}) == "",
 			"a full source's reason (§3.6)")
 	check(Inhabitant.works_at({"work": {"source": 4, "progress": 0}}, 4) and not Inhabitant.works_at({"work": {"source": 4}}, 5)
 			and not Inhabitant.works_at({"work": "busy"}, 4) and not Inhabitant.works_at({}, 4), "your own work's source (§3.6)")
