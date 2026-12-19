@@ -303,15 +303,18 @@ class Work:
                 f" about every {every}; you live by selling it, at {self._good_price(row['good'])} coin each.")
 
     # ------------------------------------------------------------------ the player's act
-    def _do_work_at(self, a: dict, eid: int, action: str, target):
+    def _do_work_at(self, a: dict, eid: int, action: str, target, sid=None):
         """work_at: the player's body starts work at the source it names, whatever its trade, and works there (as
-        long as an activity's step lasts) while it stands beside it."""
-        sid = self.events[eid].data["source"]
+        long as an activity's step lasts) while it stands beside it. Engine 156 (P0-5): or the source `sid` its
+        `work` beside one means (Player._work_here); the receipt is the `work` act's, `as` "work_at", and all else is
+        work_at's."""
+        here = sid is not None
+        sid = self.events[eid].data["source"] if sid is None else sid
         r, ex = self.source(sid) if self._work() else None, {"source": sid}
         if r is None:
             return self._receipt(a, eid, action, False, "nothing there", extra=ex)
         row = self._work()["sources"][r["kind"]]
-        ex = {"source": sid, "kind": r["kind"]}
+        ex = {"source": sid, "kind": r["kind"], **({"as": "work_at"} if here else {})}
         why = ("not in reach" if not self._beside_source(a, r) else
                "nothing left" if r.get("stock", 1) <= 0 else
                "no room" if not self._open(r, a) else

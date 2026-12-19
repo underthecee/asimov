@@ -21,6 +21,15 @@ from .sim_base import IDLE_TICKS, SAY_MAX, SUB, TALK_MOVES, TICKS_PER_DAY, _is_i
 # stays a while (go-to-1); WALK_ACTS, it steps its body to a tile (walk-1); HAIL_ACTS, it calls to a villager
 # walking by within sight, who stops (reach-1). PLAYER_ACTIONS: what a player's act may name.)
 
+# Engine 156 (P0-4, plan 02 F12; seams, each patchable back to 155 in conftest's `no_engine_156`). ASKS_LAPSE: an act
+# declines only the asks of the one it names (_weigh); every other ask stands until its hour, and one nobody answered
+# lapses "no answer" (Talk._lapses, _settle_ask: no claim, note or occasion). A say-back still closes on any act.
+ASKS_LAPSE = True
+# Engine 156 (P0-5, plan 02 F1, p2: `work` typed in the field walked a trader to the market): the body's `work` beside
+# an open source it can work (the test the view offers `work_at` by, _work_here) is work there (Work._do_work_at,
+# its receipt `as` "work_at"); elsewhere `work` goes to its trade's workplace, as before. A seam: False for 155.
+WORK_HERE = True
+
 
 def act_cost(action: str) -> int:
     """How long a player's act holds the body, in SUBths of a tick (time-1b, B2.3): its row's cost in the verb
@@ -183,7 +192,11 @@ class Player:
         # aren't an answer, so a spoken "no" can't be overridden by the roll; the ask waits for agree or decline,
         # another act, or its hour.
         # talk-1 (design §2.4): an active player who moves on has declined, so its nature no longer gives for it.
+        # Engine 156 (P0-4, ASKS_LAPSE): only the asks of the one the act names; the rest stand until their hour.
+        aimed = self.events[eid].data.get("target")
         for q in (list(self.state["player"].get("asks", [])) if action not in SAY_ACTS + HAIL_ACTS else []):
+            if ASKS_LAPSE and q["action"] != "sayback" and q["asker"] != aimed:
+                continue
             self._settle_ask(q, 0, [eid])
         if action in GO_ACTS + SAY_ACTS + HAIL_ACTS + THING_ACTS + OFFER_ACTS + SETTLE_ACTS + GOODS_ACTS:  # no offer, cooldown or people: checked when applied
             self.player_pending[a["id"]] = (eid, action, target, [], [])
@@ -206,6 +219,9 @@ class Player:
         row = VERBS[action]
         if "mind" not in row["who"]:  # the player's alone (an answer, go_to, a line, a call): held to no offer
             return getattr(self, row["handler"])(a, eid, action, target)
+        here = self._work_here(a) if action == "work" and action in offer else None
+        if here is not None:  # Engine 156 (P0-5): work where it stands, at the source beside it
+            return self._do_work_at(a, eid, action, None, sid=here["id"])
         if action not in offer:
             self._receipt(a, eid, action, False, "not offered", extra={"offer": offer})
         elif action in PERSON_STEPS and target not in people:
@@ -355,6 +371,16 @@ class Player:
                 self._occasion(a, "fire", 900, event=eid)
             return eid
         raise ValueError(f"unknown player action {act['kind']}")
+
+    def _work_here(self, a: dict) -> dict | None:
+        """Engine 156 (P0-5): the source the player's body would work if its `work` means work here: the first by id it
+        stands beside that it can work now, by the test the view offers `work_at` by (inhabitant.view: within reach,
+        a pack not full for it, room or a side worker to yield). None with no such source, or the seam off."""
+        if not WORK_HERE or "sources" not in self.state or not self._work() or not self._possessed(a) or a["asleep"]:
+            return None
+        return next((r for r in self.state["sources"]["list"]
+                     if self._beside_source(a, r) and not self._pack_full_for(a, r["kind"])
+                     and self._source_available(r, a, self.working_at(r))), None)
 
     def _unable(self, a: dict) -> str | None:
         """Why the body takes no act as it stands, between ticks: what the tick's own turn would find."""
