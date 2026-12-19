@@ -6,11 +6,12 @@
 # words the server sent it. The data half is plain functions over those, so tests/test_journal.gd runs headless.
 # Aorangi Wave B (03-client-ux-spec.md §2.3, §2.4; PD3): the Promises tab opens on your word as a ledger, the
 # tallies of your own kept, late, broken and made-good promises (and the word kept and broken to you), then the
-# households' signs (view.standing, E156), a line a household as the engine words it: never a tier, a score or a
-# count of anyone's regard. A fourth tab, Household, is the day-book: an entry a village day, newest first, headed by
-# that day's dawn card as it was said, then the day's facts (chronicle.gd's row: made, sold, the purse's change,
-# promises kept and broken, the tasks done, what was said of you) and its chapters' beats; away from the plaza, the
-# chest's last reading leads it.
+# households' signs (view.standing.signs, E156), a line a household, worded here from the sign's kind, its `with` and
+# the event it cites (chronicle.gd's sign_line: Engine 156 sends no line of its own), a sign of a kind it has no words
+# for left out: never a tier, a score or a count of anyone's regard. A fourth tab, Household, is the day-book: an entry
+# a village day, newest first, headed by that day's dawn card as it was said, then the day's facts (chronicle.gd's
+# row: made, sold, the purse's change, promises kept and broken, the tasks done, what was said of you) and its
+# chapters' beats; away from the plaza, the chest's last reading leads it.
 extends Control
 
 const Art := preload("res://scripts/art.gd")
@@ -183,7 +184,8 @@ func log_rows(per_day: int) -> Array:
 static func word_tally(evs: Array, me_id: int) -> Dictionary:
 	## Your word as a ledger (03 §2.3), from the engine's own promise events, each once: your `kept`, `missed` (late),
 	## `breach` (broken) and `mended` (made good), where you are the actor; and owed to you, the `kept` and `breach`
-	## where you were the one promised (`to`). {kept, late, broken, mended, owed_kept, owed_broken}.
+	## where you were the one promised (`to`). {kept, late, broken, mended, owed_kept, owed_broken}. A `missed` is late
+	## only with no `why`: one you waited for alone, were too sick for, or held the body through is no fault of yours.
 	var t := {"kept": 0, "late": 0, "broken": 0, "mended": 0, "owed_kept": 0, "owed_broken": 0}
 	if me_id < 0:
 		return t
@@ -200,6 +202,8 @@ static func word_tally(evs: Array, me_id: int) -> Dictionary:
 		var actor := int(e["actor"]) if typeof(e.get("actor")) in [TYPE_INT, TYPE_FLOAT] else -1
 		var to := int(d["to"]) if d is Dictionary and typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] else -1
 		if actor == me_id:
+			if kind == "missed" and d is Dictionary and d.get("why") != null and str(d["why"]) != "":
+				continue  # E156-now (Wave D blueprint §2.2): alone, sick or held moved your word with no fault
 			t[WORD_KINDS[kind]] += 1
 		elif to == me_id and kind in ["kept", "breach"]:
 			t["owed_kept" if kind == "kept" else "owed_broken"] += 1

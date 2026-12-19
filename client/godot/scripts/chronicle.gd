@@ -44,8 +44,11 @@ static func build(evs: Array, me_id: int, start_tick: int, end_tick: int, names:
 	## heard}]}. `names` and `roles` by id (welcome.world.people); `goods_tbl` a goods table (or null: goods_table's
 	## table in play); `year` welcome.world.year; `tasks_done` {day: [titles] or a count}. `ctx` (all optional):
 	## purse {view tick: coin}, me (welcome.world.me, for place words), family (welcome.world.family), food (view.food
-	## at the end), signs ([{family, house, word, event, tick, line}] as each household's first came into view), sick_kin
-	## ([ids]). Events before start_tick still count toward what stands open at its end; none after end_tick is read.
+	## at the end), signs (view.standing.signs as each first came into view: Engine 156's [{event, tick, kind, word,
+	## with, family}], worded by sign_line; one with its own `line` says that; one with no `kind`, as older fixtures
+	## have, {family, house, word, event, tick}, says its house and word; one of a kind sign_line has no words for is
+	## left out, as the Journal leaves it), sick_kin ([ids]). Events before start_tick still count toward what stands
+	## open at its end; none after end_tick is read.
 	var pd := maxi(1, per_day)
 	var lo := start_tick
 	var hi := maxi(start_tick, end_tick)
@@ -224,6 +227,8 @@ static func ranked_events(evs: Array, me_id: int, names: Dictionary, tbl, ctx: D
 		for s in signs:
 			if not s is Dictionary or not ev_ids.has(_int(s.get("event"))):
 				continue
+			if s.get("kind") != null and str(s["kind"]) != "" and sign_line(s, names, ev_ids, me_id, pd, false) == "":
+				continue  # a kind with no words here and no `line` of its own: left out, as the Journal leaves it
 			var t := _int(s.get("tick"), -1)
 			if t < lo or t > hi:
 				continue
@@ -233,7 +238,7 @@ static func ranked_events(evs: Array, me_id: int, names: Dictionary, tbl, ctx: D
 	for fam in first:
 		var s: Dictionary = first[fam]
 		var line := sign_line(s, names, ev_ids, me_id, pd, false)
-		if line == "":
+		if line == "":  # a sign with no `kind` (an older fixture's): its house and its word
 			var house := sign_house(s, names)
 			line = "A first sign from %s: %s." % [house if house != "" else "a household", str(s.get("word", "noted"))]
 		out.append({"event": _int(s["event"]), "tick": _int(s["tick"]), "when": when_words(_int(s["tick"]), pd),

@@ -611,8 +611,7 @@ static func promise_line(e: Dictionary, me_id: int, names: Dictionary) -> String
 				var line := "%s broke %s word to %s: %s never came." % [a, "your" if by_me else "their", to, "you" if by_me else "they"]
 				return "[color=#e07070]%s[/color]" % line if mine else line
 			"missed":
-				return "%s couldn't come to %s as %s promised: it is now due %s." % [a, to, "you" if by_me else "they",
-						Promises.when(d.get("due"), tick)]
+				return missed_line(d, a, to, by_me, to_me, true, tick)
 	match e["kind"]:
 		"kept":
 			var line := "%s handed %s %s, as promised." % [a, to, Offer.words(d.get("gives", {}), {})]
@@ -624,9 +623,34 @@ static func promise_line(e: Dictionary, me_id: int, names: Dictionary) -> String
 			var line := "%s broke %s word to %s: %s was owed." % [a, "your" if by_me else "their", to, Offer.words(d.get("owed", {}), {})]
 			return "[color=#e07070]%s[/color]" % line if by_me or to_me else line
 		"missed":
-			var then := "it is now owed %s" % Promises.when(d.get("due"), tick)
-			return "%s couldn't hand %s what %s promised: %s." % [a, to, "you" if by_me else "they", then]
+			return missed_line(d, a, to, by_me, to_me, false, tick)
 	return ""
+
+
+static func missed_line(d: Dictionary, a: String, to: String, by_me: bool, to_me: bool, come: bool, tick: int) -> String:
+	## A promise that fell due unkept and unbroken (the engine's `missed`), its due time moved on or gone. Its `why`
+	## is worded only on your own (the view keeps it only there, inhabitant.SEEN): "alone", you stood at the place with
+	## the goods and they didn't come, so it is owed when you next meet (plans-2b); "held", you were holding the body
+	## when it fell due; "sick", you were too sick to keep it (both moved a day or a slot on). With no `why` and no due
+	## time left, the one who owes couldn't find the other to hand it over (contracts._deliver_ended, or a wait
+	## alone, seen by the other side) and will hand it over when the two next meet. Never a place: the event has none.
+	var they := "you" if by_me else "they"
+	var meet := "when you next meet" if by_me or to_me else "when they next meet"
+	var then := Promises.when(d.get("due"), tick)
+	var why := str(d.get("why", "")) if by_me and d.get("why") != null else ""
+	if why == "alone" and not come:
+		return "You waited for %s with what you promised, and %s didn't come: you'll hand it over %s." % [to, to, meet]
+	if why == "held":
+		return "Your promise to %s%s moved, as you were holding the body when it fell due: it is now %s %s." % [
+				"come to " if come else "", to, "due" if come else "owed", then]
+	if why == "sick":
+		return ("You were too sick to come to %s as you promised: it is now due %s." if come
+				else "You were too sick to hand %s what you promised: it is now owed %s.") % [to, then]
+	if come:
+		return "%s couldn't come to %s as %s promised: it is now due %s." % [a, to, they, then]
+	if d.get("due") == null:
+		return "%s couldn't find %s to hand over what %s promised: %s'll hand it over %s." % [a, to, they, they, meet]
+	return "%s couldn't hand %s what %s promised: it is now owed %s." % [a, to, they, then]
 
 
 static func deal_line(d: Dictionary, me_id: int, names: Dictionary, kinds := {}) -> String:
