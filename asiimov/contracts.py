@@ -78,6 +78,24 @@ LAST_HOUR = 6          # ticks before a clause falls due from which its errand o
 COUNTS = ("food", "coin")
 GIVE_GOOD = {"give_food": "food", "give_coin": "coin"}  # part B: the good a give hands over
 COUNT_MAX = 999
+# Engine 157 (seams, each patchable back to 156 in conftest's `no_engine_157`). LATER_GOODS (P1-2, plan 02 F22: "coin
+# now, wood later" had no reading): an offer's promised part (`later`) may hold the world's goods too (later_ok's
+# `goods`, the world's counts: Deals._counts), as a two-way side may. RECIPIENT_WALKS (P1-5, plan 02 F30: the player
+# waited at the plaza at 16:00 with the hoe and Ande never came, since only the one who owes walks): the one owed a
+# confirmed hand or come at a place and an hour means to be there by one keyed roll on its nature (_meet_due: a
+# `weighed` "as" "recipient", stream meet:), and if it does sets out as the one who owes does (_plan_go) and waits
+# its hour there; a body a player holds is never walked to be owed. MISSED_OTHER: a `missed` of a clause whose hour
+# has passed ("alone", "held", "sick") says where the other side was then and what it was doing (`other`). False for
+# 156.
+LATER_GOODS = True
+RECIPIENT_WALKS = True
+MISSED_OTHER = True
+# Engine 157 (R0 gate bug B1, on Engine 156's F1): a promise of goods kept in full ("handed X the 6 coin I owed", "X
+# handed me the 6 coin they owed me", and a give that paid the last of it) is a repayment, and its two notes weigh
+# DEED_WEIGHT as a loan's and a part payment's do (Sim._note_weighed), so a lender's next day keeps the repayment beside
+# the loan instead of losing it to talk. A promise to come or to meet is no deed of goods and keeps its keywords'
+# weight. A seam: False for 156 (the notes as plain notes).
+KEPT_WEIGHT = True
 # Phase 4 step 1 (key `cause`): what a `resolved` event may give as the cause of a villager's keeping or letting go
 # of a promise. "chose": its own turn's `keep`; by its rule (_keep_cause) "word" (it keeps it), "clash" (an earlier
 # promise of its own holds it elsewhere at that hour), "hungry" (it owes food, has none, is hungry, and it
@@ -102,6 +120,8 @@ BREACH_HEARD = 100     # what a broken word costs its breaker with someone who h
 # their word (people say)" beside "Y paid me late" read to 32B as a wrong to the holder
 HEARD_BROKE = "{name} broke their word to {to} ({heard})"
 HEARD_LATE = "{name} broke their word to {to} and paid late ({heard})"
+# Engine 157 K2 (--standing): a kept word heard of (Contracts._heard_kept), named as a broken one is
+HEARD_KEPT = "{name} kept their word to {to} ({heard})"
 KINDS = {"hand": {"breach": "didn't hand over"},  # the clause kinds the engine understands
          "come": {"breach": "didn't come"}}  # G2: a villager's spoken promise to come to the player's body later
 # G2 (engine 67; Steering 2026-12-05 15:03Z, 15:14Z and 15:27Z, plan/contract-1-spec.md "G2"; read
@@ -204,12 +224,14 @@ def counts_ok(side, goods=COUNTS) -> bool:
         _is_int(v) and 1 <= v <= COUNT_MAX for v in side.values())
 
 
-def later_ok(later, ticks_per_day: int) -> bool:
+def later_ok(later, ticks_per_day: int, goods=COUNTS) -> bool:
     """Whether `later` is the promised part of an offer as an act may carry it: {"give": side, "want": side,
-    "due": tick}, the sides counts only and not both empty, the due time one of a day's SLOTS."""
+    "due": tick}, the sides counts only (of `goods`: food and coin, or Engine 157's (P1-2, LATER_GOODS) the world's
+    counts) and not both empty, the due time one of a day's SLOTS."""
     return (isinstance(later, dict) and set(later) == {"give", "want", "due"} and _is_int(later["due"])
             and later["due"] >= 0 and later["due"] % ticks_per_day in SLOTS
-            and counts_ok(later["give"]) and counts_ok(later["want"]) and bool(later["give"] or later["want"]))
+            and counts_ok(later["give"], goods) and counts_ok(later["want"], goods)
+            and bool(later["give"] or later["want"]))
 
 
 def due_words(due: int, ticks_per_day: int) -> str:
@@ -945,7 +967,23 @@ class Contracts:
         cfg, affinity = self._contract_params(), t["relationships"].get(str(a["id"]), {}).get("affinity", 0)
         credit = _clamp(cfg["credit_base"] + affinity // 10, 10, 100)
         marked = f"broke:{a['id']}" in t["beliefs"] or f"late:{a['id']}" in t["beliefs"]
+        if not marked and self._vouched(t, a["id"]):  # Engine 157 K2: one `t` has heard kept its word
+            return min(100, credit * self._standing_stake()["vouch_credit"] // 100)
         return credit * cfg["heard_credit"] // 100 if marked else credit
+
+    def _vouched(self, t: dict, by: int) -> bool:
+        """Engine 157 K2 (--standing): whether `t` vouches for `by`: it holds that `by` kept its word (kept:, heard of:
+        _heard_kept) and neither that it broke one nor that it paid late. Then `by`'s credit with `t` (_credit) and its
+        plea's odds (_between_limit) are the stake's vouch_credit percent of what they were, capped."""
+        b = t["beliefs"]
+        return self._standing_stake() is not None and f"kept:{by}" in b and f"broke:{by}" not in b \
+            and f"late:{by}" not in b
+
+    def _unkept(self, x: dict, by: int):
+        """Engine 157 K2: `x` now holds that `by` broke its word, so no longer that `by` keeps it: kept: goes with its
+        cause wherever broke: is written (a heard breach, a first-hand one, a mend that leaves another standing)."""
+        x["beliefs"].pop(f"kept:{by}", None)
+        x["belief_causes"].pop(f"kept:{by}", None)
 
     def _contract_open(self, sp: dict, t: dict, off: dict, parents: list, did: int) -> int:
         """A yes to an offer with a promise in it: the record. Its now sides have just moved in `deal` `did`; what
@@ -1066,6 +1104,8 @@ class Contracts:
         limit = _clamp(cfg["between_base"] + y["traits"]["agreeableness"] // 2
                        + y["relationships"].get(str(x["id"]), {}).get("affinity", 0) // 4)
         marked = f"broke:{x['id']}" in y["beliefs"] or f"late:{x['id']}" in y["beliefs"]
+        if not marked and self._vouched(y, x["id"]):  # Engine 157 K2: one `y` has heard kept its word
+            return min(1000, limit * self._standing_stake()["vouch_credit"] // 100)
         return limit * cfg["heard_credit"] // 100 if marked else limit
 
     def _between_talk(self, a: dict, b: dict, tid: int):
@@ -1109,7 +1149,8 @@ class Contracts:
         else:
             stream = f"between:{y['id']}:{x['id']}"
             roll, limit = self.rng.at(stream, tick, 0, 999), self._between_limit(y, x)
-            data |= {"yes": int(roll < limit), "stream": stream, "index": tick, "roll": roll, "limit": limit}
+            data |= {"yes": int(roll < limit), "stream": stream, "index": tick, "roll": roll, "limit": limit,
+                     **({"vouch": 1} if self._vouched(y, x["id"]) else {})}  # Engine 157 K2: the limit was vouched up
         if data["yes"] and rule == "lend":
             y["inv"]["food"] -= T1_FOOD
             x["inv"]["food"] += T1_FOOD
@@ -1618,6 +1659,7 @@ class Contracts:
         if rest:  # the belief stands, on the latest of them
             w["beliefs"][f"broke:{o['id']}"] = f"{o['name']} broke their word to me"
             w["belief_causes"][f"broke:{o['id']}"] = rest[-1]
+            self._unkept(w, o["id"])  # Engine 157 K2: never both
         else:
             w["beliefs"].pop(f"broke:{o['id']}", None), w["belief_causes"].pop(f"broke:{o['id']}", None)
         w["beliefs"][f"late:{o['id']}"] = f"{o['name']} paid me late"
@@ -1678,11 +1720,15 @@ class Contracts:
         place = PLAN_PLACES.get(c.get("place")) if come else None  # plans-1: a promise to meet at a place is kept by meeting there
         # part B: a give paid the last of it, or this handed over the rest of what gives had paid part of
         how = ("paid", "the last of the ") if by_give else ("handed", "the rest of the ") if paid else ("handed", "the ")
-        self._note(o["id"], f"met {w['name']} {place}, as I promised" if place
-                   else f"went to find {w['name']}, as I promised" if come else f"{how[0]} {w['name']} {how[1]}{what} I owed")
-        self._note(w["id"], f"{o['name']} met me {place}, as they promised" if place
-                   else f"{o['name']} came to find me, as they promised" if come
-                   else f"{o['name']} {how[0]} me {how[1]}{what} they owed me")
+        if KEPT_WEIGHT and not come:  # Engine 157 (R0 B1): goods handed over in full weigh as the loan did
+            self._note_weighed(o["id"], f"{how[0]} {w['name']} {how[1]}{what} I owed", DEED_WEIGHT)
+            self._note_weighed(w["id"], f"{o['name']} {how[0]} me {how[1]}{what} they owed me", DEED_WEIGHT)
+        else:
+            self._note(o["id"], f"met {w['name']} {place}, as I promised" if place
+                       else f"went to find {w['name']}, as I promised" if come else f"{how[0]} {w['name']} {how[1]}{what} I owed")
+            self._note(w["id"], f"{o['name']} met me {place}, as they promised" if place
+                       else f"{o['name']} came to find me, as they promised" if come
+                       else f"{o['name']} {how[0]} me {how[1]}{what} they owed me")
         self._occasion(w, "came" if come else "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], kid,
                        "" if come else self._payment_detail(what, paid, moved))
         # news as any act is (relay-1): what the one it was kept to holds, and may pass on. Never a body a player
@@ -1843,7 +1889,7 @@ class Contracts:
                     del c["there"]
                     c["owed"] = 1
                     self._emit("missed", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": c["to"],
-                                                           "due": None, "why": "alone"},
+                                                           "due": None, "why": "alone", **self._missed_other(c)},
                                [rec["id"]] + ([c["weighed"]] if "weighed" in c else []))
                     w = agents[c["to"]]
                     self._note(o["id"], f"waited for {w['name']} {x} with the {offer_side(c['what'])} I promised, and"
@@ -1868,7 +1914,8 @@ class Contracts:
                         c["at"] += TICKS_PER_DAY
                     self._emit("missed", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": c["to"],
                                                            "due": c["due"], "why": why,
-                                                           **({"come": 1} if c["kind"] == "come" else {})}, [rec["id"]])
+                                                           **({"come": 1} if c["kind"] == "come" else {}),
+                                                           **self._missed_other(c)}, [rec["id"]])
                     continue
                 self._breach(rec, i)
 
@@ -1920,6 +1967,7 @@ class Contracts:
         key = f"broke:{o['id']}"
         w["beliefs"][key] = f"{o['name']} broke their word to me"
         w["belief_causes"][key] = bid
+        self._unkept(w, o["id"])  # Engine 157 K2: a first-hand breach ends a heard kept word too (blueprint §2.9 #2)
         what = VOW_WHAT if come else offer_side(terms)
         part = not come and left != {k: v for k, v in terms.items() if v}  # part B: gives paid part of it; what was left is said
         self._note(w["id"], f"{o['name']} promised to {self._plan_verb(c, 'me')} {due} and didn't"
@@ -2000,6 +2048,7 @@ class Contracts:
                 return
             x["beliefs"][key] = HEARD_BROKE.format(name=name, to=to, heard=heard)
             x["belief_causes"][key] = eid
+            self._unkept(x, by)  # Engine 157 K2: never both
             rr["affinity"], rr["cause"] = max(-1000, rr["affinity"] - BREACH_HEARD), eid
             return
         known = {h["origin"] for h in held if self.events[h["origin"]].kind == "breach"}
@@ -2009,6 +2058,27 @@ class Contracts:
         x["beliefs"][late] = HEARD_LATE.format(name=name, to=to, heard=heard)
         x["belief_causes"][late] = eid
         rr["affinity"], rr["cause"] = min(1000, rr["affinity"] + BREACH_HEARD // 2), eid
+
+    def _heard_kept(self, x: dict, c: dict, eid: int):
+        """Engine 157 K2 (--standing): `x` has just taken up claim `c`, that someone kept their word (kind kept or
+        kept_come), in event `eid` (a talk, or a `told`): relay-1's uptake (Sim._pass), as _heard_word is for a broken
+        one. Only a claim whose origin is a `kept` event counts, never the keeper hearing of itself, and once a keeper:
+        not while `x` holds that they kept it (kept:) or that they broke one (broke:; a breach heard or suffered later
+        takes kept: away, _unkept). `x` then holds that they keep their word (HEARD_KEPT, worded as HEARD_BROKE is), with
+        the hearing as its cause, and warms to them by the stake's kept_heard. No event of its own: the relay is it."""
+        st = self._standing_stake()
+        if st is None or self._contract_params() is None or c["by"] == x["id"] or self.events[c["origin"]].kind != "kept":
+            return
+        by, agents = c["by"], self.state["agents"]
+        key = f"kept:{by}"
+        if key in x["beliefs"] or f"broke:{by}" in x["beliefs"]:
+            return
+        heard = "people say" if c.get("hearsay") else f"heard from {agents[c['from']]['name']}"  # relay-4: no teller
+        to = "me" if c["to"] == x["id"] else agents[c["to"]]["name"] if c["hops"] <= 1 else "someone"
+        x["beliefs"][key] = HEARD_KEPT.format(name=agents[by]["name"], to=to, heard=heard)
+        x["belief_causes"][key] = eid
+        rr = self._rel(x, by)
+        rr["affinity"], rr["cause"] = min(1000, rr["affinity"] + st["kept_heard"]), eid
 
     # ------------------------------------------------------------------ G2: a promise to come, said face to face
     def _vows(self) -> bool:
@@ -2418,6 +2488,8 @@ class Contracts:
             self._agenda_put(a, grant, {"do": "seek", "target": b["id"], "left": min(rl["step_ticks"], max(1, c["due"] - tick)),
                                         "event": eid, "vow": [rec["id"], i]})
             return
+        if RECIPIENT_WALKS and self._meet_due(a):
+            return  # Engine 157 (P1-5): it sets out to be where it is owed something, at its hour
         if not cfg["vows"] or (grant := self._agenda_take(a, "mend_walk")) is None:
             return  # relay's mend walks need a relay stake and do not preempt a running override
         for m in self.state.get("contracts", {}).get("mending", []):
@@ -2431,29 +2503,104 @@ class Contracts:
             self._agenda_put(a, grant, {"do": "seek", "target": w["id"], "left": rl["step_ticks"], "event": eid, "mend": b.id})
             return
 
-    def _plan_go(self, a: dict, b: dict, rec: dict, i: int):
+    def _plan_go(self, a: dict, b: dict, rec: dict, i: int, recipient: bool = False) -> bool:
         """plans-1: `a` means to keep a come with a time. A tick before it has to leave to be there at `at`, it sets
         out: to the clause's place, where it stays until the clause is settled (a `go` step; Sim._progress meets
         the body there, _contracts_due settles an hour's wait alone), or, with no place, to wherever the body is (a
-        `seek`, as 67's). Its work and its day wait."""
+        `seek`, as 67's). Its work and its day wait. Engine 157 (P1-5, `recipient`): `a` is the one clause `i` is owed
+        to (`b` owes it) and means to be at its place at its hour (_meet_due): it sets out the same way, its
+        `deliver_due` and step "as" "recipient", the step citing its own roll, and waits there until the clause is
+        settled or its hour is over (_plan_met). Returns whether it set out."""
         from .worldmap import travel_ticks
         c, tick, places = rec["clauses"][i], self.state["tick"], self.map["places"]
         to = c.get("place") or self._dest(b)
         if tick < c["at"] - (travel_ticks(self._pos(a), places[to]["anchor"]) if to else 0) - 1:
-            return
+            return False
         if "place" not in c and (b["asleep"] or to is None):
-            return
+            return False
         grant = self._agenda_take(a, "vow_go") if "place" in c else self._agenda_take(a, "vow_walk")
         if grant is None:
-            return
+            return False
+        mark = {"as": "recipient"} if recipient else {}
         eid = self._emit("deliver_due", "rule", a["id"], {"to": b["id"], "contract": rec["id"], "clause": i,
-                                                         **({"place": c["place"]} if "place" in c else {})},
-                         [rec["id"], c["weighed"]])
+                                                         **({"place": c["place"]} if "place" in c else {}), **mark},
+                         [rec["id"], c["meet_weighed"] if recipient else c["weighed"]])
         left = max(1, c["due"] - tick + 2)
         step = ({"do": "go", "target": None, "place": c["place"], "arrived": 1, "event": eid, "left": left,
-                 "vow": [rec["id"], i]} if "place" in c else
+                 "vow": [rec["id"], i], **mark} if "place" in c else
                 {"do": "seek", "target": b["id"], "left": left, "event": eid, "vow": [rec["id"], i]})
         self._agenda_put(a, grant, step)
+        return True
+
+    def _meet_due(self, a: dict) -> bool:
+        """Engine 157 (P1-5, plan 02 F30; RECIPIENT_WALKS): the other side of a meeting. For each open `hand` or `come`
+        clause owed to `a` that names a place and an hour (`at`), in a contract the two confirmed (two-way's say-back:
+        `confirmed`), not yet past its due time, not owed with no due time, and not the player's half of a meeting
+        (`mine`: `a`'s own clause takes it there), whether `a` means to be there is one keyed roll on its nature, as
+        contract-1's keep roll is (_will, _keep_limit toward the one who owes), drawn the first tick this asks: a
+        `weighed` "as" "recipient" (stream meet:{a}:{contract}:{clause}, index the clause's `at`), held on the clause
+        (`meet_will`, `meet_weighed`). In a world where causes decide (Phase 4 step 1, key `cause`; Steering S1(b)) it
+        is no roll but its rule (_meet_cause), a `resolved` "as" "recipient", and nothing is drawn. If it means to, it
+        sets out a tick before it must leave to be there at `at` (_plan_go). Returns whether it set out. A body a
+        player holds, idle or not, is never walked here: where it goes to be owed is its player's, as the player's
+        half of a meeting is (plans-2a), so the rule never weighs it."""
+        if self._possessed(a):
+            return False
+        agents, tick = self.state["agents"], self.state["tick"]
+        for rec in self._contracts():
+            if "confirmed" not in self.events[rec["id"]].data:
+                continue
+            for i, c in enumerate(rec["clauses"]):
+                if c["to"] != a["id"] or c["state"] != "open" or c["kind"] not in ("hand", "come") \
+                        or "place" not in c or "at" not in c or c.get("mine") or c.get("owed") or tick > c["due"]:
+                    continue
+                b = agents[c["by"]]
+                if "meet_will" not in c and self._contract_params().get("cause"):
+                    cause, cites, detail = self._meet_cause(a, b, rec, i)
+                    c["meet_will"] = int(cause not in LETS_GO)
+                    c["meet_weighed"] = self._emit("resolved", "rule", a["id"], {
+                        "contract": rec["id"], "clause": i, "to": b["id"], "as": "recipient", "keeps": c["meet_will"],
+                        "cause": cause, **detail}, [rec["id"], *cites])
+                elif "meet_will" not in c:
+                    stream = f"meet:{a['id']}:{rec['id']}:{i}"
+                    roll, limit = self.rng.at(stream, c["at"], 0, 999), self._keep_limit(a, b)
+                    c["meet_will"] = 1 if roll < limit else 0
+                    c["meet_weighed"] = self._emit("weighed", "chance", a["id"], {
+                        "contract": rec["id"], "clause": i, "to": b["id"], "as": "recipient", "keeps": c["meet_will"],
+                        "stream": stream, "index": c["at"], "roll": roll, "limit": limit}, [rec["id"]])
+                if c["meet_will"] and self._plan_go(a, b, rec, i, recipient=True):
+                    return True
+        return False
+
+    def _meet_cause(self, a: dict, b: dict, rec: dict, i: int) -> tuple[str, list, dict]:
+        """Engine 157 (Steering S1(b)): in a world where causes decide, whether `a`, owed clause `i` by `b`, means to be
+        at its place at its hour is its rule, as the one who owes decides its side (_keep_cause), never a roll: a
+        promise of its own whose hour is within the hour of this one, somewhere else or to someone else, and that it
+        has not given up, holds it there ("clash", that contract; a meeting is two people at one place, so its own
+        half of this same meeting does not); a grudge against `b` keeps it away ("grudge", citing the last change in
+        its feeling toward them); otherwise it goes ("word"). Nobody is hungry for being owed something, so there is
+        no "hungry". Returns (cause, cited events, detail), as _keep_cause does."""
+        c = rec["clauses"][i]
+        for r, j in self._owed(a["id"]):
+            x = r["clauses"][j]
+            if "at" in x and abs(x["at"] - c["at"]) < LAST_HOUR and x.get("will", 1) \
+                    and (x.get("place"), x["to"]) != (c["place"], c["by"]):
+                return "clash", [r["id"]], {"with": r["id"]}
+        rel = a["relationships"].get(str(b["id"]), {})
+        if rel.get("affinity", 0) <= GRUDGE:
+            return "grudge", [rel["cause"]] if isinstance(rel.get("cause"), int) else [], {"affinity": rel["affinity"]}
+        return "word", [], {}
+
+    def _missed_other(self, c: dict) -> dict:
+        """Engine 157 (P1-5, MISSED_OTHER): for a `missed`, where the other side of clause `c` (the one it is owed to)
+        was as its hour passed, and what it was doing: {"other": {"place", "activity"}}, the place None on the way
+        between places, and `seen` 1 where the one who owes it saw them then (Movement.sees: at one place, or in sight
+        across open ground). A client is sent `other` only with `seen` (inhabitant.scrub, Wave D G7): an out-of-sight
+        villager's place and doing are no part of what the player's body knows. Empty with MISSED_OTHER off."""
+        if not MISSED_OTHER:
+            return {}
+        o, w = self.state["agents"][c["by"]], self.state["agents"][c["to"]]
+        return {"other": {"place": w["place"], "activity": w["activity"], **({"seen": 1} if self.sees(o, w) else {})}}
 
     def _plan_met(self, a: dict, holder: dict) -> bool:
         """plans-1: `a` stands at its clause's place on its `go` step. With the one it promised there too and awake,
@@ -2463,6 +2610,8 @@ class Contracts:
         if c is None or c["state"] != "open":
             self._agenda_clear(a, "plan met")
             return True
+        if holder.get("as") == "recipient":  # Engine 157 (P1-5): the one owed waits out its hour there; the meeting
+            return False                      # is the one who owes it's (_contracts_due), and the clause's end ends this
         b = self.state["agents"][c["to"]]
         if a["place"] != c["place"] or b["asleep"] or not self._near(a, b):
             return False
@@ -2502,6 +2651,8 @@ class Contracts:
     def _vow_walk_failed(self, a: dict, holder: dict):
         """G2: a walk that ran out without reaching the body: a come's is tried again tomorrow; a mend's is spent."""
         from .sim import TICKS_PER_DAY
+        if holder.get("as") == "recipient":  # Engine 157 (P1-5): a wait for what it is owed marks nothing of the one
+            return                            # who owes it
         if holder.get("vow") is not None:
             rec = self._contract(holder["vow"][0])
             if rec is not None:

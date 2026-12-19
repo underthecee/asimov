@@ -6,7 +6,7 @@ import pytest
 
 from asiimov import goods as G, persist
 from asiimov.invariants import Checker, living_violations, state_violations
-from asiimov.memory import SECTION_BUDGETS, assemble_prompt, situation_budget
+from asiimov.memory import SECTION_BUDGETS, assemble_prompt, situation_budget, tokens
 from asiimov.minds import MindReply, StubMind
 from asiimov.params import generate_population
 from asiimov.replay import replay
@@ -158,7 +158,8 @@ def test_real_answer_prompt_surfaces_sighting_and_keeps_here_people(tmp_path):
     assert me["name"] in here and "5 people" not in here
     assert f"You last saw {target['name']} at the workshop" in now_sec
     assert "(they have since left)." in now_sec
-    assert len(now_sec) <= situation_budget("answer") * 4 + len(sim._goods_prices_line(listener)) + 300
+    assert len(now_sec) <= situation_budget("answer") * 4 + len(sim._goods_prices_line(listener)) + 300 \
+        + len(sim._season_said(listener))  # Engine 157 (F8a): and the season's sentence
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +203,8 @@ def test_economy_goods_users_pack_truth_and_budgets(tmp_path):
         v = sim._view(a, occ)
         v["offer"] = sim._offer(a, v)
         _, counts = assemble_prompt(a, sim.state, "deliberate", sim._situation(a, v, "deliberate"))
-        assert counts["situation"] <= SECTION_BUDGETS["situation_deliberate"] + 1
+        # Engine 157 (F8a): the season's sentence is past the budget by its size (Sim._situation gives it room)
+        assert counts["situation"] <= SECTION_BUDGETS["situation_deliberate"] + 1 + tokens(sim._season_said(a))
 
     # Split+work world also renders makers and users accurately.
     pop = generate_population(1, 20)

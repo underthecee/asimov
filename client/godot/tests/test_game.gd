@@ -11,6 +11,8 @@ const Keys := preload("res://scripts/walk_keys.gd")
 const MapView := preload("res://scripts/map_view.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
 const Pockets := preload("res://scripts/pockets_bar.gd")
+const LiveClient := preload("res://scripts/live_client.gd")
+const Inhabitant := preload("res://scripts/ctl_inhabitant.gd")
 
 var bad := []
 
@@ -448,6 +450,47 @@ func _init() -> void:
 		var hints := [["Enter", "say your kept line"], ["WASD", "walk"], ["E", el], ["M", "map"], ["J", "journal"]]
 		check(Look.keys_width(hints) <= widest + 0.01, "the keys' plate with E %s (%s) is wider than the strip allows (%s)"
 				% [el, Look.keys_width(hints), widest])
+
+	# Wave E C-EI: no "Give food" with none (playtest §3.2), one rest at home by night (§3.3), the field's work-for
+	# picks only where the server takes work_at's `for` and last, Engine 157's offers off the person buttons, the act
+	# fields read off the welcome, and the controller's words and gates for Engine 157 (test_e157_integration.gd too)
+	var ci_names := {3: "Roellen Kaorri"}
+	var ci_v := {"tick": 70, "food": 0, "food_price": 3, "pos": [0, 0], "offer": {"give_food": [3], "give_coin": [3]},
+			"present": [{"id": 3, "name": "Roellen Kaorri", "pos": [0, 1], "asleep": false}]}
+	var ci_l: Array = Game.items(ci_v, 3, ci_names).map(func(x): return str(x["label"]))
+	check(not ci_l.has("Give food to Roellen Kaorri") and ci_l.has("Give Roellen Kaorri 3 coin"), "Give food with no food (§3.2): %s" % [ci_l])
+	ci_v["food"] = 2
+	check((Game.items(ci_v, 3, ci_names).map(func(x): return str(x["label"])) as Array).has("Give food to Roellen Kaorri"), "no Give food with food")
+	var ci_bed := {"label": "Rest in your bed", "action": "use", "target": -1, "thing": 5}
+	check(Game.with_rest([ci_bed]).map(func(x): return str(x["label"])) == [Game.REST_ITEM], "two rests side by side (§3.3)")
+	var ci_w := {"tick": 70, "pos": [0, 0], "kin": [{"id": 3, "name": "Roellen Kaorri"}], "present": [],
+			"sources": [{"id": 30, "kind": "plot", "pos": [0, 1], "room": 2, "working": 0}], "offer": {"work_at": [30], "work_for": [3]}}
+	var ci_tbl := {"plot": {"kind": "plot", "name": "field plot", "label": "work the plot", "room": 2}}
+	check(not Game.items(ci_w, -1, {}, -1, {}, null, true, ci_tbl).any(func(x): return x.has("for")), "a work-for pick without `for`")
+	var ci_wf: Array = Game.items(ci_w, -1, {}, -1, {}, null, true, ci_tbl, true)
+	check(ci_wf.size() == 2 and str(ci_wf[-1]["label"]) == "Work the field for Roellen Kaorri" and int(ci_wf[-1]["for"]) == 3,
+			"the work-for pick: %s" % [ci_wf])
+	check(LiveClient.menu({"offer": {"work_for": [3], "sell_food": [5], "give_chest": []}}).is_empty(), "Engine 157's offers as person buttons")
+	var ci_lc := LiveClient.new()
+	check(not ci_lc.supports_act_field("for"), "an act field before a welcome")
+	ci_lc.welcome = {"verbs": {"act": {"action": [], "for": [0, 9]}}}
+	check(ci_lc.supports_act_field("for") and not ci_lc.supports_act_field("count"), "supports_act_field")
+	var ci_e := {"id": 1, "kind": "produce", "tick": 80, "origin": "rule", "actor": 0, "parents": [], "data": {"food": 3, "source": 30, "for": 3}}
+	check(str(Inhabitant.own_e157_words(ci_e, 0, ci_names).get("line", "")) == "Worked the field for Roellen Kaorri: 3 food"
+			and Inhabitant.own_e157_words(ci_e, 3, ci_names).is_empty(), "the work-for yield's words")
+	var ci_g := ci_e.merged({"kind": "receipt", "data": {"action": "give_chest", "ok": true, "why": "gave to the village", "what": "food", "count": 1}}, true)
+	check(str(Inhabitant.own_e157_words(ci_g, 0, ci_names).get("line", "")) == "You gave 1 food to the granary.", "a gift's words")
+	check(Inhabitant.market_nudge({"stall": {}, "offer": {"sell_food": [5]}}, GoodsTable.from_welcome({"world": {"goods": [
+			{"id": "axe", "label": "axe", "plural": "axes", "price": 4}]}}), false, false) == "", "the market nudge without `count`")
+	check(not (Inhabitant.board_view({"offer": {"give_chest": []}}, false)["offer"] as Dictionary).has("give_chest"), "gift chips without `what`")
+	check(Inhabitant.full_source_reason({"room": 2, "working": 2}) == "no room"
+			and Inhabitant.full_source_reason({"kind": "plot", "room": 2, "working": 2}, {"plot": {"job": "farmer"}}, "crafter") == "no room"
+			and Inhabitant.full_source_reason({"kind": "plot", "room": 2, "working": 2}, {"plot": {"job": "farmer"}}, "farmer") == ""
+			and Inhabitant.full_source_reason({"kind": "tree", "stock": 0, "room": 2, "working": 2}, {"tree": {"job": "woodcutter"}}, "woodcutter") == "nothing left"
+			and Inhabitant.full_source_reason({"room": 2, "working": 1}) == "",
+			"a full source's reason (§3.6)")
+	check(Inhabitant.works_at({"work": {"source": 4, "progress": 0}}, 4) and not Inhabitant.works_at({"work": {"source": 4}}, 5)
+			and not Inhabitant.works_at({"work": "busy"}, 4) and not Inhabitant.works_at({}, 4), "your own work's source (§3.6)")
 
 	if bad.is_empty():
 		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, a deal's terms, the status line, the look's contrast,"

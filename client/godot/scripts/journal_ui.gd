@@ -13,6 +13,11 @@
 # a village day, newest first, headed by that day's dawn card as it was said, then the day's facts (chronicle.gd's
 # row: made, sold, the purse's change, promises kept and broken, the tasks done, what was said of you) and its
 # chapters' beats; away from the plaza, the chest's last reading leads it.
+# Wave E C-EI (Engine 157, each only where the engine sends it, so against Engine 156 the page is as it was): a field
+# you worked for someone goes in the Heard Log as work, in the feed's words ("Worked the field for Rodelu: 3 food",
+# work_ui.produce_for_feed_line: the food stays in your pack, so never "gave"); your gifts to the village go in the
+# day-book under their day ("Gave 5 coin to the village chest", "Gave 1 food to the granary"); and the kept reading
+# says the granary where the reading had one (notice_board.reading_line).
 extends Control
 
 const Art := preload("res://scripts/art.gd")
@@ -22,6 +27,8 @@ const Promises := preload("res://scripts/promise_list.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
 const Chronicle := preload("res://scripts/chronicle.gd")
 const NoticeBoard := preload("res://scripts/notice_board.gd")
+const WorkUI := preload("res://scripts/work_ui.gd")
+const Almanac := preload("res://scripts/almanac.gd")
 
 const TABS := ["promises", "people", "log", "household"]
 const TAB_NAME := {"promises": "Promises", "people": "People Met", "log": "Heard Log", "household": "Household"}
@@ -89,6 +96,10 @@ func take_events(evs: Array, me_id: int, names: Dictionary, roles: Dictionary = 
 				continue
 			_taken[int(e["id"])] = true
 		var kind := str(e.get("kind", ""))
+		var worked := WorkUI.produce_for_feed_line(e, names) if e.get("actor") != null and int(e["actor"]) == me_id else ""
+		if worked != "":  # Engine 157 (C-EI): a field worked for someone, as work: the food is in your own pack
+			_log(int(e.get("tick", 0)), "[i]%s[/i]" % worked.replace("[", "[lb]"))
+			continue
 		var goods := GoodsTable.describe_event(e, me_id, names, tbl)
 		if goods != "":
 			_log(int(e.get("tick", 0)), "[i]%s[/i]" % goods.replace("[", "[lb]"))
@@ -276,12 +287,42 @@ static func sign_lines(signs: Array, names: Dictionary = {}, evs: Array = [], me
 	return out
 
 
-static func household_lines(rows: Array, cards: Dictionary, reading: String = "", chapters: Array = [], tbl = null) -> Array:
+static func gift_lines(evs: Array, me_id: int, per_day: int = Chronicle.DAY) -> Dictionary:
+	## Engine 157 (C-EI): your gifts to the village by day, {day: [line]} in the order given, each `chest_gift` of yours
+	## once (by id): "Gave 5 coin to the village chest" ({coin, chest}), "Gave 1 food to the granary" ({food, store}).
+	## {} with none, as against Engine 156, which sends no gifts.
+	var out := {}
+	var seen := {}
+	var pd := maxi(1, per_day)
+	for e in evs:
+		if not e is Dictionary or str(e.get("kind", "")) != "chest_gift" or e.get("actor") == null or int(e["actor"]) != me_id:
+			continue
+		if typeof(e.get("id")) in [TYPE_INT, TYPE_FLOAT]:
+			if seen.has(int(e["id"])):
+				continue
+			seen[int(e["id"])] = true
+		var d: Dictionary = e.get("data") if e.get("data") is Dictionary else {}
+		var line := ""
+		if typeof(d.get("coin")) in [TYPE_INT, TYPE_FLOAT] and int(d["coin"]) > 0:
+			line = "Gave %d coin to the village chest" % int(d["coin"])
+		elif typeof(d.get("food")) in [TYPE_INT, TYPE_FLOAT] and int(d["food"]) > 0:
+			line = "Gave %d food to the granary" % int(d["food"])
+		if line == "" or not typeof(e.get("tick")) in [TYPE_INT, TYPE_FLOAT]:
+			continue
+		var day := Almanac.day_index(int(e["tick"]), pd)
+		if not out.has(day):
+			out[day] = []
+		out[day].append(line)
+	return out
+
+
+static func household_lines(rows: Array, cards: Dictionary, reading: String = "", chapters: Array = [], tbl = null,
+		gifts: Dictionary = {}) -> Array:
 	## The Household tab's day-book (03 §2.4), BBCode lines, an entry a village day, newest first: "Day 3" in bold,
-	## that day's dawn card as it was said (dawn_card.cards), the day's facts (chronicle.day_line), what was said of
-	## you (HEARD_A_DAY at most) and its chapters' beats. `rows` and `chapters` are chronicle.build's; `reading`, the
-	## chest's last reading away from the plaza (notice_board.reading_line), leads the page. Facts only: no forecast,
-	## no need. [] with nothing to write.
+	## that day's dawn card as it was said (dawn_card.cards), the day's facts (chronicle.day_line), your gifts to the
+	## village that day (gift_lines, Engine 157), what was said of you (HEARD_A_DAY at most) and its chapters' beats.
+	## `rows` and `chapters` are chronicle.build's; `reading`, the chest's last reading away from the plaza
+	## (notice_board.reading_line), leads the page. Facts only: no forecast, no need. [] with nothing to write.
 	var muted := Look.PARCHMENT_MUTED.to_html(false)
 	var esc := func(x) -> String: return str(x).replace("[", "[lb]")
 	var out := []
@@ -299,6 +340,10 @@ static func household_lines(rows: Array, cards: Dictionary, reading: String = ""
 		var facts := Chronicle.day_line(r, tbl)
 		if facts != "":
 			entry.append(esc.call(facts.left(1).to_upper() + facts.substr(1)))
+		var gave = gifts.get(d)
+		if gave is Array:
+			for g in gave:
+				entry.append(esc.call(g))
 		var heard: Array = r.get("heard", [])
 		for h in heard.slice(maxi(0, heard.size() - HEARD_A_DAY)):
 			entry.append("Heard: %s" % esc.call(h["line"]))
@@ -474,9 +519,10 @@ func _refresh() -> void:
 			var reading := ""
 			var cr = ctl.get("chest_read")
 			if cr is Dictionary and not cr.is_empty() and NoticeBoard.civic_of(ctl.client.view).is_empty():
-				reading = NoticeBoard.reading_line(int(cr["chest"]), int(cr["tick"]), ctl.client.ticks_per_day())
+				reading = NoticeBoard.reading_line(int(cr["chest"]), int(cr["tick"]), ctl.client.ticks_per_day(),
+						cr["granary"] if cr.get("granary") is Dictionary else {})  # Engine 157: the granary the reading had
 			var lines := household_lines(ch.get("day_rows", []), dw.cards if dw != null else {}, reading, ch.get("chapters", []),
-					ctl.get("goods_tbl"))
+					ctl.get("goods_tbl"), gift_lines(ctl.client.seen_events, me_id, ctl.client.ticks_per_day()))
 			_body.text = "\n".join(lines) if not lines.is_empty() else \
 					"[color=#%s]Your days are written here, one a day: what you made and sold, your purse, the promises kept and broken.[/color]" % Look.PARCHMENT_MUTED.to_html(false)
 		"log":

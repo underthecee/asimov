@@ -21,9 +21,11 @@ static func tex(name: String) -> Texture2D:
 		var path := "res://art/%s.png" % name
 		if ResourceLoader.exists(path):  # an export (or a project the editor has opened) holds the imported image
 			_tex[name] = load(path)
-		else:  # a plain checkout: straight from the file
+		elif FileAccess.file_exists(path):  # a plain checkout: straight from the file
 			var img := Image.load_from_file(ProjectSettings.globalize_path(path))
 			_tex[name] = ImageTexture.create_from_image(img) if img != null else null
+		else:  # no such picture (woods, soft_crops): the plain shapes, without an error each load (playtest §3.9)
+			_tex[name] = null
 	return _tex[name]
 
 

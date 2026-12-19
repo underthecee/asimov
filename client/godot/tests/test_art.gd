@@ -159,6 +159,8 @@ func _init() -> void:
 	check(done.get("sources") == [true, true, true], "the sources' pictures didn't draw: %s" % [done.get("sources")])
 	check(done.get("fx", false), "the effects, the meadow or the well's water didn't draw")
 	check(fx.active_count() == 0, "effects outlived their time in the draw: %d left" % fx.active_count())
+	# Wave E C-EI (playtest §3.9): a picture with no file is null (its plain shapes are drawn) and loads no error
+	check(Art.tex("woods") == null and Art.tex("soft_crops") == null and Art.tex("crops") != null, "missing art")
 	if bad.is_empty():
 		print("art: ok (%d pictures at their sizes, looks, facing, the hour's light, night_shade, unknown things, " % SIZES.size()
 				+ "the sources' and meadow's sheets, %d meadow pieces steady and clear of places and paths, the effects)" % md.size())
