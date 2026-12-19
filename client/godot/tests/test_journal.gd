@@ -3,7 +3,7 @@
 # number), each event taken in once however often it comes, the heard log with its times and its cap, and the page:
 # its tabs open with their console line and none of its buttons takes the keys. Aorangi Wave B (03 §2.3, §2.4; PD3):
 # the Promises tab's tallies of your word and the households' signs (never a tier word or a count), and the Household
-# tab's day-book.
+# tab's day-book. Wave E C-E1b: a line of yours that held nothing (`unheld`) goes in the heard log, never the tally.
 extends SceneTree
 
 const Journal := preload("res://scripts/journal_ui.gd")
@@ -112,8 +112,10 @@ func _init() -> void:
 			"a tally with no word given")
 	check(Journal.tally_lines(Journal.word_tally(wevs.slice(5, 7), 1)) == ["Owed to you: 1 kept · 1 broken"],
 			"only words owed to you: %s" % [Journal.tally_lines(Journal.word_tally(wevs.slice(5, 7), 1))])
-	# E156-now (Wave D blueprint §2.2): a missed is late only with no `why`; one you waited for alone, were too sick
-	# for or held the body through is no fault of yours
+	# E156-now (Wave D blueprint §2.2): a missed counts late only with no `why` (a delivery whose time ran out with
+	# nobody found to hand it to: contracts._deliver_ended); one with a why (you waited alone, were too sick, or held
+	# the body) says why its time moved and isn't counted. Neither is a verdict of fault: the engine calls the no-why
+	# miss no fault of the one who owes too.
 	var whys := wevs + [
 		{"id": 39, "tick": 115, "kind": "missed", "actor": 1, "data": {"to": 4, "contract": 27, "due": null, "why": "alone"}},
 		{"id": 40, "tick": 116, "kind": "missed", "actor": 1, "data": {"to": 5, "contract": 28, "due": 252, "why": "sick"}},
@@ -121,6 +123,34 @@ func _init() -> void:
 		{"id": 42, "tick": 118, "kind": "missed", "actor": 1, "data": {"to": 6, "contract": 30, "due": null}}]
 	var wt := Journal.word_tally(whys, 1)
 	check(wt["late"] == 2 and wt["kept"] == 2 and wt["broken"] == 1, "a missed with a why counted late: %s" % [wt])
+	# Wave E C-E1b (Aorangi Wave D 02 §2.2): a line of yours that held nothing (`unheld`, Engine 156) is "talk", honesty
+	# about what your words did: written in the Heard Log in the feed's words, never a count of your word (no debt, no
+	# fault), and no exchange with anyone
+	check(Journal.WORD_KINDS["unheld"] == "talk" and Journal.WORD_KINDS["missed"] == "late" and Journal.WORD_KINDS.size() == 5,
+			"the word kinds: %s" % [Journal.WORD_KINDS])
+	var held_not := [
+		{"id": 50, "tick": 120, "kind": "unheld", "actor": 1, "data": {"to": 4, "why": "request", "line": 49}},
+		{"id": 51, "tick": 121, "kind": "unheld", "actor": 1, "data": {"to": 5, "why": "a_future_reason", "line": 48}},
+		{"id": 52, "tick": 122, "kind": "unheld", "actor": 4, "data": {"to": 1, "why": "terms", "line": 47}},  # Ari's line, not yours
+		{"id": 53, "tick": 123, "kind": "unheld", "actor": 1, "data": {"why": "terms", "line": 46}},  # to nobody
+		{"id": 54, "tick": 124, "kind": "unheld", "actor": 1, "data": {"to": 7, "line": 45}},  # someone with no name yet, no why
+		{"id": 55, "tick": 125, "kind": "unheld", "actor": 1.0, "data": {"to": 6.0, "why": null, "line": 44}}]  # ids as JSON floats
+	check(Journal.word_tally(wevs + held_not, 1) == tally and Journal.word_tally(held_not, 1) == Journal.word_tally([], 1)
+			and Journal.word_tally(held_not, 4) == Journal.word_tally([], 4), "an unheld counted in your word's tally: %s" % [Journal.word_tally(held_not, 1)])
+	var hj = Journal.new()
+	hj.take_events(held_not, 1, names)
+	hj.take_events(held_not, 1, names)  # each once, however often it comes
+	var held_log: Array = hj.heard_log.map(func(x): return x[1])
+	check(held_log == ["[i]Ari Kaor didn't take that as a promise: words alone can't settle a request or trade.[/i]",
+			"[i]Bo Lumi didn't take that as a promise: nothing was set from it.[/i]",
+			"[i]Someone didn't take that as a promise: they couldn't tell what you meant.[/i]",
+			"[i]Cal Vota didn't take that as a promise: they couldn't tell what you meant.[/i]"]
+			and hj.heard_log.map(func(x): return int(x[0])) == [120, 121, 124, 125], "the unheld lines in the log: %s" % [hj.heard_log])
+	check(hj.people.is_empty() and not held_log.any(func(l): return "7" in l or "#" in l), "an unheld counted an exchange, or named a number: %s" % [hj.people])
+	hj.take_events([{"id": 56, "tick": 126, "kind": "unheld", "actor": 1, "data": {"to": 9, "why": "terms", "line": 43}}], 1, {9: "[b]Dee[/b] Vale"})
+	check(str(hj.heard_log[-1][1]) == "[i][lb]b]Dee[lb]/b] Vale didn't take that as a promise: it needs a plain day, hour and place.[/i]",
+			"an unheld's name drew as markup: %s" % hj.heard_log[-1][1])
+	hj.free()
 	# the households' signs (view.standing, E156): a line a household, its latest, the newest first, in the engine's
 	# words; never standing's tier, its cloud or its counts
 	var standing := {"tier": "trusted", "cloud": "warm", "households_other": 83, "spoken_of": 61, "signs": [

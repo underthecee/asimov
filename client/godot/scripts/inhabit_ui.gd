@@ -1,6 +1,9 @@
 # Plain words for an inhabitant: what each event it witnessed means, its status, its plan, who is here and
 # what each button does. Only reads what the server sent (the view, the witnessed events and the names in
 # them); it never decides anything, and an act is still the server's offer, sent as it is.
+# Wave E C-E1b (Aorangi Wave D 02 §2.2): a line of yours that held nothing (your own `unheld`) has its feed line, in
+# the reasons the conversation stage tags it with (UNHELD_WHY, kept here so both say the same words); and their
+# say-back (G1: their ask that reads your own line back to you) is worded as asking you to confirm, never as a give.
 extends RefCounted
 
 # verbs-1: the words for each verb and for each reason a receipt can carry are the verb table's
@@ -24,6 +27,12 @@ const ASKS_OF_YOU := ["ask_food", "ask_kin", "buy_from", "trade"]  # the acts ai
 const BY_THEM := VerbWords.BY_THEM
 const ASKING := VerbWords.ASKING
 const ASKED := VerbWords.ASKED
+# C-E1b: their say-back (G1 puts it in view.asks; Engine 156 never does) is no act of theirs on you, so it isn't in the
+# verb table's ASKED: it asks you to confirm what you meant. A yes (agree) books exactly what it read back; a no, or no
+# answer by its hour, sets nothing (sim_twoway.TwoWay._tw_finish).
+const SAYBACK := "sayback"
+const SAYBACK_ASKED := "asked you to confirm what you meant"
+const SAYBACK_VERB := "Confirm"
 const HERE_ONLY := VerbWords.HERE_ONLY  # sim.INSTANT_STEPS: refused with the target elsewhere
 const RATED := VerbWords.RATED  # held to the cooldown (sim.RATED_ACTS)
 # things-1: the verbs that name a thing, and by kind a thing's name and the label of each verb it allows
@@ -372,6 +381,11 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 		"fire":
 			return "Fire! A family's food stores burn."
 		"ask":
+			if str(d.get("action", "")) == SAYBACK:  # C-E1b: never witnessed (the reply says its question); worded if one comes
+				if d.get("to") == null or int(d["to"]) != me_id:
+					return ""
+				var question := sayback_question(d)
+				return "%s %s%s" % [a, ask_phrase(d), ": “%s”" % question.replace("[", "[lb]") if question != "" else "."]
 			if str(d.get("action", "")) == "trade" and d.has("what") and d.has("price"):
 				if d.get("to") != null and int(d["to"]) == me_id:
 					return "%s %s. %s, or not now?" % [a, ask_phrase(d), ask_verb(d)]
@@ -410,6 +424,9 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 			return deal_line(d, me_id, names, kinds)
 		"contract", "kept", "breach", "missed", "mended":  # contract-1: a promise made, kept, broken, late, made good
 			return promise_line(e, me_id, names)
+		"unheld":  # C-E1b: a line of yours that held nothing, quiet, with why (honesty: no ledger change)
+			var held_not := unheld_line(e, me_id, names)
+			return "[color=#8a93a6]%s[/color]" % held_not if held_not != "" else ""
 		"reply":  # say-1: a villager's answer to what was said to it
 			if not d.has("says"):  # reach-1: seen answering, from too far to hear
 				return "%s answers %s, too far off to hear." % [a, _who(d.get("with"), me_id, names)]
@@ -653,6 +670,56 @@ static func missed_line(d: Dictionary, a: String, to: String, by_me: bool, to_me
 	return "%s couldn't hand %s what %s promised: it is now owed %s." % [a, to, they, then]
 
 
+# Wave E C-E1 (Aorangi Wave D 02 §2.2): why a line of yours held nothing, by its `unheld` event's `why`: every key of
+# sim_twoway.UNHELD_SAY and "released", each true for every cause the engine has for it (sim_twoway.py, the reviews of
+# rounds 3 to 5): "asleep" and "away" never say anyone is asleep; "mixed" and "repayment" say nothing changed hands;
+# "" is UNHELD_SAY's own fallback, "unsure"'s. The stage's tag (convo_stage.unheld_tag) and the feed's line
+# (unheld_line) say these words; C-E1b keeps them here, so the stage (which preloads this script) and the feed share them.
+const UNHELD_WHY := {
+	"": "they couldn't tell what you meant",
+	"unsure": "they couldn't tell what you meant",
+	"terms": "it needs a plain day, hour and place",
+	"shape": "say what you'll bring or where you'll meet, and when",
+	"mixed": "two things at once, so neither counts",
+	"request": "words alone can't settle a request or trade",
+	"busy": "they couldn't settle anything new just then",
+	"duplicate": "that's already promised between you",
+	"repayment": "heard as repaying what's owed; nothing changed hands",
+	"goods": "that isn't something anyone can be held to",
+	"place": "it needs a place in the village you both know",
+	"day": "it can't be set for that day",
+	"past": "that hour has already passed",
+	"late": "it's too late in the day for it",
+	"asleep": "it can't be set for that time",
+	"away": "it can't be set for that time",
+	"count": "it needs a plain number, no more than can be promised",
+	"bring": "they didn't promise to bring anything",
+	"released": "you had let go before they took it in",
+}
+const UNHELD_ELSE := "nothing was set from it"  # a reason this client doesn't know yet
+
+
+static func unheld_reason(why) -> String:
+	## Why a line of yours held nothing, in a few words, by its `unheld` event's `why` (UNHELD_WHY): a why that isn't a
+	## word (missing, null) is UNHELD_SAY's fallback, ""; UNHELD_ELSE for a reason this client doesn't know.
+	return str(UNHELD_WHY.get(why if why is String else "", UNHELD_ELSE))
+
+
+static func unheld_line(e: Dictionary, me_id: int, names: Dictionary) -> String:
+	## C-E1b: your own `unheld {to, why, line}` (Engine 156 sends it), in words and uncoloured, for the feed and the
+	## journal: "Ari Kaor didn't take that as a promise: it needs a plain day, hour and place." "" for anyone else's, or
+	## one naming nobody else. Never your line's words: the event names only its id (the stage tags the line itself,
+	## convo_stage.unheld_cues), so it says "that".
+	var d = e.get("data")
+	var actor = e.get("actor")
+	if me_id < 0 or not (d is Dictionary) or not (typeof(actor) in [TYPE_INT, TYPE_FLOAT]) or int(actor) != me_id:
+		return ""
+	var to = d.get("to")
+	if not (typeof(to) in [TYPE_INT, TYPE_FLOAT]) or int(to) == me_id:
+		return ""
+	return "%s didn't take that as a promise: %s." % [_who(to, me_id, names, true), unheld_reason(d.get("why"))]
+
+
 static func deal_line(d: Dictionary, me_id: int, names: Dictionary, kinds := {}) -> String:
 	## talk-1: "Vone gave you 1 food", "You bought 1 food from Vone for 6 coin", or why a yes didn't settle.
 	if str(d.get("move", "")) in ["offer", "dialogue_deal"]:
@@ -838,12 +905,25 @@ static func ask_phrase(d: Dictionary) -> String:
 	if action == "sell_to" and d.has("price"):
 		var due := maxi(0, int(d["price"]) - int(d.get("paid", 0)))
 		return "offered to sell you 1 food for %d coin" % due
+	if action == SAYBACK:  # C-E1b: your own line read back to you, never "asked you something"
+		return SAYBACK_ASKED
 	return ASKED.get(action, "asked you something")
 
 
+static func sayback_question(q: Dictionary) -> String:
+	## C-E1b: the question a say-back asks (G1's `question`, as the engine's ask holds it), on one line: "" for none,
+	## an empty one, or an ask that isn't a say-back.
+	if str(q.get("action", "")) != SAYBACK or not (q.get("question") is String):
+		return ""
+	return RegEx.create_from_string("\\s+").sub(str(q["question"]), " ", true).strip_edges()
+
+
 static func ask_verb(d: Dictionary) -> String:
-	## Action verb for answering a pending ask (`Sell`/`Buy`/`Trade` for deals, `Give` for food asks).
+	## Action verb for answering a pending ask (`Sell`/`Buy`/`Trade` for deals, `Confirm` for a say-back, `Give` for
+	## food asks).
 	var action := str(d.get("action", ""))
+	if action == SAYBACK:
+		return SAYBACK_VERB
 	if action == "trade":
 		return "Sell"
 	if action == "sell_to":
@@ -865,6 +945,12 @@ static func asks(v: Dictionary, names: Dictionary, secs_per_tick: float) -> Stri
 	var out := []
 	for q in v.get("asks", []):
 		var left := int(q["until"]) - int(v["tick"])
+		if str(q.get("action", "")) == SAYBACK:  # C-E1b: what they read back to you, and that no answer sets nothing
+			var question := sayback_question(q)
+			out.append("[color=#f0c060][b]%s %s.[/b]%s\nYes, that's it, or no, not that? You have %d tick%s (about %ds); with no answer, nothing is set.[/color]"
+					% [str(q.get("name", "Someone")), ask_phrase(q), "\n    [i]“%s”[/i]" % question.replace("[", "[lb]") if question != "" else "",
+					left, "" if left == 1 else "s", int(left * secs_per_tick)])
+			continue
 		out.append("[color=#f0c060][b]%s %s.[/b]%s\n%s, or not now? You have %d tick%s (about %ds); no answer counts as not now.[/color]"
 				% [q["name"], ask_phrase(q), said(q), ask_verb(q), left, "" if left == 1 else "s",
 				int(left * secs_per_tick)])

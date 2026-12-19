@@ -3,6 +3,7 @@ asiimov.live that holds the world's token itself and lets only one inhabitant th
 
     python scripts/web_play.py --upstream ws://127.0.0.1:8765/ --build build/web-live --invite auto
     python scripts/web_play.py --launch --out runs/web --agents 25 --sandbox --invite auto
+    python scripts/web_play.py --per-visitor --resumable --out runs/pv --core-v2 --invite auto
 
 A tester opens the page, picks a villager and enters; the page loads the Godot web build from /play/ and its
 socket goes through /ws, where the hello is checked (invite, sessions, scope, the pinned villager, a body already
@@ -10,11 +11,18 @@ held) before anything reaches the world, and the upstream token is put in on the
 upstream socket, so asiimov.live releases the body. An observer (one god-scope socket of the gateway's own) reads
 who is playing and the world's clock for /api/status.
 
+--per-visitor gives each tester a world of their own, copied from a template warmed once; with --resumable that world
+is theirs to come back to for a week (an aw_world cookie): parked, with no process running, while they are away,
+reopened paused where they left it, evicted past its TTL or the disk budget, and kept to look at (never reopened) once
+an engine update can't read it (plan: Wave D 02 §3.1).
+
 Standard library only, and nothing from asiimov: it runs beside the engine, not inside it."""
 import argparse
 import asyncio
 import base64
+import calendar
 import copy
+import fcntl
 import gzip
 import hashlib
 import hmac
@@ -153,6 +161,18 @@ REASON_MAX, NOTE_MAX = 200, 2000
 # what a visitor's copy of the template leaves behind: the template's own sidecar, log and narration, so a
 # visitor's digest holds their session only
 COPY_SKIP = ("live.log", "runner.jsonl", "narration.jsonl", "*.tmp", ".*")
+# --resumable (P2-A, Wave D 02 §3.1): a visitor's world is theirs to come back to. An aw_world cookie names it (aw_sid
+# keeps naming one session's digest and exit note), the registry in --worlds-dir says where it is and how it was left,
+# a lock on it keeps it to one tab, and between visits it is parked: no process runs, so it stands still at $0.
+WORLD_COOKIE = "aw_world"
+WORLD_RE = re.compile(r"^w-[0-9a-f]{16}$")
+WORLD_AGE = COOKIE_AGE            # 7 days, as the invite (PC-9)
+REGISTRY = "worlds.json"
+EVICTED_KEEP_S = 30 * 24 * 3600   # an evicted world's row is kept this long, so a returning cookie can be told
+SNAPSHOTS_KEPT = 2                # a parked world's newest snapshots: resume needs the newest valid one, the second
+                                  # covers a torn write
+WORLD_SESSIONS_MAX = 200          # the session ids a registry row lists, newest last
+NEXT_HOPS = 8                     # a cookie's world, followed through the new worlds it led to (a stale one's `next`)
 
 
 def log(*a):
@@ -756,6 +776,59 @@ def exit_note(reason: str, note: str, at: str) -> str:
             f"- Note: {one_line(note, NOTE_MAX) or '(none)'}\n- Sent: {at}\n")
 
 
+def _ts(s) -> float | None:
+    """A utc_now() stamp as seconds since the epoch, or None when it isn't one."""
+    try:
+        return float(calendar.timegm(time.strptime(s, "%Y-%m-%dT%H:%M:%SZ")))
+    except (TypeError, ValueError):
+        return None
+
+
+def dir_bytes(path: str) -> int:
+    """What a run directory holds on disk, in bytes (its files' sizes; links not followed)."""
+    total = 0
+    for root, _, files in os.walk(path):
+        for n in files:
+            try:
+                total += os.lstat(os.path.join(root, n)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def park_dir(run_dir: str, keep: int = SNAPSHOTS_KEPT) -> tuple[int | None, int]:
+    """--resumable: a stopped world's snapshots cut to the newest `keep` (persist's resume reads only the newest valid
+    one; the one before covers a torn write), then its tick and its size in bytes. The tick is its newest snapshot's:
+    the stop's close takes one, unless an act was taken ahead of its tick (a leave's release), when the reopen re-runs
+    from the one before; that is the same day (one is taken at each day's start)."""
+    d = os.path.join(run_dir, "snapshots")
+    try:
+        names = sorted(n for n in os.listdir(d) if re.fullmatch(r"[0-9]{8}\.json", n))
+    except OSError:
+        names = []
+    for n in names[:max(0, len(names) - keep)]:
+        try:
+            os.unlink(os.path.join(d, n))
+        except OSError:
+            pass
+    return (int(names[-1][:8]) if names else None), dir_bytes(run_dir)
+
+
+def world_lock(path: str):
+    """The lock that keeps a world to one session (`path`, its .lock): the open file holding an exclusive flock, or None
+    when another holds it. Handed to the world's asiimov.live too, so a child the gateway left running still holds it."""
+    try:
+        f = open(path, "a+b")
+    except OSError:
+        return None
+    try:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
 @dataclass
 class World:
     """One visitor's world: its session id (its directory's name) and the asiimov.live serving it."""
@@ -767,18 +840,25 @@ class World:
     started_at: str = ""
     end_reason: str | None = None
     ending: bool = False
+    wid: str | None = None    # --resumable: the world this session plays (its aw_world), parked when it ends
+    dir: str | None = None    # its run directory: sessions_dir/sid, or with --resumable worlds_dir/wid
+    resumed: bool = False     # --resumable: a parked world reopened (no template copy)
+    lock: object = None       # --resumable: its world_lock, held from reserve to teardown
 
 
 class Visitors:
     """--per-visitor: each inhabitant gets a copy of the warm template world, served by its own asiimov.live, which
     stops when the browser goes, falls idle or runs out of time. Then its digest and a meta file go to digests_dir
     (kept), its raw run stays in sessions_dir (the newest keep_sessions only), and the visitor is asked once why
-    they stopped."""
+    they stopped. --resumable: the copy is the visitor's world (worlds_dir/<wid>, named by their aw_world cookie),
+    parked between visits instead of pruned, and the next visit reopens it."""
 
     def __init__(self, template: str, sessions_dir: str, digests_dir: str, *, agents: int = 25, seed: int = 1,
                  sandbox: bool = False, tps: float = 1.0, paused: bool = False, extra=(), native: bool = True,
                  max_worlds: int = 4, idle_timeout: float = 600.0, max_session_s: float = 2700.0,
-                 keep_sessions: int = 15, live_wait: float = 120.0, core_v2: bool = False):
+                 keep_sessions: int = 15, live_wait: float = 120.0, core_v2: bool = False, resumable: bool = False,
+                 worlds_dir: str | None = None, worlds_max_bytes: int = 600 << 20, worlds_max: int = 100,
+                 world_ttl_s: float = 7 * 24 * 3600.0, engine: str | None = None):
         self.template, self.sessions_dir, self.digests_dir = template, sessions_dir, digests_dir
         self.agents, self.seed, self.sandbox, self.tps, self.paused = agents, seed, sandbox, tps, paused
         self.core_v2 = core_v2
@@ -790,6 +870,15 @@ class Visitors:
         self.minted: dict[str, float] = {}   # set as a cookie by /play/, no world yet
         self.teardowns: set = set()
         self.stopping = False
+        # --resumable: each visitor's world kept between visits (worlds_dir/<wid>, its row in worlds_dir/worlds.json),
+        # parked while they are away, evicted past its TTL or the disk budget. `key` names the template it came from
+        # and `engine` the engine that can reopen it (the template's, warmed by this code): another of either is stale.
+        self.resumable = resumable
+        self.worlds_dir = worlds_dir or os.path.join(os.path.dirname(os.path.abspath(sessions_dir)), "worlds")
+        self.worlds_max_bytes, self.worlds_max, self.world_ttl_s = worlds_max_bytes, worlds_max, world_ttl_s
+        self.key, self.engine = os.path.basename(os.path.normpath(template)), engine
+        self.registry: dict[str, dict] = {}
+        self.open_worlds: dict[str, World] = {}  # wid -> the session's World, from reserve to teardown
 
     def _path(self, sid: str, suffix: str) -> str:
         return os.path.join(self.digests_dir, sid + suffix)
@@ -825,6 +914,263 @@ class Visitors:
                 self.meta[n] = m
         for path in self.prunable():
             shutil.rmtree(path, ignore_errors=True)
+        if self.resumable:
+            self._load_registry()
+
+    # -- --resumable: the registry of parked worlds
+    def _world_dir(self, wid: str) -> str:
+        return os.path.join(self.worlds_dir, wid)
+
+    def _lock(self, wid: str):
+        return world_lock(os.path.join(self._world_dir(wid), ".lock"))
+
+    def _save_registry(self):
+        write_json(os.path.join(self.worlds_dir, REGISTRY), self.registry)
+
+    def _load_registry(self):
+        """At start (off the loop): the registry read back. A world a gateway left "open" is parked when nothing
+        holds its lock (that gateway is gone, and its asiimov.live with it); a parked one that this engine can't
+        reopen, or that another template made, is stale (§3.1.5). Then eviction (§3.1.4)."""
+        os.makedirs(self.worlds_dir, exist_ok=True)
+        self.engine = self.engine or _genesis_engine(self.template)
+        try:
+            with open(os.path.join(self.worlds_dir, REGISTRY), encoding="utf-8") as f:
+                reg = json.load(f)
+        except (OSError, ValueError):
+            reg = {}
+        self.registry = {k: v for k, v in reg.items() if WORLD_RE.fullmatch(k) and isinstance(v, dict)} \
+            if isinstance(reg, dict) else {}
+        for n in os.listdir(self.worlds_dir):
+            if n.startswith(".") and n.endswith(".partial"):  # a copy a stopped gateway never finished
+                shutil.rmtree(os.path.join(self.worlds_dir, n), ignore_errors=True)
+        for wid, row in self.registry.items():
+            if row.get("state") == "open":
+                lock = self._lock(wid)
+                if lock is None:
+                    log(f"world {wid}: still locked (an asiimov.live left running?); kept open")
+                    continue
+                try:
+                    tick, size = park_dir(self._world_dir(wid))
+                finally:
+                    lock.close()
+                row.update(state="parked", tick=tick, bytes=size)
+            if row.get("state") == "parked":
+                self._check_parked(wid, row)
+        for wid in self._evictions():
+            shutil.rmtree(self._world_dir(wid), ignore_errors=True)
+        self._save_registry()
+
+    def _check_parked(self, wid: str, row: dict) -> bool:
+        """Whether a parked world can be reopened here: its log is there, this template made it and this engine wrote
+        it. If not, it is stale (kept, readable by asiimov.viewer, until evicted) or, its directory gone, evicted."""
+        d = self._world_dir(wid)
+        if not os.path.exists(os.path.join(d, "events.jsonl")):
+            row.update(state="evicted", evicted_at=utc_now(), evicted_why="missing", bytes=0)
+            return False
+        engine = _genesis_engine(d)
+        if row.get("key") != self.key or engine != self.engine:
+            row.update(state="stale", stale_at=utc_now(), engine=engine)
+            log(f"world {wid}: stale (engine {engine}, template {row.get('key')}; this is engine {self.engine}, "
+                f"{self.key}); kept to look at")
+            return False
+        return True
+
+    def _resolve(self, wid: str) -> str:
+        """The world a cookie names: itself, or the new one it led to when it went stale or was cleared."""
+        for _ in range(NEXT_HOPS):
+            nxt = (self.registry.get(wid) or {}).get("next")
+            if not (isinstance(nxt, str) and WORLD_RE.fullmatch(nxt)):
+                break
+            wid = nxt
+        return wid
+
+    def mint_world(self) -> str:
+        while True:
+            wid = "w-" + secrets.token_hex(8)
+            if wid not in self.registry and not os.path.exists(self._world_dir(wid)):
+                return wid
+
+    def world_for(self, cookie_wid) -> str:
+        """The aw_world /play/ sets: the visitor's own world when it can be played (parked, or open in another tab),
+        else a fresh id: no world is made until a hello needs one."""
+        if isinstance(cookie_wid, str) and WORLD_RE.fullmatch(cookie_wid):
+            wid = self._resolve(cookie_wid)
+            row = self.registry.get(wid)
+            if row is None and not os.path.exists(self._world_dir(wid)):
+                return wid  # minted, never played yet
+            if row is not None and row.get("state") in ("parked", "open"):
+                return wid
+        return self.mint_world()
+
+    def village(self, headers: dict) -> dict | None:
+        """/api/status's `village`: the caller's own world by its aw_world cookie, for the start page (Continue as …,
+        or the one line for a world cleared or kept from before an update). None for a newcomer. Never another's."""
+        if not self.resumable:
+            return None
+        first = cookies(headers).get(WORLD_COOKIE, "")
+        if not WORLD_RE.fullmatch(first):
+            return None
+        wid = self._resolve(first)
+        row = self.registry.get(wid)
+        if row is None:
+            return None
+        state = "open" if wid in self.open_worlds else row.get("state")
+        if state not in ("parked", "open", "stale", "evicted"):
+            return None
+        tick = row.get("tick")
+        return {"state": state, "agent": row.get("agent") if safe_id(row.get("agent")) else None,
+                "agent_name": clean_str(row.get("agent_name"), 80),
+                "day": tick // TICKS_PER_DAY + 1 if safe_tick(tick) else None}
+
+    def _take_world(self, w: World, cookie_wid, agent) -> str | None:
+        """--resumable reserve (§3.1.2): the cookie's world resumed when it is parked, made by this template and
+        engine, and its seat is the one asked for; refused when it is open in another tab (world_open) or another seat
+        is asked (body_taken); otherwise a new world: under the cookie's id when that is fresh, else under a new one
+        the old row points to (`next`), a stale world kept and marked so. A hello with no aw_world gets the session
+        world it always did. Before anything awaits, so two tabs can't both take one world."""
+        if not (isinstance(cookie_wid, str) and WORLD_RE.fullmatch(cookie_wid)):
+            return None
+        wid = self._resolve(cookie_wid)
+        row = self.registry.get(wid)
+        if wid in self.open_worlds:
+            return "world_open"
+        if row is not None and row.get("state") in ("parked", "open"):
+            lock = self._lock(wid)
+            if lock is None:
+                return "world_open"
+            if self._check_parked(wid, row):
+                if row.get("agent") is not None and row["agent"] != agent:
+                    lock.close()
+                    return "body_taken"  # the same seat comes back; another is a new village
+                row.update(state="open", last_seen_at=utc_now())
+                w.wid, w.dir, w.lock, w.resumed = wid, self._world_dir(wid), lock, True
+                self.open_worlds[wid] = w
+                self._save_registry()
+                return None
+            lock.close()
+        if row is not None or os.path.exists(self._world_dir(wid)):
+            new = self.mint_world()
+            if row is not None:
+                row["next"] = new
+            wid = new
+        now = utc_now()
+        self.registry[wid] = {"dir": os.path.relpath(self._world_dir(wid), self.worlds_dir), "key": self.key,
+                              "engine": self.engine, "agent": agent, "agent_name": w.agent_name, "created_at": now,
+                              "last_seen_at": now, "tick": None, "bytes": 0, "state": "open", "sessions": []}
+        w.wid, w.dir = wid, self._world_dir(wid)
+        self.open_worlds[wid] = w
+        self._save_registry()
+        return None
+
+    async def _park(self, w: World):
+        """--resumable, after the stop: the world parked (its newest snapshots kept, its tick, size and this session
+        recorded) and its lock let go; a world that never got its copy is forgotten. Then eviction."""
+        wid, row = w.wid, self.registry.get(w.wid)
+        made = os.path.exists(os.path.join(w.dir, "events.jsonl"))
+        tick = size = None
+        if made:
+            try:
+                tick, size = await asyncio.to_thread(park_dir, w.dir)
+            except OSError as e:
+                log(f"world {wid}: not parked cleanly ({type(e).__name__}: {e})")
+        if w.lock is not None:
+            w.lock.close()  # its asiimov.live has exited (stop() waits), so this lets the lock go
+            w.lock = None
+        self.open_worlds.pop(wid, None)
+        if row is not None:
+            if not made:
+                self.registry.pop(wid, None)
+                await asyncio.to_thread(shutil.rmtree, w.dir, True)
+            else:
+                state = "stale" if (w.resumed and w.end_reason == "start_failed") else "parked"
+                row.update(state=state, last_seen_at=utc_now(), sessions=(row.get("sessions") or [])[
+                    -(WORLD_SESSIONS_MAX - 1):] + [w.sid], **({"tick": tick, "bytes": size} if size is not None else {}))
+                if state == "stale":
+                    log(f"world {wid}: resumed start failed; archived as stale at tick {tick} ({size} bytes)")
+                else:
+                    log(f"world {wid}: parked at tick {tick} ({size} bytes)")
+            try:
+                self._save_registry()
+            except OSError as e:
+                log(f"world {wid}: registry not written ({type(e).__name__}: {e})")
+        await self._evict()
+
+    def _evictions(self, now: float | None = None) -> list[str]:
+        """Which worlds go (§3.1.4), marked so in the registry before any is deleted: every parked or stale one not
+        seen for --world-ttl-days, then, while the rest hold more than --worlds-max-bytes or number more than
+        --worlds-max, the one seen longest ago. Never one open in a session (or locked by another). An evicted
+        row stays EVICTED_KEEP_S, so a returning cookie can be told, then goes."""
+        now = time.time() if now is None else now
+        out = []
+
+        def seen(row):
+            return _ts(row.get("last_seen_at")) or 0.0
+
+        def evict(wid, row, why):
+            if os.path.isdir(self._world_dir(wid)):
+                lock = self._lock(wid)
+                if lock is None:
+                    return False
+                lock.close()
+            row.update(state="evicted", evicted_at=utc_now(), evicted_why=why, bytes=0)
+            out.append(wid)
+            return True
+        kept = [(wid, row) for wid, row in self.registry.items()
+                if row.get("state") in ("parked", "stale") and wid not in self.open_worlds]
+        for wid, row in kept:
+            if now - seen(row) > self.world_ttl_s:
+                evict(wid, row, "ttl")
+        kept = sorted(((wid, row) for wid, row in kept if row.get("state") != "evicted"), key=lambda x: seen(x[1]))
+        held = sum(row.get("bytes") or 0 for wid, row in self.registry.items() if row.get("state") == "open"
+                   or wid in self.open_worlds)
+        while kept and (held + sum(r.get("bytes") or 0 for _, r in kept) > self.worlds_max_bytes
+                        or len(kept) > self.worlds_max):
+            wid, row = kept.pop(0)
+            if not evict(wid, row, "budget"):
+                held += row.get("bytes") or 0  # held by someone: it stays, and counts
+        for wid in [wid for wid, row in self.registry.items() if row.get("state") == "evicted"
+                    and now - (_ts(row.get("evicted_at")) or now) > EVICTED_KEEP_S]:
+            del self.registry[wid]
+        return out
+
+    async def _evict(self):
+        victims = self._evictions()
+        if victims:
+            try:
+                self._save_registry()
+            except OSError as e:
+                log(f"registry not written ({type(e).__name__}: {e})")
+            await asyncio.to_thread(lambda: [shutil.rmtree(self._world_dir(v), ignore_errors=True) for v in victims])
+            log(f"evicted {len(victims)} parked world(s): over the TTL or the disk budget")
+
+    async def forget(self, cookie_wid: str) -> str | None:
+        """POST /api/forget ("forget my village", PC-9): the world the cookie names, and every one it led to, deleted
+        with its registry row. Refused (world_open) while one is open in a session."""
+        chain, wid = [cookie_wid], cookie_wid
+        for _ in range(NEXT_HOPS):
+            nxt = (self.registry.get(wid) or {}).get("next")
+            if not (isinstance(nxt, str) and WORLD_RE.fullmatch(nxt)) or nxt in chain:
+                break
+            chain.append(wid := nxt)
+        locks = []
+        try:
+            for x in chain:
+                if x in self.open_worlds:
+                    return "world_open"
+                if os.path.exists(self._world_dir(x)):
+                    lock = self._lock(x)
+                    if lock is None:
+                        return "world_open"
+                    locks.append(lock)
+            gone = [x for x in chain if self.registry.pop(x, None) is not None or os.path.exists(self._world_dir(x))]
+            if gone:
+                self._save_registry()
+                await asyncio.to_thread(lambda: [shutil.rmtree(self._world_dir(x), ignore_errors=True) for x in gone])
+                log(f"forgot {len(gone)} world(s) at the visitor's word")
+            return None
+        finally:
+            for lock in locks:
+                lock.close()
 
     def _taken(self, sid: str) -> bool:
         return sid in self.worlds or sid in self.meta or os.path.exists(os.path.join(self.sessions_dir, sid))
@@ -839,9 +1185,15 @@ class Visitors:
                 self.minted[sid] = now
                 return sid
 
-    def reserve(self, cookie_sid: str | None, agent, name: str | None) -> World:
+    def reserve(self, cookie_sid: str | None, agent, name: str | None, cookie_wid: str | None = None) -> World | str:
         """A world's place, taken before anything awaits so --max-worlds holds. Its id is the visitor's cookie when
-        it is one this gateway minted and nothing has used yet, else a fresh one."""
+        it is one this gateway minted and nothing has used yet, else a fresh one. --resumable: the world itself is
+        the one the aw_world cookie names (_take_world), or a refusal (world_open, body_taken) as a string."""
+        w = World("", agent if type(agent) is int else None, name, started=time.monotonic(), started_at=utc_now())
+        if self.resumable:
+            why = self._take_world(w, cookie_wid, w.agent)
+            if why:
+                return why
         if cookie_sid is not None and SID_RE.fullmatch(cookie_sid) and cookie_sid in self.minted \
                 and not self._taken(cookie_sid):
             sid = cookie_sid
@@ -849,19 +1201,27 @@ class Visitors:
         else:
             sid = self.mint()
             self.minted.pop(sid)
-        w = World(sid, agent if type(agent) is int else None, name, started=time.monotonic(), started_at=utc_now())
+        w.sid = sid
+        w.dir = w.dir or os.path.join(self.sessions_dir, sid)
         self.worlds[sid] = w
         return w
 
     async def spawn(self, w: World, sess: "VisitorSession") -> str:
         """Copy the template and start w's asiimov.live: "ready" once it listens; "gone" when the browser left,
-        "stopped" when the gateway is stopping, "failed" otherwise."""
-        dst = os.path.join(self.sessions_dir, w.sid)
+        "stopped" when the gateway is stopping, "failed" otherwise. --resumable: a parked world is reopened where
+        it is instead, and either kind is held paused until the visitor's hello (--hold-until-inhabit)."""
+        dst = w.dir or os.path.join(self.sessions_dir, w.sid)
         try:
-            await asyncio.to_thread(copy_world, self.template, dst)
+            if not w.resumed:
+                await asyncio.to_thread(copy_world, self.template, dst)
+            if w.wid is not None and w.lock is None:
+                w.lock = self._lock(w.wid)  # a new world's: taken before anything runs in it
+                if w.lock is None:
+                    raise OSError(f"{dst} is locked")
             L = Launcher(dst, self.agents, self.seed, self.sandbox, self.tps, self.paused,
                          os.path.join(dst, "live.log"), self.extra, start_tick=0, native=self.native,
-                         core_v2=self.core_v2)
+                         core_v2=self.core_v2, hold=w.wid is not None,
+                         keep_fds=(w.lock.fileno(),) if w.lock is not None else ())
             L.start()
         except OSError as e:
             log(f"world {w.sid}: could not start ({type(e).__name__}: {e})")
@@ -915,13 +1275,18 @@ class Visitors:
             log(f"world {w.sid}: teardown failed ({type(e).__name__}: {e})")
         finally:
             self.worlds.pop(w.sid, None)
+            if w.wid is not None:
+                try:
+                    await self._park(w)
+                except Exception as e:
+                    log(f"world {w.wid}: parking failed ({type(e).__name__}: {e})")
         victims = self.prunable()
         if victims:
             await asyncio.to_thread(lambda: [shutil.rmtree(v, ignore_errors=True) for v in victims])
             log(f"pruned {len(victims)} raw session run(s); their digests stay")
 
     async def _record(self, w: World):
-        run_dir = os.path.join(self.sessions_dir, w.sid)
+        run_dir = w.dir or os.path.join(self.sessions_dir, w.sid)  # --resumable: the digest covers the world so far
         if os.path.exists(os.path.join(run_dir, "events.jsonl")):
             md = self._path(w.sid, ".md")
             try:
@@ -930,7 +1295,8 @@ class Visitors:
             except Exception as e:
                 log(f"world {w.sid}: digest failed ({type(e).__name__}: {e})")
         m = {"sid": w.sid, "agent": w.agent, "agent_name": w.agent_name, "started_at": w.started_at,
-             "ended_at": utc_now(), "end_reason": w.end_reason, "feedback_pending": True}
+             "ended_at": utc_now(), "end_reason": w.end_reason, "feedback_pending": True,
+             **({"world": w.wid, "resumed": w.resumed} if w.wid is not None else {})}
         try:
             await asyncio.to_thread(write_json, self._path(w.sid, ".meta.json"), m)
         except OSError as e:
@@ -971,16 +1337,21 @@ class Visitors:
         for w in list(self.worlds.values()):
             self.end(w, "gateway_stopping")
         while self.teardowns:
-            await asyncio.gather(*list(self.teardowns), return_exceptions=True)
+            ts = list(self.teardowns)
+            await asyncio.gather(*ts, return_exceptions=True)
+            self.teardowns.difference_update(ts)
+            if self.teardowns:
+                await asyncio.sleep(0)
 
 
 class VisitorSession(Session):
     """--per-visitor: past the gateway's checks, a browser's hello starts a world of its own from the template, and
     the relay goes there with that world's token. Its going (or its silence) stops the world."""
 
-    def __init__(self, gw: "Gateway", reader, writer, peer: str, sid: str | None):
+    def __init__(self, gw: "Gateway", reader, writer, peer: str, sid: str | None, wid: str | None = None):
         super().__init__(gw, reader, writer, peer)
         self.sid = sid
+        self.wid = wid  # --resumable: the aw_world cookie the upgrade came with
         self.world: World | None = None
 
     def _admit(self, hello: dict) -> str | None:
@@ -1000,7 +1371,10 @@ class VisitorSession(Session):
                 and not any(v.get("id") == agent for v in gw.observer.villagers):
             return "bad_agent"
         name = gw.observer.name(agent) if gw.observer is not None else None
-        self.world = vis.reserve(self.sid, agent, name)
+        got = vis.reserve(self.sid, agent, name, self.wid)
+        if isinstance(got, str):
+            return got  # --resumable: world_open (another tab has it) or body_taken (another seat in it)
+        self.world = got
         return None
 
     async def _connect(self):
@@ -2101,6 +2475,9 @@ class Gateway:
             if fb is not None:
                 out["feedback_pending"] = {"session": fb["sid"], "agent": fb.get("agent"),
                                            "agent_name": fb.get("agent_name")}
+            village = vis.village(headers)
+            if village is not None:
+                out["village"] = village
         if self.debug_status:
             out["detail"] = [s.to_dict() for s in sorted(self.sessions | self.active, key=lambda s: s.id)]
         return out
@@ -2155,6 +2532,10 @@ class Gateway:
         if req.method == "POST" and req.path == "/api/feedback" and self.visitors is not None:
             await self._feedback(reader, writer, req)
             return
+        if req.method == "POST" and req.path == "/api/forget" and self.visitors is not None \
+                and self.visitors.resumable:
+            await self._forget(reader, writer, req)
+            return
         if req.method not in ("GET", "HEAD"):
             await self._respond(writer, 405, {"Allow": "GET, HEAD"}, b"method not allowed\n")
             return
@@ -2191,7 +2572,8 @@ class Gateway:
              "X-Frame-Options": "DENY", **(headers or {})}
         if status != 304:
             h.setdefault("Content-Length", str(len(body) if length is None else length))
-        head = f"HTTP/1.1 {status} {STATUS.get(status, 'Status')}\r\n" + "".join(f"{k}: {v}\r\n" for k, v in h.items())
+        head = f"HTTP/1.1 {status} {STATUS.get(status, 'Status')}\r\n" + "".join(  # a list: the header once per item
+            f"{k}: {x}\r\n" for k, v in h.items() for x in (v if isinstance(v, list) else [v]))
         writer.write((head + "\r\n").encode("latin-1"))
         if body and not head_only and status != 304:
             writer.write(body)
@@ -2229,8 +2611,14 @@ class Gateway:
                 or not self.policy.invite_ok(req.headers):
             return None
         sid = self.visitors.mint()
-        return {"Set-Cookie": f"{SID_COOKIE}={sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SID_AGE}"
-                              + ("; Secure" if self._secure(req) else "")}
+        secure = "; Secure" if self._secure(req) else ""
+        sid_cookie = f"{SID_COOKIE}={sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SID_AGE}" + secure
+        if not self.visitors.resumable:
+            return {"Set-Cookie": sid_cookie}
+        # --resumable: and the world they come back to, its 7 days counted again from each entry (aw_sid stays first)
+        wid = self.visitors.world_for(cookies(req.headers).get(WORLD_COOKIE))
+        return {"Set-Cookie": [sid_cookie, f"{WORLD_COOKIE}={wid}; HttpOnly; SameSite=Lax; Path=/; Max-Age={WORLD_AGE}"
+                               + secure]}
 
     async def _feedback(self, reader, writer, req: Request):
         """POST /api/feedback: the one exit note of the caller's own ended session (its aw_sid), same-origin and
@@ -2293,6 +2681,43 @@ class Gateway:
             return await no(500, "not_saved")
         log(f"world {sid}: exit note {'skipped' if skip else 'received'}")
         clear = f"{SID_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0" + ("; Secure" if self._secure(req) else "")
+        await self._respond(writer, 200, {**jh, "Set-Cookie": clear}, b'{"ok": true}')
+
+    async def _forget(self, reader, writer, req: Request):
+        """POST /api/forget (--resumable): "forget my village" (PC-9). The caller's own world, by its aw_world cookie
+        only, same-origin and invited, a JSON body of at most 64 bytes: its directory and registry row are deleted
+        (and any world it led to), and the cookie cleared. A world open in a session is not (409 world_open).
+        Session digests stay, as eviction leaves them."""
+        h, vis = req.headers, self.visitors
+        jh = {"Content-Type": "application/json", "Cache-Control": "no-store"}
+
+        async def no(status: int, why: str):
+            await self._respond(writer, status, jh, json.dumps({"ok": False, "error": why}).encode())
+        if "origin" not in h or not self._origin_ok(h):
+            return await no(403, "origin")
+        if not self.policy.invite_ok(h):
+            return await no(403, "invite_required")
+        cl = h.get("content-length", "")
+        if "transfer-encoding" in h or not re.fullmatch(r"[0-9]{1,9}", cl):
+            return await no(411, "length_required")
+        if int(cl) > 64:
+            return await no(413, "too_large")
+        if h.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return await no(415, "json_only")
+        try:
+            await asyncio.wait_for(reader.readexactly(int(cl)), HEAD_S)
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError):
+            return
+        wid = cookies(h).get(WORLD_COOKIE, "")
+        if WORLD_RE.fullmatch(wid):
+            try:
+                why = await vis.forget(wid)
+            except OSError as e:
+                log(f"forget failed ({type(e).__name__}: {e})")
+                return await no(500, "not_forgotten")
+            if why:
+                return await no(409, why)
+        clear = f"{WORLD_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0" + ("; Secure" if self._secure(req) else "")
         await self._respond(writer, 200, {**jh, "Set-Cookie": clear}, b'{"ok": true}')
 
     async def _start_page(self, writer, req: Request, head_only: bool):
@@ -2442,7 +2867,7 @@ class Gateway:
         keepalive(writer.get_extra_info("socket"))
         peer = str(writer.get_extra_info("peername"))
         if self.visitors is not None:
-            s = VisitorSession(self, reader, writer, peer, cookies(h).get(SID_COOKIE))
+            s = VisitorSession(self, reader, writer, peer, cookies(h).get(SID_COOKIE), cookies(h).get(WORLD_COOKIE))
         else:
             s = Session(self, reader, writer, peer)
         s.invite_ok = self.policy.invite_ok(h)
@@ -2515,6 +2940,12 @@ button.chip[aria-pressed="true"]{background:#ffffff;border-color:#ffffff;color:#
 button.quiet{font-size:13px;color:var(--dim);letter-spacing:.08em;text-transform:uppercase;text-shadow:none}
 button.quiet:hover{color:#ffffff}
 #fbthanks{margin:0 0 18px;font-size:13.5px;letter-spacing:.04em;color:#ffffff;text-shadow:0 1px 10px rgba(8,18,30,.75)}
+#villagebox{max-width:560px;margin:0 0 24px}
+#vnote{margin:0 0 10px;font-size:14px;letter-spacing:.02em;color:#ffffff;text-shadow:0 1px 10px rgba(8,18,30,.75)}
+#villagebox .vact{gap:22px;align-items:baseline}
+#vgo{padding:6px 0 5px;border-bottom:1.5px solid rgba(255,255,255,.9);font-size:15px;letter-spacing:.18em;text-transform:uppercase}
+#vgo::after{content:"  \u2192"}
+#vgo:hover{opacity:.82}
 .play{display:flex;align-items:flex-end;justify-content:space-between;gap:28px;width:100%}
 .roster{display:flex;flex-direction:column;align-items:flex-start;gap:10px;min-width:0}
 .spotbox{min-width:0}
@@ -2605,6 +3036,8 @@ button.spot canvas{width:56px;height:56px}.premise{font-size:14px;padding:13px 2
 <textarea id="fbnote" maxlength="2000" rows="3" placeholder="Anything else? What happened, what you expected (optional)" aria-label="a note (optional)"></textarea>
 <p class="row fbact"><button type="button" id="fbsend">Send</button><button type="button" class="quiet" id="fbskip">Skip</button><span class="dim" id="fbwhy"></span></p></section>
 <p class="hidden" id="fbthanks" role="status">Thanks — noted.</p>
+<section class="hidden" id="villagebox"><p id="vnote" role="status"></p>
+<p class="row vact"><button type="button" id="vgo" class="hidden"></button><button type="button" class="quiet hidden" id="vnew">New village</button><button type="button" class="quiet hidden" id="vforget">Forget my village</button></p></section>
 <section class="play" id="playbox">
 <div class="roster">
 <div class="spotbox hidden" id="spotbox"><div id="spots"></div></div>
@@ -2700,8 +3133,9 @@ function render(s) {
   show($("invitebox"), needInvite);
   $("dock").classList.toggle("locked", needInvite);
   show($("playbox"), !needInvite);
-  if (needInvite) { show($("spotbox"), false); show($("feedbackbox"), false); $("enter").disabled = true; return; }
+  if (needInvite) { show($("spotbox"), false); show($("feedbackbox"), false); show($("villagebox"), false); $("enter").disabled = true; return; }
   feedback(s);
+  if (village(s)) { show($("playbox"), false); return; }
   const up = s.upstream || {}, w = s.world || {}, occ = s.occupancy || {};
   const live = up.up !== false;
   const full = !!(s.worlds && s.worlds.full);
@@ -2877,6 +3311,46 @@ async function sendFeedback(skip) {
 }
 $("fbsend").addEventListener("click", () => sendFeedback(false));
 $("fbskip").addEventListener("click", () => sendFeedback(true));
+// --resumable: the visitor's own village, by their cookie. Kept: continue as the one they were, or a new village (it
+// clears this one). Open in another tab, cleared, or kept from before an update: one line. Never another's.
+const VILLAGE_NOTE = {
+  open: "This village is open in another tab.",
+  stale: "Aorangi was updated. Your old village is kept to look at, and a new one starts now.",
+  evicted: "Your village from last week was cleared to make room; this is a new one.",
+};
+function village(s) {
+  const v = s.village;
+  show($("villagebox"), !!v);
+  if (!v) return false;
+  const kept = v.state === "parked" && Number.isInteger(v.agent);
+  const day = Number.isInteger(v.day) ? " on Day " + v.day : "";
+  $("vnote").textContent = kept ? "Your village is as you left it" + day + "." : (VILLAGE_NOTE[v.state] || "");
+  $("vgo").textContent = kept ? "Continue as " + (first(v.agent_name) || "Villager " + v.agent) : "";
+  show($("vgo"), kept);
+  show($("vnew"), kept);
+  show($("vforget"), v.state === "stale");
+  return kept || v.state === "open";
+}
+async function forget(ask) {
+  if (ask && !window.confirm(ask)) return;
+  for (const id of ["vnew", "vforget"]) $(id).disabled = true;
+  try {
+    const r = await fetch("/api/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    if (!r.ok) throw new Error(String(r.status));
+    filled = false; picked = false;
+  } catch (e) {
+    $("vnote").textContent = "That didn't go through. Try again?";
+  } finally {
+    for (const id of ["vnew", "vforget"]) $(id).disabled = false;
+  }
+  poll();
+}
+$("vgo").addEventListener("click", () => {
+  const v = state && state.village;
+  if (v && Number.isInteger(v.agent)) location.href = "/play/?inhabit=" + encodeURIComponent(String(v.agent));
+});
+$("vnew").addEventListener("click", () => forget("Start a new village? Your village is cleared for good."));
+$("vforget").addEventListener("click", () => forget("Forget your old village? It is deleted for good."));
 async function poll() {
   try {
     const r = await fetch("/api/status", { cache: "no-store" });
@@ -2948,9 +3422,13 @@ class Launcher:
 
     def __init__(self, out: str, agents: int = 25, seed: int = 1, sandbox: bool = False, tps: float = 1.0,
                  paused: bool = False, live_log: str | None = None, extra=(), start_tick: int = 0,
-                 warm_wait: float = 600.0, native: bool = True, core_v2: bool = False):
+                 warm_wait: float = 600.0, native: bool = True, core_v2: bool = False, hold: bool = False,
+                 keep_fds=()):
         self.out, self.agents, self.seed, self.sandbox, self.tps, self.paused = out, agents, seed, sandbox, tps, paused
         self.core_v2 = core_v2
+        # --resumable: held paused until the visitor's hello (--hold-until-inhabit), and given the world's lock, which
+        # it then holds as long as it runs
+        self.hold, self.keep_fds = hold, tuple(keep_fds)
         self.start_tick, self.warm_wait, self.native = start_tick, warm_wait, native
         self.native_to: int | None = None
         self.live_log = live_log or os.path.join(out, "live.log")
@@ -2968,7 +3446,8 @@ class Launcher:
         return [sys.executable, "-m", "asiimov.live", "--out", self.out, "--agents", str(self.agents),
                 "--seed", str(self.seed), *(["--core-v2"] if self.core_v2 else ["--sandbox"] if self.sandbox else []),
                 "--tps", str(self.tps),
-                *(["--paused"] if (self.paused or self.start_tick > 0) else []), "--host", "127.0.0.1",
+                *(["--paused"] if (self.paused or self.start_tick > 0) else []),
+                *(["--hold-until-inhabit"] if self.hold else []), "--host", "127.0.0.1",
                 "--port", str(self.port), *(["--start-tick", str(self.native_to)] if self.native_to is not None else []),
                 *self.extra]
 
@@ -2981,7 +3460,7 @@ class Launcher:
         os.makedirs(d, exist_ok=True)
         self.log_f = open(self.live_log, "ab")
         self.proc = subprocess.Popen(self.command(), cwd=REPO_ROOT, stdout=self.log_f, stderr=self.log_f,
-                                     start_new_session=True, env=self.env())
+                                     start_new_session=True, env=self.env(), pass_fds=self.keep_fds)
 
     async def wait_ready(self, wait_s: float, stop: asyncio.Event | None = None) -> bool:
         deadline = time.monotonic() + wait_s
@@ -3373,6 +3852,17 @@ def parse_args(argv):
                     help="per-visitor: seconds without a message from the player before their world stops")
     ap.add_argument("--max-session-s", type=float, default=2700.0, help="per-visitor: the longest a world runs")
     ap.add_argument("--keep-sessions", type=int, default=15, help="per-visitor: raw runs kept after they end")
+    ap.add_argument("--resumable", action="store_true",
+                    help="per-visitor: a visitor's world is parked when they go and reopened when they come back (an "
+                         "aw_world cookie, 7 days), held paused until their hello; frozen, at $0, while they are away")
+    ap.add_argument("--worlds-dir", help="per-visitor --resumable: the parked worlds and worlds.json (default OUT/worlds)")
+    ap.add_argument("--worlds-max-bytes", type=int, default=None,
+                    help=f"per-visitor --resumable: the parked worlds' disk budget in bytes (default {600 << 20}); past "
+                         "it the one seen longest ago is evicted")
+    ap.add_argument("--worlds-max", type=int, default=None,
+                    help="per-visitor --resumable: the most worlds kept parked (default 100)")
+    ap.add_argument("--world-ttl-days", type=float, default=None,
+                    help="per-visitor --resumable: a world not visited this long is evicted (default 7, the cookie's age)")
     args = ap.parse_args(argv)
     args.extra = extra
     args.llm = False
@@ -3392,6 +3882,25 @@ def parse_args(argv):
         for flag in ("sessions_dir", "digests_dir", "template_dir"):
             if getattr(args, flag) is not None:
                 ap.error(f"--{flag.replace('_', '-')} is for --per-visitor")
+        if args.resumable:
+            ap.error("--resumable is for --per-visitor")
+    if not args.resumable:
+        for flag in ("worlds_dir", "worlds_max_bytes", "worlds_max", "world_ttl_days"):
+            if getattr(args, flag) is not None:
+                ap.error(f"--{flag.replace('_', '-')} is for --resumable")
+    else:
+        if args.worlds_max_bytes is not None and args.worlds_max_bytes < 1:
+            ap.error("--worlds-max-bytes must be 1 or more")
+        if args.worlds_max is not None and args.worlds_max < 1:
+            ap.error("--worlds-max must be 1 or more")
+        if args.world_ttl_days is not None and not args.world_ttl_days > 0:  # nan too
+            ap.error("--world-ttl-days must be more than 0")
+        if not args.out and not args.worlds_dir:
+            ap.error("--resumable needs --out or --worlds-dir")
+        args.worlds_dir = os.path.abspath(args.worlds_dir or os.path.join(args.out, "worlds"))
+        args.worlds_max_bytes = 600 << 20 if args.worlds_max_bytes is None else args.worlds_max_bytes
+        args.worlds_max = 100 if args.worlds_max is None else args.worlds_max
+        args.world_ttl_days = 7.0 if args.world_ttl_days is None else args.world_ttl_days
     if args.launch or args.per_visitor:
         if args.upstream_token or args.upstream_token_file:
             ap.error("--launch and --per-visitor make their own upstream tokens: drop --upstream-token / "
@@ -3606,14 +4115,18 @@ def _visitors_gateway(args, invite) -> Gateway:
     return gw
 
 
-async def _load_visitors(args) -> Visitors:
-    """The warm template's Visitors, with the ended sessions a previous gateway left read back (off the loop)."""
+async def _load_visitors(args, engine: str | None = None) -> Visitors:
+    """The warm template's Visitors, with the ended sessions a previous gateway left read back (off the loop), and
+    with --resumable the parked worlds' registry (stale ones marked, eviction run). `engine`: the warm template's."""
     key = template_key(args.seed, args.agents, args.start_tick, _extra_mind(args.extra), args.sandbox, args.core_v2)
+    res = getattr(args, "resumable", False)
     vis = Visitors(os.path.join(args.template_dir, key), args.sessions_dir, args.digests_dir, agents=args.agents,
                    seed=args.seed, sandbox=args.sandbox, tps=args.tps, paused=args.paused, extra=args.extra,
                    native=not args.llm, max_worlds=args.max_worlds, idle_timeout=args.idle_timeout,
                    max_session_s=args.max_session_s, keep_sessions=args.keep_sessions, live_wait=args.live_wait,
-                   core_v2=args.core_v2)
+                   core_v2=args.core_v2, resumable=res, engine=engine,
+                   **({"worlds_dir": args.worlds_dir, "worlds_max_bytes": args.worlds_max_bytes,
+                       "worlds_max": args.worlds_max, "world_ttl_s": args.world_ttl_days * 24 * 3600.0} if res else {}))
     await asyncio.to_thread(vis.load)
     return vis
 
@@ -3625,7 +4138,7 @@ async def open_visitors(args, invite, stop: asyncio.Event) -> tuple["Gateway | N
     baseline, code = await warm_template(args, stop, gw.warm_progress)
     if baseline is None:
         return None, code
-    gw.serve_visitors(await _load_visitors(args), baseline)
+    gw.serve_visitors(await _load_visitors(args, baseline.engine), baseline)
     return gw, 0
 
 
@@ -3654,7 +4167,7 @@ async def _run_visitors(args, invite, stop: asyncio.Event, started=None) -> int:
             if code:
                 log(f"the template did not warm (exit {code}): stopping without serving it")
             return code
-        vis = await _load_visitors(args)
+        vis = await _load_visitors(args, baseline.engine)
         if stop.is_set():
             return 0
         gw.serve_visitors(vis, baseline)
