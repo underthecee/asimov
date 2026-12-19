@@ -83,6 +83,70 @@ static func events_upto(evs: Array, hi: int) -> Array:
 
 # ---------------------------------------------------------------- what turned
 
+static func sign_house(s: Dictionary, names: Dictionary) -> String:
+	## Household label for a view.standing.signs entry: explicit `house` if present, else the surname of `with`
+	## ("the Mika house"), else "a household" if `family` is numeric.
+	var house := str(s.get("house", "")).strip_edges()
+	if house != "":
+		return house
+	var who_id := _int(s.get("with"))
+	if who_id >= 0:
+		var full := _full(names, who_id)
+		if full != "":
+			var parts := full.split(" ", false)
+			return ("the %s house" % parts[-1]) if parts.size() >= 2 else ("%s's house" % parts[0])
+	return "a household" if typeof(s.get("family")) in [TYPE_INT, TYPE_FLOAT] else ""
+
+
+static func sign_line(s: Dictionary, names: Dictionary = {}, ev_by_id: Dictionary = {}, me_id: int = -1, pd: int = DAY, with_when: bool = false) -> String:
+	## Plain-English wording for a view.standing.signs item: explicit `line` if present, else built from Engine 156's
+	## real shape {event, tick, kind, word, with, family} (never reading standing's tier, cloud, or counts).
+	var explicit := str(s.get("line", "")).strip_edges()
+	if explicit != "":
+		return explicit
+	var kind := str(s.get("kind", ""))
+	if kind == "":
+		return ""
+	var who_id := _int(s.get("with"))
+	var full := _full(names, who_id) if who_id >= 0 else ""
+	var who := _first(names, who_id) if full != "" else "someone"
+	var who_open := _first(names, who_id) if full != "" else "Someone"
+	var ev = ev_by_id.get(_int(s.get("event")))
+	var ev_actor := _int(ev.get("actor")) if ev is Dictionary else -1
+	var ev_data: Dictionary = ev.get("data") if (ev is Dictionary and ev.get("data") is Dictionary) else {}
+	var body := ""
+	match kind:
+		"kept":
+			body = "You kept your word to %s" % who
+		"breach":
+			body = "You broke your word to %s" % who
+		"mended":
+			body = "You made good your word to %s" % who
+		"give_food":
+			var n := maxi(1, _int(ev_data.get("food"), 1))
+			var what := "%d food" % n if n > 1 else "food"
+			if ev is Dictionary and me_id >= 0 and ev_actor == me_id:
+				body = "You gave %s %s" % [who, what]
+			elif ev is Dictionary and who_id >= 0 and ev_actor == who_id:
+				body = "%s gave you %s" % [who_open, what]
+			else:
+				body = "Food shared with %s" % who
+		"give_coin":
+			var c := _int(ev_data.get("coin"), 0)
+			var what := "%d coin" % c if c > 0 else "coin"
+			if ev is Dictionary and me_id >= 0 and ev_actor == me_id:
+				body = "You gave %s %s" % [who, what]
+			elif ev is Dictionary and who_id >= 0 and ev_actor == who_id:
+				body = "%s gave you %s" % [who_open, what]
+			else:
+				body = "Coin shared with %s" % who
+		_:
+			return ""
+	if with_when and typeof(s.get("tick")) in [TYPE_INT, TYPE_FLOAT]:
+		return "%s (%s)." % [body, when_words(int(s["tick"]), pd)]
+	return "%s." % body
+
+
 static func ranked_events(evs: Array, me_id: int, names: Dictionary, tbl, ctx: Dictionary, lo: int, hi: int, pd: int) -> Array:
 	## Every event of ticks [lo, hi] that RANKS counts, as {event, tick, when, kind, rank, line}, in (tick, id) order.
 	## `evs` in (tick, id) order (events_upto); earlier ones are read for what they explain (a promise's clauses, an
@@ -90,14 +154,14 @@ static func ranked_events(evs: Array, me_id: int, names: Dictionary, tbl, ctx: D
 	var kin := _kin(ctx, me_id)
 	var clauses := {}  # contract event id -> its clauses
 	var asked := {}    # someone in need -> the tick of their latest ask of you
-	var ev_ids := {}   # real event ids present in evs
+	var ev_ids := {}   # real event id -> event dict present in evs
 	var prepaid := _prepaid(evs)  # gift receipts of a "buy x hands" purchase (paid ahead, or handed back): not aid
 	var out := []
 	for e in evs:
 		var tick := _int(e.get("tick"), -1)
 		var eid := _int(e.get("id"))
 		if eid >= 0:
-			ev_ids[eid] = true
+			ev_ids[eid] = e
 		var kind := str(e.get("kind", ""))
 		var d: Dictionary = e.get("data") if e.get("data") is Dictionary else {}
 		var actor := _int(e.get("actor"))
@@ -168,9 +232,10 @@ static func ranked_events(evs: Array, me_id: int, names: Dictionary, tbl, ctx: D
 				first[fam] = s
 	for fam in first:
 		var s: Dictionary = first[fam]
-		var line := str(s.get("line", "")).strip_edges()
+		var line := sign_line(s, names, ev_ids, me_id, pd, false)
 		if line == "":
-			line = "A first sign from %s: %s." % [str(s.get("house", "a household")), str(s.get("word", "noted"))]
+			var house := sign_house(s, names)
+			line = "A first sign from %s: %s." % [house if house != "" else "a household", str(s.get("word", "noted"))]
 		out.append({"event": _int(s["event"]), "tick": _int(s["tick"]), "when": when_words(_int(s["tick"]), pd),
 				"kind": "sign", "rank": RANKS["sign"], "line": line})
 	# one line an event: where a sign cites an event ranked already (a kept word, a gift asked for), the better rank

@@ -409,16 +409,20 @@ func _run() -> void:
 	check(not ctl.dawn.is_open() and ctl.deck.visible, "the deck didn't come back as the card went: card %s, deck %s" % [ctl.dawn._state, ctl.deck.visible])
 	check(ctl.dawn.cards.keys() == [4] and (ctl.dawn.cards[4] as Array).size() == 2, "the card kept for Day 5: %s" % [ctl.dawn.cards])
 	# the plaza's chest (view.chest): the notice board on E's list; its page in the stall's slot, the deck hidden; E puts
-	# it away (and opens no list); walking off with it open puts it away; the reading kept for the journal
-	var signs := [{"family": 2, "house": "the Talenba house", "word": "kept", "event": 1003, "tick": d5 + 19, "kind": "kept",
-			"line": "You kept your word to Saro (Day 5, 03:10)."}]
+	# it away (and opens no list); walking off with it open puts it away; the reading kept for the journal; real E156
+	# signs ({event, tick, kind, word, with, family} with no `line` or `house`)
+	var signs := [
+		{"family": 2, "word": "well", "event": 1003, "tick": d5 + 19, "kind": "kept", "with": 6},
+		{"family": 1, "word": "well", "event": 1004, "tick": d5 + 20, "kind": "give_food", "with": 3}]
 	var standing := {"tier": "trusted", "cloud": "warm", "households_other": 8317, "spoken_of": 6143, "signs": signs}
 	var owed5 := {"id": 1002, "kind": "contract", "tick": d5 + 10, "origin": "mind", "actor": me, "data": {"parties": [me, 6],
 			"clauses": [{"by": me, "to": 6, "kind": "hand", "what": {"coin": 2}, "due": d5 + 108, "state": "open"}]}}
 	var kept5 := {"id": 1003, "kind": "kept", "tick": d5 + 19, "origin": "rule", "actor": me,
 			"data": {"contract": 1002, "clause": 0, "to": 6, "gives": {"coin": 2}}}
-	_tick(d5 + 20, [owed5, kept5], _at(v7, d5 + 20, {"coin": 25, "chest": {"coin": 312, "tithe_last": 41}, "standing": standing}))
-	check(ctl.chest_read == {"chest": 312, "tick": d5 + 20} and ctl.signs_seen.size() == 1, "the chest's reading and the signs: %s / %s"
+	var gift5 := {"id": 1004, "kind": "receipt", "tick": d5 + 20, "origin": "player", "actor": me,
+			"data": {"action": "give_food", "ok": true, "why": "gave", "to": 3, "food": 1}}
+	_tick(d5 + 20, [owed5, kept5, gift5], _at(v7, d5 + 20, {"coin": 25, "chest": {"coin": 312, "tithe_last": 41}, "standing": standing}))
+	check(ctl.chest_read == {"chest": 312, "tick": d5 + 20} and ctl.signs_seen.size() == 2, "the chest's reading and the signs: %s / %s"
 			% [ctl.chest_read, ctl.signs_seen])
 	bi = _e_at("notice_board")
 	check(bi >= 0 and str(ctl.e_items[bi]["label"]) == "Read the notice board", "no notice board on the plaza's E list: %s"
@@ -442,8 +446,10 @@ func _run() -> void:
 	# its dawn card, and the chest's last reading away from the plaza
 	ctl.journal.open_page("promises")
 	var pt: String = ctl.journal._body.text
-	check("Your word: 1 kept · 0 late · 0 broken · 0 made good" in pt and "The Talenba house: You kept your word to Saro (Day 5, 03:10)." in pt,
-			"the Promises tab: %s" % pt.left(400))
+	check("Your word: 1 kept · 0 late · 0 broken · 0 made good" in pt
+			and "The Kaorri house: You gave Roellen food (Day 5, 03:20)." in pt
+			and "The Talenba house: You kept your word to Saro (Day 5, 03:10)." in pt,
+			"the Promises tab: %s" % pt.left(500))
 	for w in ["trusted", "8317", "6143", "tier", "standing"]:
 		check(not w in pt.to_lower(), "the Promises tab says %s" % w)
 	ctl.journal.open_page("household")
@@ -454,8 +460,10 @@ func _run() -> void:
 	# the recap's chronicle under its counts: what turned, your days; no standing in it
 	ctl.arc.show_recap(false)
 	var recap: String = ctl.arc._recap_text.text
-	check("[b]What turned[/b]" in recap and "[b]Your days[/b]" in recap and "Day 5 · " in recap and not "8317" in recap and not "trusted" in recap,
-			"the recap's chronicle: %s" % recap.right(500))
+	check("[b]What turned[/b]" in recap and "[b]Your days[/b]" in recap and "Day 5 · " in recap
+			and "You gave Roellen food." in recap and not "A first sign from a household" in recap
+			and not "8317" in recap and not "trusted" in recap,
+			"the recap's chronicle: %s" % recap.right(600))
 	ctl.arc.hide_recap()
 	# Day 6, winter: the card; the notice board over its slot holds it unseen, and it comes back as the board goes; a
 	# step puts it away; no stakes line in winter; the alms' ledger cue
@@ -472,9 +480,15 @@ func _run() -> void:
 		ctl._e_pick(bi)
 	check(ctl.board.is_open() and ctl.dawn.is_waiting() and not ctl.dawn.visible and not ctl.deck.visible,
 			"the board over the dawn card: board %s, card %s (visible %s), deck %s" % [ctl.board.is_open(), ctl.dawn._state, ctl.dawn.visible, ctl.deck.visible])
+	var deck_flips := [0]
+	var watch_flip := func():
+		if ctl.deck.visible:
+			deck_flips[0] += 1
+	ctl.deck.visibility_changed.connect(watch_flip)
 	ctl._escape()
-	check(not ctl.board.is_open() and ctl.dawn.is_open() and ctl.dawn.visible and not ctl.deck.visible,
-			"the board put away: card %s, deck %s" % [ctl.dawn._state, ctl.deck.visible])
+	ctl.deck.visibility_changed.disconnect(watch_flip)
+	check(deck_flips[0] == 0 and not ctl.board.is_open() and ctl.dawn.is_open() and ctl.dawn.visible and not ctl.deck.visible,
+			"the board put away: flips %d, card %s, deck %s" % [deck_flips[0], ctl.dawn._state, ctl.deck.visible])
 	clock[0] += 1.0
 	ctl.client.walk(Vector2i(-4, 0))
 	clock[0] += 0.3

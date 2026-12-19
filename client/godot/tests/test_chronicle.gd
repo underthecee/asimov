@@ -293,6 +293,23 @@ func _test_ranks() -> void:
 	check(lines_of(day3["open_threads"]) == ["You owe Ande Moss 4 coin by noon on Day 3.", "Ande Moss owes you 1 food by dusk on Day 3.",
 			"Ismi Anan is sick.", "Winter in 2 days · neighbours lay in 6 food on harvest day · you hold 2."],
 			"Day 4's open threads: %s" % [lines_of(day3["open_threads"])])
+	# real Engine 156 sign shape (no `line`, no `house`): worded from kind, with, names, and event dict
+	var r_evs := [
+		ev(600, PD + 20, "receipt", ME, {"action": "give_food", "ok": true, "why": "gave", "to": 1, "food": 2}),
+		ev(601, PD + 25, "receipt", 2, {"action": "give_coin", "ok": true, "why": "gave", "to": ME, "coin": 5}),
+	]
+	var r_signs := [
+		{"event": 600, "tick": PD + 20, "kind": "give_food", "word": "well", "with": 1, "family": 6},
+		{"event": 601, "tick": PD + 25, "kind": "give_coin", "word": "well", "with": 2, "family": 2},
+	]
+	var r_ctx := {"family": FAMILY, "me": {"id": ME, "role": "farmer"}, "signs": r_signs, "sick_kin": [], "food": 2}
+	var r_ranked := Chron.ranked_events(r_evs, ME, NAMES, tbl, r_ctx, 0, 2 * PD, PD)
+	check(r_ranked.map(func(x): return [int(x["event"]), str(x["kind"]), str(x["line"])]) == [
+		[600, "sign", "You gave Ari 2 food."],
+		[601, "sign", "Ande gave you 5 coin."],
+	], "real E156 sign chronicle lines: %s" % [r_ranked])
+	for x in r_ranked:
+		check(not "A first sign from a household" in str(x["line"]), "chronicle fell back on real sign: %s" % [x])
 	var mine_broken := [ev(500, 10, "contract", ME, {"parties": [ME, 1], "clauses": [{"by": ME, "to": 1, "kind": "hand", "what": {"food": 2}, "due": 72, "state": "open"}]}),
 			ev(501, 73, "breach", ME, {"contract": 500, "clause": 0, "to": 1, "owed": {"food": 2}})]
 	var mb := Chron.build(mine_broken, ME, 0, 100, NAMES, ROLES, null)

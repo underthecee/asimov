@@ -242,19 +242,24 @@ func _build_slice_c(args: Dictionary) -> void:
 	journal = Journal.new()
 	journal.ctl = self
 	journal.build()
+	journal.visibility_changed.connect(func():
+		if _intro_held and not (journal != null and journal.visible) and not (vmap != null and vmap.visible) and not _modal():
+			_on_menu_closed())
 	layer.add_child(journal)
 	stall = StallUI.new()
 	stall.ctl = self
 	stall.build()
 	layer.add_child(stall)
 	layer.move_child(stall, convo.get_index())  # with the stage, under the chat line
-	stall.visibility_changed.connect(_sync_deck_visibility)
 	sfx.ground_at = _ground_here
 	sfx.hour_at = func() -> float:
 		return -1.0 if client.view.is_empty() else fmod(client.display_tick(), float(client.ticks_per_day())) * 24.0 / client.ticks_per_day()
 	vmap = VillageMap.new()
 	vmap.ctl = self
 	vmap.build()
+	vmap.visibility_changed.connect(func():
+		if _intro_held and not (journal != null and journal.visible) and not (vmap != null and vmap.visible) and not _modal():
+			_on_menu_closed())
 	layer.add_child(vmap)
 	arc = Arc.new()
 	arc.ctl = self
@@ -280,12 +285,10 @@ func _build_slice_c(args: Dictionary) -> void:
 	board = NoticeBoard.new()
 	board.sfx = sfx
 	board.build()
-	board.opened.connect(_sync_deck_visibility)
-	board.closed.connect(_sync_deck_visibility)
 	layer.add_child(board)
 	layer.move_child(board, stall.get_index() + 1)
-	for s in [board.opened, board.closed, stall.visibility_changed]:  # a page over the card's slot: it waits (_sync_dawn_hold)
-		s.connect(func(): _sync_dawn_hold())
+	for s in [board.opened, board.closed, stall.visibility_changed]:  # hold/wake dawn before updating deck visibility
+		s.connect(_sync_right_column)
 	client.sent.connect(_on_sent)
 	intro = IntroVignette.new()
 	intro.build()
@@ -2501,8 +2504,8 @@ func _sync_deck_and_intro(recent_evs: Array = []) -> void:
 		deck.update_from_snap(snap, me_id, recent_evs)
 		deck.set_stakes(stakes_text())
 	if _caught_up and intro != null and intro_on and (not intro._ever or intro.is_open()):
-		if _modal():
-			_intro_held = true  # P0-2: never over the menu or the recap; it comes as the menu goes (_on_menu_closed)
+		if _modal() or (journal != null and journal.visible) or (vmap != null and vmap.visible):
+			_intro_held = true  # P0-2: never over the menu, recap, journal, or map; opens once they close
 		else:
 			_intro_held = false
 			intro.populate(snap, me_id)
@@ -2638,6 +2641,11 @@ func _progress_view(v: Dictionary) -> void:
 			dawn.show_day(day, dawn_lines(day, v))
 		if v.get("prices") is Dictionary and (day >= 0 or _dawn_prices.is_empty()):
 			_dawn_prices = (v["prices"] as Dictionary).duplicate()
+
+
+func _sync_right_column() -> void:
+	_sync_dawn_hold()
+	_sync_deck_visibility()
 
 
 func _sync_dawn_hold(v = null) -> void:

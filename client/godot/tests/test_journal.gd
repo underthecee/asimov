@@ -126,6 +126,40 @@ func _init() -> void:
 	for l in told + Journal.tally_lines(tally):
 		for w in ["trusted", "warm", "83", "61", "tier", "standing"]:
 			check(not w in str(l).to_lower(), "a Promises line says %s: %s" % [w, l])
+	# real Engine 156 shape (no `line`, no `house`): worded from kind, with, tick, names, and matching events
+	var rnames := {6: "Deanba Mika", 7: "Tavi Sala", 8: "Ari Oran", 9: "Kalu Tane", 10: "Bo Vero"}
+	var revs := [
+		{"id": 60, "tick": 150, "kind": "kept", "actor": 1, "data": {"to": 6}},
+		{"id": 61, "tick": 155, "kind": "breach", "actor": 1, "data": {"to": 6}},
+		{"id": 62, "tick": 160, "kind": "mended", "actor": 1, "data": {"to": 6}},
+		{"id": 63, "tick": 165, "kind": "receipt", "actor": 1, "data": {"action": "give_food", "ok": true, "why": "gave", "to": 7, "food": 2}},
+		{"id": 64, "tick": 170, "kind": "receipt", "actor": 8, "data": {"action": "give_food", "ok": true, "why": "gave", "to": 1, "food": 1}},
+		{"id": 65, "tick": 175, "kind": "receipt", "actor": 1, "data": {"action": "give_coin", "ok": true, "why": "gave", "to": 9, "coin": 4}},
+		{"id": 66, "tick": 180, "kind": "receipt", "actor": 10, "data": {"action": "give_coin", "ok": true, "why": "gave", "to": 1, "coin": 3}},
+	]
+	var rsigns := [
+		{"event": 60, "tick": 150, "kind": "kept", "word": "well", "with": 6, "family": 2},
+		{"event": 61, "tick": 155, "kind": "breach", "word": "ill", "with": 6, "family": 2},
+		{"event": 62, "tick": 160, "kind": "mended", "word": "well", "with": 6, "family": 2},
+		{"event": 63, "tick": 165, "kind": "give_food", "word": "well", "with": 7, "family": 3},
+		{"event": 64, "tick": 170, "kind": "give_food", "word": "well", "with": 8, "family": 4},
+		{"event": 65, "tick": 175, "kind": "give_coin", "word": "well", "with": 9, "family": 5},
+		{"event": 66, "tick": 180, "kind": "give_coin", "word": "well", "with": 10, "family": 6},
+	]
+	var rtold := Journal.sign_lines(rsigns, rnames, revs, 1, 144)
+	check(rtold == [
+		"The Vero house: Bo gave you 3 coin (Day 2, 06:00).",
+		"The Tane house: You gave Kalu 4 coin (Day 2, 05:10).",
+		"The Oran house: Ari gave you food (Day 2, 04:20).",
+		"The Sala house: You gave Tavi 2 food (Day 2, 03:30).",
+		"The Mika house: You made good your word to Deanba (Day 2, 02:40).",
+	], "real E156 signs: %s" % [rtold])
+	var kept_only := Journal.sign_lines([rsigns[0], rsigns[1]], rnames, revs, 1, 144)
+	check(kept_only == ["The Mika house: You broke your word to Deanba (Day 2, 01:50)."], "real breach sign: %s" % [kept_only])
+	check(Journal.sign_lines([rsigns[0]], rnames, revs, 1, 144) == ["The Mika house: You kept your word to Deanba (Day 2, 01:00)."], "real kept sign")
+	for l in rtold:
+		for w in ["trusted", "warm", "83", "61", "tier", "standing"]:
+			check(not w in str(l).to_lower(), "a real sign line says %s: %s" % [w, l])
 	# the Household tab's day-book (03 §2.4): an entry a day, newest first, headed by that day's dawn card, then its
 	# facts, at most HEARD_A_DAY of what was said of you (the latest) and its beats; the chest's reading leads it
 	var drows := [

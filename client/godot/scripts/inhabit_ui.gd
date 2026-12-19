@@ -454,6 +454,8 @@ static func _receipt(e: Dictionary, d: Dictionary, mine: bool, a: String, me: Di
 			line = "%s gave you %d coin" % [a, int(d["coin"])]
 		if str(d.get("action", "")) == "give_food" and why == "gave" and int(d.get("food", 1)) > 1:
 			line = "%s gave you %d food" % [a, int(d["food"])]
+		if str(d.get("action", "")) == "kin_good":
+			line = "%s got supplies from you" % a if why == "supplied" else "%s asked you for supplies" % a
 		# C2 (62's AI playtest): a gift to you is no ask, and nothing of yours answered it. Its "gave" read as an
 		# ask's answer: "Ankade Sasa gave you food: you didn't answer, so your habits did: you gave them 1 food."
 		var ask := str(d.get("action", "")) in ASKS_OF_YOU

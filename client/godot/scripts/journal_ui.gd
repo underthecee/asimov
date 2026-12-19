@@ -224,28 +224,37 @@ static func tally_lines(t: Dictionary) -> Array:
 	return out
 
 
-static func sign_lines(signs: Array) -> Array:
+static func sign_lines(signs: Array, names: Dictionary = {}, evs: Array = [], me_id: int = -1, pd: int = Chronicle.DAY) -> Array:
 	## The households' signs (view.standing.signs, E156; PD3), a line a household, the newest first: its latest sign
-	## (by tick, then event) as the engine words it, after the house: "The Mika house: You kept your word to Deanba
-	## (Day 5, 07:40)." Only a sign's own words are read: never standing's tier, its cloud or its counts.
+	## (by tick, then event) worded via Chronicle.sign_line (explicit `line` if present, else Engine 156's real shape
+	## {event, tick, kind, word, with, family}), after the house: "The Mika house: You kept your word to Deanba
+	## (Day 5, 07:40)." Only a sign's own fields are read: never standing's tier, its cloud or its counts.
+	var ev_by_id := {}
+	for e in evs:
+		if e is Dictionary and e.get("id") != null:
+			ev_by_id[int(e["id"])] = e
 	var latest := {}
 	for s in signs:
-		if not s is Dictionary or str(s.get("line", "")).strip_edges() == "":
+		if not s is Dictionary:
+			continue
+		var line := Chronicle.sign_line(s, names, ev_by_id, me_id, pd, true)
+		if line == "":
 			continue
 		var fam = s.get("family")
-		var key := ("f%d" % int(fam)) if typeof(fam) in [TYPE_INT, TYPE_FLOAT] else "h" + str(s.get("house", "")).strip_edges()
+		var house := Chronicle.sign_house(s, names)
+		var key := ("f%d" % int(fam)) if typeof(fam) in [TYPE_INT, TYPE_FLOAT] else "h" + house
 		if key == "h":
 			continue
 		var at := [int(s["tick"]) if typeof(s.get("tick")) in [TYPE_INT, TYPE_FLOAT] else -1,
 				int(s["event"]) if typeof(s.get("event")) in [TYPE_INT, TYPE_FLOAT] else -1]
 		if not latest.has(key) or at > latest[key][0]:
-			latest[key] = [at, s]
+			latest[key] = [at, house, line]
 	var rows := latest.values()
 	rows.sort_custom(func(a, b): return a[0] > b[0])
 	var out := []
 	for r in rows:
-		var house := str(r[1].get("house", "")).strip_edges()
-		var line := str(r[1]["line"]).strip_edges()
+		var house := str(r[1])
+		var line := str(r[2])
 		out.append(("%s: %s" % [house.left(1).to_upper() + house.substr(1), line]) if house != "" else line)
 	return out
 
@@ -415,7 +424,7 @@ func _refresh() -> void:
 	var signs: Array = sg if sg is Array else []
 	match tab:
 		"promises":
-			key = JSON.stringify([tab, wel, now, ctl.promises.size(), ctl.promises_at, ctl.client.seen_events.size(), signs.size()])
+			key = JSON.stringify([tab, wel, now, ctl.promises.size(), ctl.promises_at, ctl.client.seen_events.size(), signs.size(), ctl.names.size()])
 		"household":
 			var dw = ctl.get("dawn")
 			key = JSON.stringify([tab, wel, now, ctl.client.seen_events.size(), dw.cards.size() if dw != null else 0, ctl.get("chest_read")])
@@ -434,7 +443,7 @@ func _refresh() -> void:
 	match tab:
 		"promises":
 			var head := tally_lines(word_tally(ctl.client.seen_events, me_id))
-			var told := sign_lines(signs)
+			var told := sign_lines(signs, ctl.names, ctl.client.seen_events, me_id, ctl.client.ticks_per_day())
 			var top := ""
 			if not head.is_empty() or not told.is_empty():
 				top = "\n".join(head.map(func(l): return "[b]%s[/b]" % l) + told.map(func(l): return "[color=#%s]%s[/color]" % [
