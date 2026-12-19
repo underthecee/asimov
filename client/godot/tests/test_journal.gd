@@ -112,6 +112,15 @@ func _init() -> void:
 			"a tally with no word given")
 	check(Journal.tally_lines(Journal.word_tally(wevs.slice(5, 7), 1)) == ["Owed to you: 1 kept · 1 broken"],
 			"only words owed to you: %s" % [Journal.tally_lines(Journal.word_tally(wevs.slice(5, 7), 1))])
+	# E156-now (Wave D blueprint §2.2): a missed is late only with no `why`; one you waited for alone, were too sick
+	# for or held the body through is no fault of yours
+	var whys := wevs + [
+		{"id": 39, "tick": 115, "kind": "missed", "actor": 1, "data": {"to": 4, "contract": 27, "due": null, "why": "alone"}},
+		{"id": 40, "tick": 116, "kind": "missed", "actor": 1, "data": {"to": 5, "contract": 28, "due": 252, "why": "sick"}},
+		{"id": 41, "tick": 117, "kind": "missed", "actor": 1, "data": {"to": 6, "contract": 29, "due": 274, "why": "held", "come": 1}},
+		{"id": 42, "tick": 118, "kind": "missed", "actor": 1, "data": {"to": 6, "contract": 30, "due": null}}]
+	var wt := Journal.word_tally(whys, 1)
+	check(wt["late"] == 2 and wt["kept"] == 2 and wt["broken"] == 1, "a missed with a why counted late: %s" % [wt])
 	# the households' signs (view.standing, E156): a line a household, its latest, the newest first, in the engine's
 	# words; never standing's tier, its cloud or its counts
 	var standing := {"tier": "trusted", "cloud": "warm", "households_other": 83, "spoken_of": 61, "signs": [

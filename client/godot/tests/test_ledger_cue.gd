@@ -56,6 +56,20 @@ func _init() -> void:
 	r = cue([missed])
 	check(r.size() == 1 and r[0]["tone"] == "promise" and "Ari" in r[0]["text"] and "dusk" in r[0]["text"],
 			"missed: " + str(r))
+	# E156-now (Wave D blueprint §2.2): you waited at the place with the goods and they didn't come: owed, not moved.
+	# The body held or too sick, or their miss naming you (its `why` never reaches you), is a promise moved
+	var alone := {"id": 20, "tick": 115, "kind": "missed", "actor": 1, "data": {"contract": 10, "clause": 0, "to": 4, "due": null, "why": "alone"}}
+	r = cue([alone])
+	check(r.size() == 1 and r[0]["tone"] == "promise" and r[0]["who"] == 4 and r[0]["text"] == "Waited for Ari · owed when you next meet",
+			"missed alone: " + str(r))
+	var held := {"id": 21, "tick": 108, "kind": "missed", "actor": 1, "data": {"contract": 10, "clause": 0, "to": 4, "due": 252, "why": "held"}}
+	var theirs := {"id": 22, "tick": 115, "kind": "missed", "actor": 4, "data": {"contract": 11, "clause": 0, "to": 1, "due": null}}
+	var their_alone := {"id": 23, "tick": 115, "kind": "missed", "actor": 4, "data": {"contract": 11, "clause": 0, "to": 1, "due": null, "why": "alone"}}
+	r = cue([held]) + cue([theirs]) + cue([their_alone])
+	check(r.map(func(x): return [x["tone"], x["text"]]) == [["promise", "Promise with Ari moved · by dusk tomorrow"],
+			["promise", "Promise with Ari moved · when you next meet"], ["promise", "Promise with Ari moved · when you next meet"]],
+			"missed held, and theirs: " + str(r))
+	check(LedgerCue.sound_for([alone], 1) == "promise", "missed alone sound")
 
 	var kept_mine := {"id": 15, "tick": 80, "kind": "kept", "actor": 1, "data": {"contract": 10, "clause": 0, "to": 4, "gives": {"coin": 3}}}
 	r = cue([kept_mine])
