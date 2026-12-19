@@ -125,6 +125,40 @@ def test_p0_1_vonenes_hoe_is_answered_honestly(tmp_path, says, held):
     p.verify()
 
 
+@pytest.mark.parametrize("says", [
+    "We have a deal.",
+    "I accept your offer.",
+    "I'll take you up on that.",
+    "Okay, I'll take 2 food.",
+    "That works for me.",
+    "I accept.",
+    "Done.",
+    "I'll buy it.",
+    "I'll take the hoe.",
+    "It's yours for 4 coin.",
+    "Very well, the hoe is yours.",
+    "Count me in.",
+    "Alright, let's do it.",
+    "That's fair, I'll pay it.",
+    "No problem, we have a deal.",
+])
+def test_p0_1_accepts_catches_ordinary_acceptances(says):
+    assert L.accepts(says), says
+
+
+@pytest.mark.parametrize("says", [
+    "I don't think that sounds fair.",
+    "I'll give you nothing.",
+    "I can't say it's a deal.",
+    "I'd never say it's a deal.",
+    "Agreed? Not yet.",
+    "No deal.",
+    "I don't accept your offer.",
+])
+def test_p0_1_accepts_skips_negated_refusals(says):
+    assert not L.accepts(says), says
+
+
 @pytest.mark.parametrize("line,says", PLAYTEST)
 def test_p0_1_own_words_on_an_unheld_turn_carry_held(tmp_path, line, says):
     sim, me, other, ans, events, unheld, reply, m = _unheld_turn(tmp_path, line, {"says": says, "next": "stay"})

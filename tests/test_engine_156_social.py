@@ -337,7 +337,8 @@ def test_the_view_reads_the_chest_the_calendar_the_household_and_the_standing(tm
     assert v["tithe"] == {"at": (tick // TICKS_PER_DAY + 1) * TICKS_PER_DAY,
                           "coin": max(0, a["inv"]["coin"] - t["free"]) * t["rate_pct"] // 100}
     n, day = len(y["yields"]), tick // TICKS_PER_DAY
-    assert v["civic"]["chest"] == st["chest"] and v["civic"]["day_of_year"] == day % n + 1
+    assert v["civic"]["day_of_year"] == day % n + 1 and "chest" not in v["civic"]
+    assert "chest" not in v  # body 11 stands at the workshop, away from the plaza
     assert v["civic"]["year_days"] == n and v["civic"]["winter"] is (y["yields"][day % n] == 0)
     assert v["civic"]["harvest_day"] is (y["yields"][day % n] > 0 and y["yields"][(day + 1) % n] == 0)
     k = v["civic"]["days_to_winter"]
@@ -346,6 +347,20 @@ def test_the_view_reads_the_chest_the_calendar_the_household_and_the_standing(tm
     assert v["household"] == {"food": sum(st["agents"][m]["inv"]["food"] for m in members),
                               "winter_need": 3 * y["yields"].count(0) * len(members), "sick": []}
     assert v["standing"] == {"kept": 0, "broken": 0, "mended": 0, "signs": []}
+    # En route to the plaza carries no chest; standing at the plaza carries coin (and tithe_last after midnight).
+    saved_place, saved_route = a["place"], a["route"]
+    a["place"], a["route"] = "plaza", {"from": list(sim.map["places"]["workshop"]["anchor"]),
+                                       "to": "plaza", "depart": tick, "arrive": tick + 2}
+    assert "chest" not in view(sim, 11)
+    a["route"] = None
+    plaza_v = view(sim, 11)
+    assert "chest" in plaza_v and plaza_v["chest"] == {"coin": st["chest"]} and "chest" not in plaza_v["civic"]
+    a["place"], a["route"] = saved_place, saved_route
+    sim.run_until(TICKS_PER_DAY + 2)
+    a["place"], a["route"] = "plaza", None
+    after_mid = view(sim, 11)
+    want_tithed = sum(e.data["coin"] for e in sim.events if e.tick == TICKS_PER_DAY and e.kind == "tithe")
+    assert after_mid["chest"] == {"coin": st["chest"], "tithe_last": want_tithed}
     plain = S.Sim(3, 20, StubMind())  # the rule passes over a child or an elder, whatever it carries
     young = next(b for b in plain.state["agents"] if b["role"] in ("child", "elder"))
     young["inv"]["coin"] = 50  # (a test's shortcut: the view reads it as it stands)

@@ -18,7 +18,7 @@ VIEW_KEYS = ("tick", "place", "route", "pos", "activity", "asleep", "hunger", "f
              "present", "kin", "market_food", "occasion", "offer", "cooldown_until", "food_price", "intent", "asks",
              "seen", "things", "carried", "goods", "need", "half_pace", "sick", "dosed", "prices", "sell_prices", "stall",
              "sources", "work", "work_waiting", "wear",
-             "tithe", "civic", "household", "standing")  # Engine 156: view-only progression reads (never in the log)
+             "tithe", "chest", "civic", "household", "standing")  # Engine 156: view-only progression reads (never in the log)
 PUBLIC = frozenset({"fire"})            # events the whole village sees
 NAMES = ("with", "to", "target", "household")  # data fields that name the villager an event is about
 # Another villager's events it can see, and the fields of each: what it does in plain sight. Nothing that
@@ -321,9 +321,10 @@ def progress(sim, aid: int) -> dict:
     """Engine 156 (plan 01 §4.7, §5, §6.3; plan 02 P0-6): the view-only progression reads, from the state and the log
     as they stand, writing nothing (the view is never hashed into the log, and replay never builds one).
     `tithe`: when the chest next takes its share of this body's coin, and how much at its coin now (0 for a child or an
-    elder, whom the rule passes over). `civic`: the village chest and the year's calendar (1-indexed day of the year,
-    the year's length, whether it is winter, the days to the next winter day, whether today is the harvest day: the
-    last with a yield before winter, when _stock_for_winter lays winter in). `household`: the family's food, the
+    elder, whom the rule passes over). `chest` (plaza-only, when not en route): `{coin, tithe_last?}`, the village
+    chest's coin and, once a midnight has passed, last midnight's tithes. `civic`: the year's calendar (1-indexed day of
+    the year, the year's length, whether it is winter, the days to the next winter day, whether today is the harvest
+    day: the last with a yield before winter, when _stock_for_winter lays winter in). `household`: the family's food, the
     winter's need (3 meals a day for each member over the year's winter days, _stock_for_winter's arithmetic; 0 in a
     year with no winter) and the ids of the family's sick. `standing`: the words this body kept, broke and made good,
     and its latest signs (SIGNS_SHOWN), only from events it took part in: its own `kept`, `breach` and `mended`, and
@@ -336,11 +337,23 @@ def progress(sim, aid: int) -> dict:
         at = tick if tick and tick % TICKS_PER_DAY == 0 else (tick // TICKS_PER_DAY + 1) * TICKS_PER_DAY
         coin = 0 if a["role"] in ("child", "elder") else max(0, a["inv"]["coin"] - t["free"]) * t["rate_pct"] // 100
         out["tithe"] = {"at": at, "coin": coin}
+    if "chest" in st and a["place"] == "plaza" and a.get("route") is None:
+        chest = {"coin": st["chest"]}
+        last_mid = (tick // TICKS_PER_DAY) * TICKS_PER_DAY
+        if last_mid > 0:
+            tithed = 0
+            for e in reversed(sim.events):
+                if e.tick < last_mid:
+                    break
+                if e.tick == last_mid and e.kind == "tithe":
+                    tithed += e.data.get("coin", 0)
+            chest["tithe_last"] = tithed
+        out["chest"] = chest
     y = stakes.get("year")
     if y:
         n, day = len(y["yields"]), tick // TICKS_PER_DAY
         winter = [y["yields"][(day + k) % n] == 0 for k in range(n + 1)]
-        out["civic"] = {**({"chest": st["chest"]} if "chest" in st else {}), "day_of_year": day % n + 1,
+        out["civic"] = {"day_of_year": day % n + 1,
                         "year_days": n, "winter": winter[0],
                         "days_to_winter": next((k for k in range(n + 1) if winter[k]), None),
                         "harvest_day": not winter[0] and winter[1]}

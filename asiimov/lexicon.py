@@ -285,22 +285,34 @@ def home_carried(whose: str, text, owner: str) -> bool:
 # for the hoe sounds fair." answered a line that held nothing, and the player believed they owned a hoe). On a turn that
 # answers a line that held nothing (TwoWay._tw_unheld_turn), a reply whose own words accept or hand over something is
 # not said: the engine's line is, and the reply carries `guard` "accept" (TwoWay._tw_unheld_says). Only ever a veto of a
-# yes, so the list leans narrow: a missed yes is said as the villager's words were before 156, while a wrong match only
-# swaps an honest line for the engine's honest one. A negation just before ("I can't take that", "no deal", "not a
-# deal") never matches: each pattern is either fixed to a form a negation can't precede ("I'll take", "it's a deal") or
-# guarded by look-behinds in interpret._FREE_NEGATE_RE's style.
-_ACCEPT_NEG = r"(?<!\bnot\s)(?<!\bno\s)(?<!n't\s)(?<!\bnever\s)(?<!\bhardly\s)"
+# yes, so the list leans toward catching ordinary acceptances (a missed yes is said verbatim, while a wrong match only
+# swaps an honest line for the engine's honest one), guarded at the clause level against negations unless a contrast
+# pivot ("but", "though", "however", "instead", "yet") follows the last negation.
+_CLAUSE_NEG = re.compile(
+    r"\b(?:not|no|never|hardly|cannot|can't|won't|wouldn't|don't|doesn't|didn't|couldn't|shouldn't|refuse|decline)\b",
+    re.I,
+)
+_CLAUSE_PIVOT = re.compile(r"\b(?:but|though|however|instead|yet)\b", re.I)
 ACCEPTS = re.compile(
     r"(?<![\w'])(?:"
-    r"i'll\s+(?:gladly\s+|happily\s+|gratefully\s+)?take\s+(?:that|it|them|you\s+up\s+on\s+it)"
+    r"i'll\s+(?:gladly\s+|happily\s+|gratefully\s+)?take\s+"
+    r"(?:that|it|them|you\s+up\s+on\s+(?:it|that)|(?:\d+|one|two|three|four|five|six|a|an|the|your|some)\s+[a-z]+)"
+    r"|i'll\s+(?:gladly\s+|happily\s+|gratefully\s+)?(?:buy|pay)\s+"
+    r"(?:it|that|them|for\s+(?:it|that)|(?:\d+|one|two|three|four|five|six|a|an|the|your)\s+[a-z]+)"
+    r"|i\s+(?:gladly\s+|happily\s+|gratefully\s+)?accept(?![\w'])"
     r"|(?:it|that)(?:'s|\s+is)\s+a\s+deal"
-    r"|(?:^|(?<=[.!?;:,]\s)|(?<=[.!?;:,]))\s*" + _ACCEPT_NEG + r"deal\s*(?:[.!,;]|$)"
-    r"|you(?:'ve|\s+have)\s+(?:got\s+)?(?:yourself\s+)?a\s+deal"
-    r"|" + _ACCEPT_NEG + r"sounds\s+(?:fair|good\s+to\s+me|like\s+a\s+(?:fair\s+)?deal)"
-    r"|(?:^|(?<=[.!?;:,]\s)|(?<=[.!?;:,]))\s*agreed(?![\w'])"
+    r"|(?:we|you)(?:'ve|\s+have)\s+(?:got\s+)?(?:yourself\s+)?a\s+deal"
+    r"|(?:^|(?<=[.!?;:,]\s)|(?<=[.!?;:,]))\s*deal\s*(?:[.!,;]|$)"
+    r"|(?:^|(?<=[.!?;:,]\s)|(?<=[.!?;:,]))\s*done\s*(?:[.!,;]|$)"
+    r"|(?:^|(?<=[.!?;:,]\s)|(?<=[.!?;:,]))\s*agreed\s*(?:[.!,;]|$)"
     r"|(?:it's|that's|we're|then\s+it's)\s+agreed(?![\w'])"
+    r"|sounds\s+(?:fair|good\s+to\s+me|like\s+a\s+(?:fair\s+)?deal)"
+    r"|(?:that\s+|it\s+)?works\s+for\s+me(?![\w'])"
+    r"|(?:it's|it\s+is|they're|they\s+are|(?:the|this|that)\s+[a-z]+\s+is)\s+yours(?![\w'])"
+    r"|count\s+me\s+in(?![\w'])"
+    r"|let's\s+do\s+(?:it|that)(?![\w'])"
     r"|here\s+you\s+(?:go|are)(?![\w'])"
-    r"|i'll\s+give\s+you(?![\w'])"
+    r"|i'll\s+give\s+you\s+(?!nothing\b|no\b|none\b|neither\b)"
     r")",
     re.I,
 )
@@ -308,5 +320,12 @@ ACCEPTS = re.compile(
 
 def accepts(text) -> bool:
     """Engine 156 (P0-1): whether `text` (a reply's words) accepts or hands over something (ACCEPTS), its long forms
-    contracted first ("I will take it" is "I'll take it")."""
-    return bool(ACCEPTS.search(unclip(text).strip()))
+    contracted first ("I will take it" is "I'll take it"), skipping matches negated earlier in the same clause."""
+    norm = unclip(text).strip()
+    for m in ACCEPTS.finditer(norm):
+        before = re.split(r"[.!?;,]", norm[:m.start()])[-1]
+        negs = list(_CLAUSE_NEG.finditer(before))
+        if negs and not _CLAUSE_PIVOT.search(before[negs[-1].end():]):
+            continue
+        return True
+    return False

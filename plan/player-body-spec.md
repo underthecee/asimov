@@ -151,7 +151,8 @@ What an inhabitant gets, and nothing more (the server filters; the client is nev
   intent: goal, steps as do and target, and the step it is on; null when it has none). Any field
   added later needs a spec line. Bar 5 checks the keys against this list. Engine 156 adds four view-only reads
   (plan/client-protocol.md has their shapes): `tithe` (the next midnight and what the chest would take of its coin
-  now; in a world with a tithe), `civic` (the chest and the year's calendar) and `household` (its family's food,
+  now; in a world with a tithe), plaza-only `chest` when not en route (the village chest's coin and last midnight's
+  tithes), `civic` (the year's calendar, without the chest balance) and `household` (its family's food,
   winter need and sick; both in a world with a year), and `standing` (its kept, broken and made-good words, and its
   latest signs, only from events it took part in). None is in the log. Positions of other villagers appear only for those at its place (and its
   family's homes, which are known).
