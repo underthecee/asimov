@@ -576,3 +576,61 @@ def test_a_hello_before_the_last_leave_applies_possesses_after_it(tmp_path):
         assert [e.kind for e in r.sim.events if e.tick == left and e.origin == "player"] == ["release", "possess"]
         r.close()
     assert log_bytes(out) == log_bytes(ref)
+
+
+def test_hello_and_leave_before_pending_release_run_cleanly(tmp_path):
+    """A visitor who connects and disconnects (or reconnects again) before a reopened world's pending release tick runs
+    must schedule every release/possess behind the pending one instead of jumping ahead and corrupting the world."""
+    base = world(tmp_path / "base", 60)
+
+    def reopen_pending(path: str):
+        shutil.copytree(base, path)
+        r = live.LiveRunner(path, StubMind())
+        assert r.inhabit(BODY, "first") is None
+        for _ in range(3):
+            r.step()
+        left = r.sim.state["tick"]
+        r.leave("first")
+        r.take_due()
+        r.close()
+        r = live.LiveRunner(path, StubMind())
+        assert r.sim.state["tick"] == left - 1
+        assert r._held_from() == (None, left + 1)
+        return r, left
+
+    # Case 1: hello -> leave before `left` runs.
+    out1 = str(tmp_path / "hl")
+    r, left = reopen_pending(out1)
+    assert r.inhabit(BODY, "again") is None
+    r.leave("again")
+    assert [a["kind"] for a in r.run.player[left]] == ["release", "possess", "release"]
+    assert r._held_from() == (None, left + 1)
+    while r.sim.state["tick"] <= left + 1:
+        r.take_due()
+        r.step()
+    assert "player" not in r.sim.state
+    assert [e.kind for e in r.sim.events if e.tick == left and e.origin == "player"] == ["release", "possess", "release"]
+    r.close()
+    # Replay matches byte-for-byte on reopen.
+    r_check = live.LiveRunner(out1, StubMind())
+    assert r_check.sim.state["tick"] == left + 2
+    r_check.close()
+
+    # Case 2: hello -> leave -> hello again before `left` runs.
+    out2 = str(tmp_path / "hlh")
+    r, left = reopen_pending(out2)
+    assert r.inhabit(BODY, "a") is None
+    r.leave("a")
+    assert r.inhabit(BODY, "b") is None
+    assert [a["kind"] for a in r.run.player[left]] == ["release", "possess", "release", "possess"]
+    assert r._held_from() == (BODY, left + 1)
+    while r.sim.state["tick"] <= left + 1:
+        r.take_due()
+        r.step()
+    assert r.sim.state["player"]["agent"] == BODY
+    assert [e.kind for e in r.sim.events if e.tick == left and e.origin == "player"] == [
+        "release", "possess", "release", "possess"]
+    r.close()
+    r_check2 = live.LiveRunner(out2, StubMind())
+    assert r_check2.sim.state["tick"] == left + 2
+    r_check2.close()

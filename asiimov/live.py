@@ -329,8 +329,10 @@ class LiveRunner:
         if self.inhabitant is None or self.inhabitant["client"] != client:
             return
         agent, self.inhabitant = self.inhabitant["agent"], None
-        if self._held_agent() == agent:
-            self._internal({"kind": "release"})
+        held, since = self._held_from()
+        if held == agent:
+            # Match inhabit(): follow any release/possess still pending past now (P2-A reopen) rather than jumping ahead.
+            self._internal({"kind": "release"}, max(self.sim.state["tick"], since - 1))
         self._side("leave", client=client, agent=agent)
 
     def _check(self, msg: dict, scope: str) -> tuple[dict | None, str | None]:
@@ -475,8 +477,10 @@ class LiveRunner:
             rec = self.intents[iid] = {"status": "rejected", "reason": reason}
             self._side("rejected", id=iid, client=client, reason=reason, msg=_clip(msg))
             return self._ack(iid, rec)
-        tick = self.sim.state["tick"]
-        act = self._stamped(act, tick, f, w)
+        now = self.sim.state["tick"]
+        _, since = self._held_from()
+        tick = max(now, since - 1) if act["kind"] in ("act", "possess", "release") else now
+        act = self._stamped(act, tick, f if tick == now else (0 if f is not None else None), w)
         rec = {"status": "pending", "tick": tick, "slot": len(self.run.player.get(tick, [])), "act": act,
                "client": client}
         self._side("received", sync=True, id=iid, client=client, tick=tick, slot=rec["slot"], act=act,

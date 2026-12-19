@@ -2447,3 +2447,49 @@ def test_fly_entrypoint_passes_resumable_worlds_from_its_environment(tmp_path):
     assert (got.worlds_dir, got.worlds_max_bytes, got.worlds_max, got.world_ttl_days) == (
         str(tmp_path / "w"), 2_000_000, 5, 3.0)
     assert "--resumable" not in argv(ASIIMOV_RESUMABLE="1")  # a shared world has no visitors' worlds
+
+
+def test_visitors_close_does_not_spin_on_finished_teardowns(tmp_path):
+    """A teardown that completed in the current loop pass still sits in `teardowns` until its queued discard runs;
+    Visitors.close() must discard finished tasks / yield instead of spinning forever on already-done gather()."""
+    vis = wp.Visitors(str(tmp_path / "t"), str(tmp_path / "s"), str(tmp_path / "d"))
+    vis.load()
+
+    async def main():
+        w = vis.reserve(None, 2, "x")
+        vis.end(w, "browser_gone")
+        await asyncio.sleep(0)  # teardown finishes; its discard callback is queued for the next turn
+        assert vis.teardowns and all(t.done() for t in vis.teardowns)
+        await asyncio.wait_for(vis.close(), timeout=1.0)
+        assert not vis.teardowns
+
+    asyncio.run(main())
+
+
+def test_resumable_failed_reopen_marks_world_stale(tmp_path, template_dir):
+    """A resumed world whose teardown ended with start_failed is archived as stale instead of re-parking into a loop."""
+    async def main():
+        gw, port = await pv_gateway(pv_args(tmp_path, template_dir, "--resumable"))
+        vis = gw.visitors
+        try:
+            sid, wid = await enter_w(port, 2)
+            c, _ = await visit(port, sid, wid)
+            c.close()
+            assert await parked(gw, wid)
+            w = vis.reserve(sid, 2, gw.observer.name(2), wid)
+            assert isinstance(w, wp.World) and w.resumed
+            w.end_reason = "start_failed"
+            vis.worlds.pop(w.sid, None)
+            await vis._park(w)
+            assert vis.registry[wid]["state"] == "stale"
+            assert (await vstatus(port, cookie_jar(wid=wid)))["village"]["state"] == "stale"
+            # Next visit mints a fresh world cleanly rather than reopening the broken one.
+            c2, w2 = await visit(port, None, wid)
+            new_wid = vis.registry[wid]["next"]
+            assert new_wid != wid and new_wid in vis.open_worlds and w2["view_tick"] == 48
+            c2.close()
+            assert await parked(gw, new_wid)
+        finally:
+            await gw.stop()
+
+    asyncio.run(main())

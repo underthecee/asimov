@@ -1082,9 +1082,13 @@ class Visitors:
                 self.registry.pop(wid, None)
                 await asyncio.to_thread(shutil.rmtree, w.dir, True)
             else:
-                row.update(state="parked", last_seen_at=utc_now(), sessions=(row.get("sessions") or [])[
+                state = "stale" if (w.resumed and w.end_reason == "start_failed") else "parked"
+                row.update(state=state, last_seen_at=utc_now(), sessions=(row.get("sessions") or [])[
                     -(WORLD_SESSIONS_MAX - 1):] + [w.sid], **({"tick": tick, "bytes": size} if size is not None else {}))
-                log(f"world {wid}: parked at tick {tick} ({size} bytes)")
+                if state == "stale":
+                    log(f"world {wid}: resumed start failed; archived as stale at tick {tick} ({size} bytes)")
+                else:
+                    log(f"world {wid}: parked at tick {tick} ({size} bytes)")
             try:
                 self._save_registry()
             except OSError as e:
@@ -1333,7 +1337,11 @@ class Visitors:
         for w in list(self.worlds.values()):
             self.end(w, "gateway_stopping")
         while self.teardowns:
-            await asyncio.gather(*list(self.teardowns), return_exceptions=True)
+            ts = list(self.teardowns)
+            await asyncio.gather(*ts, return_exceptions=True)
+            self.teardowns.difference_update(ts)
+            if self.teardowns:
+                await asyncio.sleep(0)
 
 
 class VisitorSession(Session):
