@@ -152,6 +152,7 @@ var stall_once := false
 var convo_once := false     # --convo 1 (dev, screenshots): open the conversation stage once on the nearest hearer
 var words_only := false     # --words-only 1: hide person-directed action buttons (stage chips, E person items, pockets hand-over)
 var _stall_walk := -99       # the view tick a click's walk reached the goods stall: its page opens with the market's view
+var _source_walk := {}       # {"id": sid, "tick": tick} when a click's walk reached a source before the confirming view landed
 var emotes := {}             # id -> an emote over their head for a moment (map_view._draw_emotes)
 # Lane 9 slice C: who spoke to you first, so Enter turns to them; whom you have talked with; and the story thread's
 # now (story_thread.gd fills it; {} until then)
@@ -292,6 +293,8 @@ func _build_slice_c(args: Dictionary) -> void:
 	layer.add_child(intro)
 	client.failed.connect(func(_r):
 		awaiting_reply.clear()
+		_stall_walk = -99
+		_source_walk = {}
 		if _welcome_n > 0:
 			intro_on = false  # P0-2: a drop is no arrival, so no late welcome fills the vignette over the recap (a
 			# failure before any welcome, as a test harness's dead socket gives, leaves the arrival to come)
@@ -1183,6 +1186,8 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 		arc.arrive(str(m["world"]["me"]["name"]))
 	if deck != null:
 		deck.reset()
+	_stall_walk = -99
+	_source_walk = {}
 	tasks_by_day = {}
 	purse = {}
 	chest_read = {}
@@ -1678,6 +1683,7 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 				break
 	if not pending.is_empty() and not pending.get("step", false) and int(v["tick"]) > int(pending["tick"]):
 		pending = {}  # its receipt is in this tick's lines
+	_take_source_walk(v)
 	_plan_run()
 	_refresh_inhabit()
 	if game:
@@ -1701,6 +1707,8 @@ func _on_early(m: Dictionary) -> void:
 	_feed(_unfed(m["events"]))
 	_walk_lines(m["events"])
 	_take_receipts(m["events"])
+	if m.has("view"):
+		_take_source_walk(m["view"])
 	_lost_lines(m["events"])
 	_answers(m["events"])
 	_plan_run()
@@ -2162,6 +2170,7 @@ func _walk_keys(delta: float) -> void:
 		if dir != Vector2i.ZERO:
 			nav.cancel()
 			_stall_walk = -99
+			_source_walk = {}
 			if convo.visible:
 				convo.close()
 		elif nav.active() and not typing() and not v.get("asleep", true) and not client.paused and not _overlay_open():
@@ -2239,6 +2248,7 @@ func _walk_lines(evs: Array) -> void:
 			if nav != null:
 				nav.cancel()  # a click's walk stops where the engine stopped it
 			_stall_walk = -99
+			_source_walk = {}
 			_walk_stop = null
 			walking = false  # asleep, or bedtime: the engine has the body
 			client.walk_want = null
@@ -2759,6 +2769,7 @@ func _flush_sound() -> void:
 func _on_task_focus(target: Dictionary) -> void:
 	if client == null or client.view.is_empty() or _overlay_open():
 		return
+	_source_walk = {}
 	var aid := int(target.get("agent_id", -1))
 	var place := str(target.get("place", ""))
 	if aid >= 0 and hearers().has(aid) and convo != null:
@@ -2850,6 +2861,7 @@ func _click(at: Vector2) -> void:
 	## A click on the map: on someone, walk up to them and talk (the line still waits for Enter); on a thing, walk
 	## to it and list what can be done with it; on the ground, walk there. Only where this world takes `walk`.
 	_stall_walk = -99
+	_source_walk = {}
 	var map = get_parent().get("map") if get_parent() != null else null
 	if map == null or client.view.get("asleep", true):
 		return
@@ -2898,7 +2910,13 @@ func _nav_arrived(got: Dictionary) -> void:
 		"thing":
 			_e_for_thing(int(got["id"]))
 		"source":
-			_start_source(int(got["id"]))
+			var sid := int(got["id"])
+			if WorkUI.work_at_ids(client.view).has(sid):
+				_start_source(sid)
+			elif walking or not client.walks.is_empty():
+				_source_walk = {"id": sid, "tick": int(client.view.get("tick", 0))}  # wait for the final walk's view
+			else:
+				_start_source(sid)
 		"goods_stall":
 			if client.view.has("stall"):
 				stall.open()
@@ -2908,12 +2926,32 @@ func _nav_arrived(got: Dictionary) -> void:
 			_chat_note("You lost them on the way.")
 
 
-func _start_source(sid: int) -> void:
-	var src := {}
-	for s in client.view.get("sources", []):
+func _source_by_id(v: Dictionary, sid: int) -> Dictionary:
+	for s in v.get("sources", []):
 		if s is Dictionary and s.has("id") and int(s["id"]) == sid:
-			src = s
-			break
+			return s
+	return {}
+
+
+func _take_source_walk(v: Dictionary) -> void:
+	if _source_walk.is_empty() or v.is_empty():
+		return
+	var sid := int(_source_walk["id"])
+	var age := int(v.get("tick", 0)) - int(_source_walk["tick"])
+	if not pending.is_empty() and age <= 3:
+		return
+	if WorkUI.work_at_ids(v).has(sid):
+		_source_walk = {}
+		_start_source(sid)
+		return
+	var src := _source_by_id(v, sid)
+	if WorkUI.cant_reason(src, v) != "not in reach" or (client.walks.is_empty() and client.walk_want == null and age >= 1) or age > 3:
+		_source_walk = {}
+		_start_source(sid)
+
+
+func _start_source(sid: int) -> void:
+	var src := _source_by_id(client.view, sid)
 	if not WorkUI.work_at_ids(client.view).has(sid):  # §1.5 #2: why not, in the hover pill's words
 		_chat_note(WorkUI.refusal_line(src, source_tbl, WorkUI.cant_reason(src, client.view)))
 		return

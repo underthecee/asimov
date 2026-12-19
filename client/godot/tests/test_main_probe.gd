@@ -302,6 +302,50 @@ func _run() -> void:
 	_tick(t6 + 4, [no], wv.merged({"tick": t6 + 4, "pos": [-10, -37], "offer": {"work_at": []}}, true))
 	var feed: String = ctl.ui["feed"].get_parsed_text()
 	check(feed.contains("Can't cut wood: it's empty, with nothing left to work."), "the engine's refusal: '%s'" % feed.right(240))
+	# Arrival race: arriving at a tree while the final walk step is still in flight waits for the confirming view
+	# instead of refusing locally with "it's too far".
+	_tick(t6 + 5, [], wv.merged({"tick": t6 + 5, "pos": [-10, -39], "offer": {"work_at": []}}, true))
+	var chats_before: int = ctl.chat_lines.size()
+	ctl.walking = true
+	ctl.client.walks["w-race-1"] = Vector2i(-10, -37)
+	ctl._nav_arrived({"kind": "source", "id": 21})
+	check(int(ctl._source_walk.get("id", -1)) == 21 and ctl.pending.is_empty(),
+			"stale-view arrival didn't wait: _source_walk %s, pending %s" % [ctl._source_walk, ctl.pending])
+	check(not ctl.chat_lines.slice(chats_before).any(func(l): return str(l).contains("too far")),
+			"stale-view arrival refused early: %s" % [ctl.chat_lines.slice(chats_before)])
+	_frame({"type": "early", "events": [], "view": wv.merged({"tick": t6 + 5, "pos": [-10, -38], "offer": {"work_at": []}}, true)})
+	check(int(ctl._source_walk.get("id", -1)) == 21 and ctl.pending.is_empty(),
+			"intermediate walk view shouldn't trigger work_at yet: _source_walk %s, pending %s" % [ctl._source_walk, ctl.pending])
+	check(not ctl.chat_lines.slice(chats_before).any(func(l): return str(l).contains("too far")),
+			"intermediate walk view refused early: %s" % [ctl.chat_lines.slice(chats_before)])
+	_frame({"type": "early", "events": [], "view": wv.merged({"tick": t6 + 5, "pos": [-10, -37], "offer": {"work_at": [21]}}, true)})
+	_frame({"type": "ack", "id": "w-race-1", "status": "applied"})
+	check(ctl._source_walk.is_empty() and str(ctl.pending.get("label", "")) == "Cut wood",
+			"confirming walk view didn't start tree: _source_walk %s, pending %s" % [ctl._source_walk, ctl.pending])
+	check(not ctl.chat_lines.slice(chats_before).any(func(l): return str(l).contains("too far")),
+			"stale-view workable arrival said too far: %s" % [ctl.chat_lines.slice(chats_before)])
+	ctl.walking = false
+	ctl.client.walks.clear()
+	ctl.pending = {}
+	# Full tree, stale view on arrival: waits for the confirming view, then prints the full reason (not "too far").
+	var full_src: Array = [tree.merged({"working": 2}, true), wv["sources"][1]]
+	_tick(t6 + 6, [], wv.merged({"tick": t6 + 6, "pos": [-10, -39], "offer": {"work_at": []}, "sources": full_src}, true))
+	var chats_full: int = ctl.chat_lines.size()
+	ctl.walking = true
+	ctl.client.walks["w-race-2"] = Vector2i(-10, -37)
+	ctl._nav_arrived({"kind": "source", "id": 21})
+	check(int(ctl._source_walk.get("id", -1)) == 21, "full-tree stale arrival didn't wait: %s" % ctl._source_walk)
+	check(not ctl.chat_lines.slice(chats_full).any(func(l): return str(l).contains("too far")),
+			"full-tree stale arrival refused early: %s" % [ctl.chat_lines.slice(chats_full)])
+	_frame({"type": "early", "events": [], "view": wv.merged({"tick": t6 + 6, "pos": [-10, -37], "offer": {"work_at": []}, "sources": full_src}, true)})
+	_frame({"type": "ack", "id": "w-race-2", "status": "applied"})
+	check(ctl._source_walk.is_empty() and ctl.chat_lines.slice(chats_full).any(func(l): return str(l).contains(full_line)),
+			"full-tree confirming view didn't report full: _source_walk %s, chat %s" % [ctl._source_walk, ctl.chat_lines.slice(chats_full)])
+	check(not ctl.chat_lines.slice(chats_full).any(func(l): return str(l).contains("too far")),
+			"full-tree confirming view said too far: %s" % [ctl.chat_lines.slice(chats_full)])
+	ctl.walking = false
+	ctl.client.walks.clear()
+	ctl.pending = {}
 	# E155 across a day: no year, no tithe and nothing else to say, so no dawn card; no almanac row, no stakes line
 	_tick(PD + 2, [], wv.merged({"tick": PD + 2, "pos": [-10, -37], "offer": {"work_at": []}}, true))
 	check(not ctl.dawn.is_open() and ctl.dawn.cards.is_empty() and ctl.almanac_rows().is_empty() and ctl.deck.stakes_line() == "",
