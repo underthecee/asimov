@@ -10,7 +10,8 @@
 #      records (`me.notes` / `me.memory` / `me.records`);
 #   3. hunger, a good your trade needs today and lacks (with its price), the stall out of what you need;
 #   4. your trade's work at its place, and what you carry.
-# Below the hook, the last thing your body remembers doing (`view.recent`), quietly.
+# Below the hook, the last thing your body remembers doing (`view.recent`), quietly, and said to you: the note's
+# first person turned ("said to me" is "said to you"), the words said aloud in it kept as they were said.
 # Whether it opens is enabled(). The button, Enter, Space or Esc put it away: `dismissed` at once (a controller
 # plays sfx "intro_begin" and gives the keys back), then a FADE_S fade. Nothing in it ever takes the keys: every
 # Control is FOCUS_NONE, keys reach it through _unhandled_input (or handle_key(), for a controller that routes them
@@ -303,7 +304,9 @@ static func memory_of(snap: Dictionary, me: Dictionary) -> String:
 
 static func recent_line(v: Dictionary) -> String:
 	## The last thing your body remembers doing (view.recent: "09:50 talked with Tariel Talenba at the plaza"), as
-	## "Last you remember: talked with Tariel Talenba at the plaza, 09:50." "" with none.
+	## "Last you remember: talked with Tariel Talenba at the plaza, 09:50.", said to you (said_to_you: the engine keeps
+	## a villager's notes in its own first person, '21:40 Islende Lenlenlu said to me: "Good to see you."', and the
+	## card reads 'Last you remember: Islende Lenlenlu said to you: "Good to see you.", 21:40.'). "" with none.
 	var r = v.get("recent")
 	if not r is Array or r.is_empty():
 		return ""
@@ -314,7 +317,61 @@ static func recent_line(v: Dictionary) -> String:
 	if s.length() > 6 and s[2] == ":" and s.left(2).is_valid_int() and s.substr(3, 2).is_valid_int() and s[5] == " ":
 		at = s.left(5)
 		s = s.substr(6)
-	return _fit("Last you remember: %s%s." % [Card._no_ids(s).rstrip("."), (", " + at) if at != "" else ""])
+	return _fit("Last you remember: %s%s." % [said_to_you(Card._no_ids(s)).rstrip("."), (", " + at) if at != "" else ""])
+
+
+const THOUGHT := "I thought:"   # sim_choose: "I thought: " and a mind's thought, noted in its own words
+# The first person of a villager's notes (sim._note and its callers) as said to you, by recent_line. Only these
+# words, whole and in lower case but for I: a villager's name is a capitalised run of syllables (params._name), so
+# "Mine Talenba" is never "mine".
+const YOU_WORDS := {"I": "you", "I'm": "you're", "I'll": "you'll", "I'd": "you'd", "I've": "you've", "I am": "you are",
+		"I was": "you were", "me": "you", "my": "your", "mine": "yours", "myself": "yourself", "we": "you",
+		"we're": "you're", "we'll": "you'll", "we'd": "you'd", "we've": "you've", "us": "you", "our": "your",
+		"ours": "yours", "ourselves": "yourselves"}
+const YOU_RE := "\\b(?:I am|I was|I['’](?:m|ll|d|ve)|I|me|my|mine|myself|we['’](?:re|ll|d|ve)|we|us|our|ours|ourselves)\\b"
+
+
+static func said_to_you(note: String) -> String:
+	## One of your own notes, kept by the engine in the first person ('Saro Talenba said to me: "Good to see you."',
+	## "I owe Saro nothing now; I no longer mean to: check on my family", "my hoe wore out while working"), as the
+	## card says it to you: 'Saro Talenba said to you: "Good to see you."', "you owe Saro nothing now; you no longer
+	## mean to: check on your family", "your hoe wore out while working". What was said aloud, from the first double
+	## quote to the last (to the end, where a cut left it open), is kept word for word, and a thought is quoted as
+	## one ("I thought: I'll buy." is 'you thought: "I'll buy."'). A note with no first person in it ("talked with
+	## Tariel Talenba at the plaza", "woke up") reads as it was.
+	var s := note.strip_edges()
+	if s.begins_with(THOUGHT):
+		var t := s.substr(THOUGHT.length()).strip_edges()
+		return "you thought: \"%s\"" % t if t != "" else "you thought"
+	var a := s.find("\"")
+	if a < 0:
+		return _you(s)
+	var b := s.rfind("\"")
+	var past := b + 1 if b > a else s.length()  # just after the words said
+	return _you(s.left(a)) + s.substr(a, past - a) + _you(s.substr(past))
+
+
+static func _you(text: String) -> String:
+	## `text`, with no words said aloud in it, its first person said to you word by word (YOU_WORDS), "You" where it
+	## begins a sentence; a curly apostrophe stays curly.
+	if text == "":
+		return text
+	var re := RegEx.new()
+	re.compile(YOU_RE)
+	var out := ""
+	var at := 0
+	for m: RegExMatch in re.search_all(text):
+		var w: String = m.get_string()
+		var to := str(YOU_WORDS.get(w.replace("’", "'"), w))
+		if w.contains("’"):
+			to = to.replace("'", "’")
+		var start: int = m.get_start()
+		var before := text.left(start).strip_edges(false, true)
+		if before.ends_with(".") or before.ends_with("!") or before.ends_with("?"):
+			to = to.left(1).to_upper() + to.substr(1)
+		out += text.substr(at, start - at) + to
+		at = m.get_end()
+	return out + text.substr(at)
 
 
 static func _promise_text(cx: Dictionary, side: String, c: Dictionary) -> String:

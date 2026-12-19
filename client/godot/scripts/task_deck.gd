@@ -10,7 +10,8 @@
 #   3. "social": the village's word: an ask waiting on you, kin or a neighbour beside you to talk with, someone in
 #      reach to strike a deal with; else somewhere to find people.
 # A task that newly completes pops its check (a scale and a gold flash, POP_S), says "Completed: ..." on the card's
-# foot line and emits task_completed; its slot then moves on to the next task after HOLD_S. A task completed while
+# foot line, swaps its detail for what was done ("You ate", "Promise kept": done_detail, never the open state beside
+# the tick) and emits task_completed; its slot then moves on to the next task after HOLD_S. A task completed while
 # the deck is out of sight (under the stall page, the journal, a map, the menu or the vignette) is ticked and
 # task_completed goes at once, but its pop, its line and its hold wait until the deck is seen again (Client PR A,
 # P0-3); a village day that turns first drops it. The header counts the
@@ -67,6 +68,17 @@ const ROLE_PLACE := {"farmer": "field", "woodcutter": "woods", "crafter": "works
 		"healer": "plaza", "guard": "plaza", "child": "plaza", "elder": "plaza"}
 const NO_TRADE := ["child", "elder"]  # sim_work: no work at a workplace
 const DOING := {"tree": "Cutting wood", "plot": "Working the plot"}  # asiimov/goods.py SOURCE_WORDS "doing"
+# What a ticked task's row says under its title (done_detail), in place of its open detail, which by then has gone
+# stale ("Out of food · 3 coin at the market" beside the tick after you ate, Wave E playtest §3.8): what was done, in
+# words that hold for every way a task of that kind completes, through its hold and while it waits out of sight to be
+# seen. DONE_BY says it closer where what completed it (_completed) tells more.
+const DONE_DETAIL := {"owed": "Promise kept", "owe": "Promise kept", "broke": "Made good", "broken_by": "Made good",
+		"kin_sick": "You checked on them", "kin_food": "Food brought", "self_sick": "Fever easing", "hunger": "You got food",
+		"word": "Promise kept", "help": "A hand lent", "work": "Work done", "trade": "Trade made", "walk": "Arrived",
+		"ask": "Answered", "talk": "You talked", "deal": "Deal struck", "mingle": "You talked"}
+const DONE_BY := {"hunger": {"eat": "You ate", "fed": "You ate", "receipt:buy_food": "You bought food"},
+		"kin_sick": {"recover": "Their fever passed"}, "word": {"mended": "Made good"},
+		"ask": {"receipt:agree": "You said yes", "receipt:decline": "You said no"}}
 
 var now_fn: Callable = Callable()  # seconds, for the animations and holds; tests set it, else the wall clock
 
@@ -713,6 +725,15 @@ static func hungry(v: Dictionary) -> bool:
 	return v.get("food") != null and _int(v["food"], 1) <= 0
 
 
+static func done_detail(kind: String, why := "") -> String:
+	## The detail of a task of `kind` once ticked (DONE_DETAIL, closer by DONE_BY): `why` is what completed it, as
+	## _completed says it ("eat", "kept", "receipt:buy_food", or the view's "fed", "food", "well", "unit", "here").
+	var by = DONE_BY.get(kind, {})
+	if by is Dictionary and by.has(why):
+		return str(by[why])
+	return str(DONE_DETAIL.get(kind, "Done"))
+
+
 # ---------------------------------------------------------------- following the tasks
 
 func _step(i: int, t: Dictionary, cx: Dictionary, now: float) -> Dictionary:
@@ -727,8 +748,9 @@ func _step(i: int, t: Dictionary, cx: Dictionary, now: float) -> Dictionary:
 		if now - float(t.get("done_at", now)) >= HOLD_S:
 			return _deal(i, cx, int(t.get("stage", 0)) + 1)
 		return t
-	if _completed(t, cx):
-		return _complete(i, t, now)
+	var why := _completed(t, cx)
+	if why != "":
+		return _complete(i, t, now, why)
 	var again := _again(i, t, cx)
 	if again.is_empty():
 		return _deal(i, cx, int(t.get("stage", 0)))
@@ -821,9 +843,11 @@ func _still(t: Dictionary, cx: Dictionary) -> Dictionary:
 	return {}
 
 
-func _completed(t: Dictionary, cx: Dictionary) -> bool:
-	## Whether what has happened since `t` was dealt completes it: an event of the kind it waits on (taken in after
-	## it, and no more than FRESH_SLACK ticks older), or the view's own change since the last update.
+func _completed(t: Dictionary, cx: Dictionary) -> String:
+	## What has happened since `t` was dealt that completes it, "" for nothing yet: an event of the kind it waits on
+	## (taken in after it, and no more than FRESH_SLACK ticks older), said as its kind ("eat", "kept"; a receipt as
+	## "receipt:" and its action), or the view's own change since the last update ("fed": hunger fell below HUNGRY,
+	## "food": food in hand where there was none, "well": the fever gone, "unit": a unit of work done, "here": arrived).
 	var me := int(cx["me_id"])
 	var key := str(t["id"]).get_slice(":", 2)
 	var them := key.to_int() if key.is_valid_int() else -1
@@ -837,25 +861,32 @@ func _completed(t: Dictionary, cx: Dictionary) -> bool:
 		if not e is Dictionary or _int(e.get("tick"), 0) < int(t.get("since_tick", 0)) - FRESH_SLACK:
 			continue
 		if _completes(kind, them, e, me, cx):
-			return true
+			var ek := str(e.get("kind", ""))
+			var d = e.get("data")
+			return "receipt:" + str(d.get("action", "")) if ek == "receipt" and d is Dictionary else ek
 	if pv.is_empty():
-		return false
+		return ""
 	match kind:
 		"hunger":
-			return (_int(pv.get("hunger"), 0) >= HUNGRY and _int(v.get("hunger"), 0) < HUNGRY) \
-					or (pv.get("food") != null and _int(pv["food"], 0) <= 0 and _int(v.get("food"), 0) > 0)
+			if _int(pv.get("hunger"), 0) >= HUNGRY and _int(v.get("hunger"), 0) < HUNGRY:
+				return "fed"
+			if pv.get("food") != null and _int(pv["food"], 0) <= 0 and _int(v.get("food"), 0) > 0:
+				return "food"
 		"self_sick":
-			return _ill(pv.get("sick")) and v.get("sick") != null and not _ill(v.get("sick"))
+			if _ill(pv.get("sick")) and v.get("sick") != null and not _ill(v.get("sick")):
+				return "well"
 		"work":
 			var was := work_ratio(pv)
 			var w = v.get("work")
 			var pw = pv.get("work")
 			var same: bool = w is Dictionary and pw is Dictionary and _int(w.get("source"), -1) == _int(pw.get("source"), -2)
-			return same and was >= 0.5 and work_ratio(v) >= 0.0 and work_ratio(v) < was  # a unit done, the next begun
+			if same and was >= 0.5 and work_ratio(v) >= 0.0 and work_ratio(v) < was:  # a unit done, the next begun
+				return "unit"
 		"walk":
 			var to := str(t["target"].get("place", ""))
-			return str(v.get("place", "")) == to and str(pv.get("place", "")) != to
-	return false
+			if str(v.get("place", "")) == to and str(pv.get("place", "")) != to:
+				return "here"
+	return ""
 
 
 static func _completes(kind: String, them: int, e: Dictionary, me: int, cx: Dictionary) -> bool:
@@ -915,8 +946,9 @@ static func _completes(kind: String, them: int, e: Dictionary, me: int, cx: Dict
 	return false
 
 
-func _complete(i: int, t: Dictionary, now: float) -> Dictionary:
+func _complete(i: int, t: Dictionary, now: float, why := "") -> Dictionary:
 	t["done"] = true
+	t["detail"] = done_detail(str(t.get("kind", "")), why)  # what was done, not what stood open (DONE_DETAIL)
 	if float(t.get("progress", -1.0)) >= 0.0:
 		t["progress"] = 1.0
 	_met[SLOTS[i]] = true

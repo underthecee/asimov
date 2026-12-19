@@ -221,18 +221,18 @@ static func _follow(kind: String, id: String, cx: Dictionary) -> Dictionary:
 			if cx["people"].has(key) and _seen_awake(cx["people"][key]):
 				if cx["people"][key].get("sick", false):
 					return _sick(cx, key)
-				return _settled(cx, kind, id, "%s is feverish" % _first(cx, key), "Fever easing", key)
+				return _settled(cx, kind, id, "%s was feverish" % _first(cx, key), "Fever easing", key)
 		"shortage":
 			var what := id.get_slice(":", 1) if id.contains(":") else ""
 			if what == "food":
 				if cx["v"].has("food") and int(cx["v"]["food"]) <= 0:
 					return _shortage_food(cx)
-				return _settled(cx, kind, id, "Out of food", "Food in hand", -1)
+				return _settled(cx, kind, id, "Ran out of food", "Food in hand", -1)
 			if what != "":
 				var need = cx["v"].get("need", [])
 				if need is Array and need.any(func(x): return str(x) == what):
 					return _shortage_good(cx, what)
-				return _settled(cx, kind, id, "Short of %s" % what, "Stocked up", -1)
+				return _settled(cx, kind, id, "Ran short of %s" % what, "Stocked up", -1)
 	return {}
 
 
@@ -425,6 +425,9 @@ static func _quiet(cx: Dictionary) -> Dictionary:
 
 
 static func _settled(cx: Dictionary, kind: String, id: String, head: String, text: String, target: int) -> Dictionary:
+	## A thread closed now, held for the hour. Its headline says what it was in words that still hold once it is
+	## over ("Ran out of food", "Bo was feverish", "Ari asked you"), never the stake as standing: the line reads
+	## "headline · beat", so "Out of food · Food in hand" said both at once (the Wave E playtest, §3.8).
 	var t := _thread(id, kind, head, 3, text, target, "")
 	t["done"] = true
 	t["since"] = int(cx["tick"])
