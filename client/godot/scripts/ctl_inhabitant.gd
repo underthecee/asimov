@@ -113,6 +113,7 @@ var near_to := -1            # clean view: the nearest villager who can hear you
 var near_passer := -1        # clean view: the nearest villager walking by that you can call out to
 var aim_now := {}            # clean view: whom the line in the chat box would go to now (game_rules.aim)
 var chat_lines := []         # clean view: the chat's lines, oldest first
+var last_tick_evs := []      # P2-A: the events of the tick that last ran, which a rest's end (sent after it) is about
 var chat_at := -99.0         # when the chat last got a line, in seconds: it fades a while after
 var chat_open := false       # the chat line is open and takes the keys
 var glide := Vector2.ZERO    # clean view: where your body is drawn when the keys don't have it, catching up with the engine's tile
@@ -199,6 +200,8 @@ func setup(args: Dictionary) -> void:
 	client.welcomed.connect(_on_inhabit_welcome)
 	client.events_received.connect(_on_events)
 	client.heard.connect(_on_heard)
+	client.rest_changed.connect(_on_rest)
+	client.rest_refused.connect(_on_rest_refused)
 	_build_inhabit_ui()
 	if game:
 		_build_game_ui()
@@ -321,6 +324,11 @@ func _build_slice_c(args: Dictionary) -> void:
 					str(client.view.get("place", "")), now, Time.get_ticks_msec() / 1000.0))
 		map.props.append(func(v, places, things, to_screen, k, screen):  # slice B: the goods stall's crates of wares
 			return StallUI.props(v, places, things, to_screen, k, screen) if has_goods_stall else [])
+		map.overlays.append(func(ci):  # P2-A: while the night passes the map dims and says so, under the HUD's clock
+			if rest_shade() > 0.0:
+				var sz: Vector2 = ci.get_viewport_rect().size
+				ci.draw_rect(Rect2(Vector2.ZERO, sz), Color(0, 0, 0, rest_shade()))
+				Look.tag(ci, Vector2(sz.x / 2.0, sz.y * 0.4), rest_line(), Look.FS, Look.TEXT))
 
 
 func _ground_here() -> String:
@@ -1651,6 +1659,7 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 		if not here.has(id):
 			doing.erase(id)
 	var evs: Array = m["events"]
+	last_tick_evs = evs
 	var first_tick := not _caught_up
 	if first_tick:  # the first tick before the catch-up timer: today's backlog, this tick's included
 		_caught_up = true
@@ -2258,6 +2267,30 @@ func _walk_lines(evs: Array) -> void:
 			client.walk_sent = null
 
 
+func _on_rest(m: Dictionary) -> void:
+	## P2-A: the server's word that a rest began (the map dims and says the night passes: rest_shade, rest_line) or
+	## ended, with one line in the chat for how.
+	if m.get("rest") is Dictionary:
+		e_items = []
+		return
+	var line := Game.rest_end_line(str(m.get("why", "")), last_tick_evs, int(client.me.get("id", -1)))
+	if line != "":
+		_chat_note(line)
+
+
+func _on_rest_refused(why: String) -> void:
+	_chat_note(Game.rest_refusal_line(why), Look.BAD)
+
+
+func rest_shade() -> float:
+	## How dark the map is drawn over while the night passes (0 otherwise).
+	return Game.REST_DIM if client.resting else 0.0
+
+
+func rest_line() -> String:
+	return Game.REST_LINE if client.resting else ""
+
+
 func _e_key() -> void:
 	## E: what can be done here, with whoever stands nearest and at this place, picked with 1 to 9.
 	if brief_open:
@@ -2276,6 +2309,8 @@ func _e_key() -> void:
 		e_items = Game.items(client.view, near_to, names, to, roles, goods_tbl, not words_only, source_tbl)
 		if not NoticeBoard.civic_of(client.view).is_empty():  # Aorangi Wave B (03 §2.2): the chest's reading, at the plaza
 			e_items = Game.with_board(e_items)
+		if not client.resting and Game.rest_ok(client.view, client.me, client.rest_offer, client.ticks_per_day()):
+			e_items = Game.with_rest(e_items)  # P2-A: at home by night, where the world offers it; last, out of the way
 		if e_items.is_empty():
 			_chat_note("Nothing to pick up or use here." if words_only else "Nothing to pick up, hand over or use here.")
 		return
@@ -2295,6 +2330,8 @@ func _e_pick(i: int) -> void:
 		stall.open()  # slice B: the goods stall's page
 	elif it["action"] == "notice_board":
 		_read_board()
+	elif it["action"] == "rest_night":
+		client.rest()  # P2-A: the server's status starts it (_on_rest), or its cant_rest says why not
 	elif it["action"] == "work_at":
 		_choose_work_at(int(it.get("source", -1)), str(it.get("label", "Work here")))
 	else:
@@ -2405,6 +2442,10 @@ func _game_input(ev: InputEvent) -> void:
 	## it, on the ground walks there.
 	if sfx != null and (ev is InputEventKey or ev is InputEventMouseButton) and ev.pressed:
 		sfx.unlock()
+	if client.resting and Game.rest_key(ev):
+		client.wake()  # P2-A: any key or click while the night passes gets you up (a held walk key walks too)
+		get_viewport().set_input_as_handled()
+		return
 	if ev is InputEventKey and ev.pressed and not ev.echo and not (ev.ctrl_pressed or ev.meta_pressed or ev.alt_pressed):
 		var ask := Game.ask_prompt(client.view)
 		var handled := true

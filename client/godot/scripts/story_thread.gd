@@ -48,9 +48,21 @@ static func starters(thread: Dictionary, them_id: int, them_name: String, sub_pr
 	## Two or three things to open a talk with `them_id`: [{label, text}], most to the point first. `sub_promises`
 	## is the book between the two of you (convo_stage.sub_book); `offer` the view's. In typed-acts / words-only
 	## worlds, surfaces natural typed answers ("Yes, you can have it.") and exact-count gifts ("Here, take 3 coin.").
+	## C-E1b: while their say-back is the ask that stands (the first from them, the one the engine reads any line to them
+	## as answering: sim_typed._typed_file), nothing asks them about it ("Ask for details" would answer it), and a typed
+	## answer says yes or no to what they read back, never "you can have it".
 	var out := []
-	var has_ask := asks.any(func(q): return q is Dictionary and int(q.get("from", -1)) == them_id)
-	if has_ask:
+	var first_ask := {}
+	for q in asks:
+		if q is Dictionary and int(q.get("from", -1)) == them_id:
+			first_ask = q
+			break
+	var has_ask := not first_ask.is_empty()
+	if has_ask and str(first_ask.get("action", "")) == Words.SAYBACK:
+		if typed_answers:
+			_add(out, "Say yes", "Yes, that's what I meant.")
+			_add(out, "Say no", "No, that's not what I meant.")
+	elif has_ask:
 		if typed_answers and words_only:
 			_add(out, "Say yes", "Yes, you can have it.")
 			_add(out, "Not now", "Sorry, I can't spare any right now.")

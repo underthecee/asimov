@@ -20,6 +20,8 @@ signal failed(reason: String)
 signal events_received(evs: Array)  # an "events" frame (the welcome's backlog, in chunks), once its events are in seen_events
 signal heard(msg: Dictionary)  # inhabitant: words spoken near it (readable-world E2), after the tick
 signal sent(what: String)  # inhabitant: the player's own "act" or "step" (a walk) just went out (the dawn card fades at it)
+signal rest_changed(msg: Dictionary)  # P2-A: a status that starts a rest ("rest": {"until"}) or ends it ("rest": null, "why")
+signal rest_refused(why: String)  # P2-A: the server's cant_rest and why; a refusal, not a drop (the connection stays open)
 
 var model := WorldModel.new()
 var ws := WebSocketPeer.new()
@@ -40,6 +42,9 @@ var acks := {}          # intent id -> ack
 var walk_want = null    # inhabitant, walk-1: the tile the player has walked to on screen and not yet sent (Vector2i)
 var walk_sent = null    # the last tile sent
 var walks := {}         # walk intents sent and not yet acked: id -> tile
+var rest_offer := {}    # P2-A: welcome.rest ({from, to, tps}) where the world offers "Rest until morning"; {}: it doesn't
+var resting := false    # a rest is under way, as the server's last status said (only it starts or ends one)
+var rest_until := -1    # the view tick (06:00) that rest runs to, while resting
 var _hello_sent := false
 var _closed := false
 var _reload := false   # the server refused our since (the world reopened shorter after a crash)
@@ -70,6 +75,7 @@ func poll() -> void:
 		_handle(ws.get_packet().get_string_from_utf8())
 	if state != WebSocketPeer.STATE_CLOSED:
 		return
+	resting = false  # a rest ends with its connection: a reopened world never resumes one
 	if ws.get_close_reason() == "bad_since" and not model.events.is_empty():
 		_reload = true  # Godot can drop the error message that came just before the close; the close repeats it
 	if _reload:  # start over from event 0, as the protocol asks after bad_since
@@ -98,6 +104,9 @@ func _handle(text: String) -> void:
 			view_tick = int(m["view_tick"])
 			tps = float(m["tps"])
 			paused = m["paused"]
+			rest_offer = m["rest"] if m.get("rest") is Dictionary else {}
+			resting = false
+			rest_until = -1
 			if scope == "inhabitant":
 				me = m["world"]["me"]
 				places = m["world"]["map"]["places"]
@@ -132,11 +141,18 @@ func _handle(text: String) -> void:
 			heard.emit(m)
 		"status":
 			paused = m["paused"]
-			tps = float(m["tps"])
+			tps = float(m["tps"])  # a rest's night pace too: the clock runs at it until the rest's end says otherwise
+			if m.has("rest"):
+				resting = m["rest"] is Dictionary
+				rest_until = int(m["rest"]["until"]) if resting else -1
+				rest_changed.emit(m)
 			status_changed.emit(m)
 		"error":
 			if m["reason"] == "bad_since" and not model.events.is_empty():
 				_reload = true
+				return
+			if m["reason"] == "cant_rest":
+				rest_refused.emit(str(m.get("why", "")))
 				return
 			failed.emit(str(m["reason"]))
 
@@ -257,6 +273,20 @@ func control(op: String, rate: float = 0.0) -> void:
 	if op == "speed":
 		m["tps"] = rate
 	_send(m)
+
+
+func rest() -> void:
+	## Inhabitant scope, P2-A: ask for the night to pass at welcome.rest.tps while the body stays at home. The answer
+	## is a status with "rest" (rest_changed) or cant_rest with why (rest_refused). Pace only: nothing of it is logged,
+	## and a server whose welcome has no `rest` is never asked.
+	if not rest_offer.is_empty():
+		_send({"type": "control", "op": "rest"})
+
+
+func wake() -> void:
+	## P2-A: end the rest now (a key). The server's status says it ended, why "woken".
+	if resting:
+		_send({"type": "control", "op": "wake"})
 
 
 func display_tick() -> float:
