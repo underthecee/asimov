@@ -255,9 +255,9 @@ function describe(e) {
 function safeDescribe(e) {
   try { return describe(e); } catch (_) { return `${esc(e[2])} <span class="sub">(unexpected shape)</span> ${esc(JSON.stringify([e[5], e[7] && e[7].raw]))}`; }
 }
-function evRow(e, hl) {
+function evRow(e, hl) {  // every value from the log is escaped where it lands, an event's own id too
   const fail = (e[2] === "receipt" && e[5].ok === false) || e[2] === "intent_failed" || e[2] === "unheld";
-  return `<div class="ev${e[2].startsWith("mind_") ? " mind" : ""}${fail ? " fail" : ""}${hl ? " now" : ""}" data-open="${e[0]}">` +
+  return `<div class="ev${e[2].startsWith("mind_") ? " mind" : ""}${fail ? " fail" : ""}${hl ? " now" : ""}" data-open="${esc(e[0])}">` +
     `<span class="t">${clock(e[1])}</span><span class="k">${esc(e[2])}</span>${safeDescribe(e)}</div>`;
 }
 
@@ -351,7 +351,7 @@ const pane = document.getElementById("pane");
 function paneAgent() {
   if (S.agent === null) return `<p class="empty">Click a villager on the map, or a name anywhere.</p>`;
   const a = A[S.agent], f = famOf(S.agent), [, p, act, , to] = posAt(a.id, S.t);
-  const tr = Object.entries(a.traits).map(([k, v]) => `<span>${esc(k)}</span><span class="bar"><b style="width:${v / 10}%"></b></span><span class="sub">${v}</span>`).join("");
+  const tr = Object.entries(a.traits).map(([k, v]) => `<span>${esc(k)}</span><span class="bar"><b style="width:${v / 10}%"></b></span><span class="sub">${esc(v)}</span>`).join("");
   const vals = a.values ? `values: ${(a.values.top || []).map(esc).join(", ")}; least: ${(a.values.bottom || []).map(esc).join(", ")}` : "";
   const evs = byAgent[a.id].filter(e => S.showRoutine || catOf(e) !== "routine");
   let nearest = 0; evs.forEach((e, i) => { if (e[1] <= S.t) nearest = i; });
@@ -362,7 +362,7 @@ function paneAgent() {
     rows += evRow(e, i === nearest && e[1] <= S.t);
   });
   return `<h2>${esc(a.name)} #${a.id}</h2>
-    <div class="sub">${esc(a.role)}, age ${a.age}, ${esc(f.surname)} family (${f.members.filter(m => m !== a.id).map(who).join(", ") || "alone"}), home ${esc(f.home)}</div>
+    <div class="sub">${esc(a.role)}, age ${esc(a.age)}, ${esc(f.surname)} family (${f.members.filter(m => m !== a.id).map(who).join(", ") || "alone"}), home ${esc(f.home)}</div>
     <div class="sub">now (${clock(S.t)}): <b>${esc(act)}</b> ${p === null ? (to == null ? "out in the open" : `walking to ${esc(to)}`) : `at ${esc(p)}`}</div>
     <div class="traits">${tr}</div><div class="sub">${vals}</div>
     <div class="filters"><label><input type="checkbox" id="routine" ${S.showRoutine ? "checked" : ""}> show routine (moves, meals, work output)</label>
@@ -383,7 +383,7 @@ function paneFeed() {
   }
   const box = c => `<label><input type="checkbox" data-cat="${c}" ${F[c] ? "checked" : ""}> ${c}</label>`;
   return `<div class="filters">${["mind", "social", "acts", "civic", "world", "routine"].map(box).join("")}
-    <select id="win"><option value="6">last hour</option><option value="36">last 6 h</option><option value="144">last day</option><option value="${END}">whole run</option></select>
+    <select id="win"><option value="6">last hour</option><option value="36">last 6 h</option><option value="144">last day</option><option value="${esc(END)}">whole run</option></select>
     <input type="search" id="q" placeholder="filter text" value="${esc(F.q)}"></div>
     <div class="sub">${clock(lo)} to ${clock(S.t)}, newest first${S.feedPlace ? `, only events at ${esc(S.feedPlace)} (<a class="p" id="clrplace">clear</a>)` : ""}${rows.length >= 400 ? ", first 400" : ""}</div>
     <div class="list">${rows.join("") || '<p class="empty">Nothing in this window.</p>'}</div>`;
@@ -400,10 +400,10 @@ function paneEvent() {
   const e = byId.get(S.ev);
   if (!e) return `<p class="empty">Click any event to see its causes and effects.</p>`;
   const [id, tick, k, origin, actor, d, parents, m] = e;
-  const line = x => { const p = byId.get(x); return p ? evRow(p, false) : `<div class="ev">#${x} (not in log)</div>`; };
+  const line = x => { const p = byId.get(x); return p ? evRow(p, false) : `<div class="ev">#${esc(x)} (not in log)</div>`; };
   const ks = kids(id);
-  return `<h2>Event #${id}: ${esc(k)}</h2>
-    <div class="sub">${clock(tick)} (tick ${tick}), origin <b>${esc(origin)}</b>${m ? `, model ${esc(m.model)}, ${esc(m.in)} prompt / ${esc(m.out)} output tokens` : ""}</div>
+  return `<h2>Event #${esc(id)}: ${esc(k)}</h2>
+    <div class="sub">${clock(tick)} (tick ${esc(tick)}), origin <b>${esc(origin)}</b>${m ? `, model ${esc(m.model)}, ${esc(m.in)} prompt / ${esc(m.out)} output tokens` : ""}</div>
     <p>${safeDescribe(e)}</p>
     <div class="sub">Caused by (parents)</div><div class="list" style="max-height:24vh">${parents.map(line).join("") || '<p class="empty">No parents.</p>'}</div>
     <div class="sub">Led to (${ks.length})</div><div class="list" style="max-height:24vh">${ks.slice(0, 200).map(line).join("") || '<p class="empty">Nothing names this event as a parent.</p>'}</div>
@@ -459,7 +459,7 @@ document.body.addEventListener("click", ev => {
   if (el.id === "placefeed") { S.feedPlace = S.place; S.tab = "feed"; return drawPane(); }
   if (el.dataset.agent !== undefined) { S.agent = +el.dataset.agent; S.tab = "agent"; drawMap(); return drawPane(); }
   if (el.dataset.ev !== undefined) { S.ev = +el.dataset.ev; S.tab = "event"; return drawPane(); }
-  if (el.dataset.open !== undefined) { S.ev = +el.dataset.open; const e = byId.get(S.ev); S.tab = "event"; setT(e[1], false); return drawPane(); }
+  if (el.dataset.open !== undefined) { S.ev = +el.dataset.open; const e = byId.get(S.ev); S.tab = "event"; if (e) setT(e[1], false); return drawPane(); }
   if (el.dataset.place !== undefined) { S.place = el.dataset.place; S.tab = "place"; drawMap(); return drawPane(); }
 });
 pane.addEventListener("change", ev => {

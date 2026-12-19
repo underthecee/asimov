@@ -335,6 +335,66 @@ def test_e155_to_e157_kinds_render_filter_and_reach_the_right_timelines(tmp_path
     assert all("<img" not in h for h in [*got["agents"].values(), *got["feeds"]])
 
 
+# A log's own fields, not only a mind's words, can carry markup (a hand-made or foreign log): before this they reached
+# the page raw where an event's id became a row's data-open, an unknown parent id the inspector's "(not in log)" line,
+# an event's tick its header, a villager's age and trait values their pane, and the end event's tick the feed's
+# "whole run" option. Each payload closes its attribute first, as an attack on an attribute would.
+XSS = {k: f'"><img src=x onerror=window.pwned={i}>' for i, k in enumerate(("id", "parent", "tick", "age", "trait",
+                                                                           "end"), 1)}
+
+
+def _xss_log(end: bool = False) -> tuple[list[dict], dict]:
+    events, ids = [], {}
+
+    def ev(name, tick, kind, actor, data, parents=(), origin="rule", eid=None):
+        events.append({"id": len(events) if eid is None else eid, "tick": tick, "kind": kind, "origin": origin,
+                       "actor": actor, "data": data, "parents": list(parents), "mind": None})
+        ids[name] = events[-1]["id"]
+
+    agents = [{"id": i, "name": n, "role": r, "age": 30, "family": i % 2, "traits": {"warmth": 500}}
+              for i, (n, r) in enumerate(ROSTER)]
+    agents[1].update(age=XSS["age"], traits={"warmth": XSS["trait"], "grit": 700})
+    families = [{"id": 0, "surname": "Arden", "home": "home_0", "members": [0, 2, 4]},
+                {"id": 1, "surname": "Brook", "home": "home_1", "members": [1, 3, 5]}]
+    ev("genesis", 0, "genesis", None, {"engine": "157", "seed": 3, "order": "id", "map": None,
+                                       "population": {"agents": agents, "families": families}}, origin="chance")
+    ev("wake", 36, "wake", 0, {"place": "home_0"})
+    ev("odd_id", 40, "tithe", 0, {"coin": 1}, eid=XSS["id"])
+    ev("odd_parent", 41, "receipt", 0, {"action": "work", "ok": True, "why": "worked"}, [XSS["parent"], ids["wake"]])
+    ev("odd_tick", XSS["tick"], "receipt", 1, {"action": "work", "ok": False, "why": "tired"})
+    ev("after", 50, "activity", 0, {"activity": "work", "place": "field"})
+    if end:
+        ev("end", XSS["end"], "end", None, {"hash": "0" * 64})
+    return events, ids
+
+
+@needs_node
+def test_a_log_s_own_fields_are_escaped_where_the_page_shows_them(tmp_path):
+    events, ids = _xss_log()
+    got = _probe(build(events, "xss"), tmp_path, describe=True, agents=[0, 1],
+                 events=[ids["odd_id"], ids["odd_parent"], ids["odd_tick"]],
+                 feeds=[{"mind": True, "social": True, "acts": True, "civic": True, "world": True, "routine": True}])
+    panes = {"agent 0": got["agents"]["0"], "agent 1": got["agents"]["1"], "feed": got["feeds"][0],
+             **{f"event {k}": got["events"][str(ids[k])] for k in ("odd_id", "odd_parent", "odd_tick")}}
+    for name, html in panes.items():  # no payload whole: no attribute closed early, no tag formed
+        assert "<img" not in html and not [k for k, v in XSS.items() if v in html], name
+    esc = {k: v.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+           for k, v in XSS.items()}
+    row = f'data-open="{esc["id"]}"'
+    assert row in panes["agent 0"] and row in panes["feed"]  # the odd id's row, on Ada's timeline and in the feed
+    assert f"#{esc['parent']} (not in log)" in panes["event odd_parent"]
+    assert f'data-open="{ids["wake"]}"' in panes["event odd_parent"]  # the known parent beside it, as a row
+    assert f"(tick {esc['tick']})" in panes["event odd_tick"]
+    assert f"Event #{esc['id']}: tithe" in panes["event odd_id"]
+    assert f"age {esc['age']}," in panes["agent 1"] and f'<span class="sub">{esc["trait"]}</span>' in panes["agent 1"]
+    assert '<span class="sub">700</span>' in panes["agent 1"]  # a number reads as it did
+
+    events, _ = _xss_log(end=True)  # a complete log: its end's tick is the page's END
+    got = _probe(build(events, "xss-end"), tmp_path, feeds=[{"mind": True}])
+    feed, = got["feeds"]
+    assert "<img" not in feed and f'<option value="{esc["end"]}">whole run</option>' in feed
+
+
 OLD_INVOLVED = """
 globalThis.OLD = JSON.stringify((() => {  // who an event was on the timeline of, before Engine 157's kinds
   function involved(e) {

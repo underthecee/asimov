@@ -1,10 +1,16 @@
 """R1, the fixed-prompt re-ask, and the 3-seat blind read: one harness (plan/aorangi-progression-and-refinement.md
 §6.1-6.4; the scenes, arms and scoring rules of the Engine 156 R0 gate's §8).
 
-Only run-r1 can reach a provider, and only with --spend-approved, a positive --max-usd and OPENROUTER_API_KEY all
-given; it stops before the first call when the bound on what the pending calls can cost (the list ceiling over each
-prompt plus its max_tokens) passes --max-usd, and refuses any URL but OpenRouter's or a local test server. Every other
-command costs $0: it replays recorded logs with their recorded mind outputs and never calls a model.
+Only run-r1 can reach a provider, and only with --spend-approved, a positive --max-usd and OPENROUTER_API_KEY (not
+blank) all given; it stops before the first call when the bound on what the pending calls can cost (the list ceiling
+over each prompt plus its max_tokens, a positive integer in every body) passes --max-usd, refuses any URL but
+OpenRouter's or a local test server, and never follows a redirect (the key would go with it). Every other command
+costs $0: it replays recorded logs with their recorded mind outputs and never calls a model.
+
+Each reply run-r1 writes names the prompt and body it answers (its row's content_sha256 and body_sha256_without_seed),
+and a rerun or score-r1 refuses one the pack no longer holds, so a rebuilt pack never reuses a stale reply. score-r1's
+decision fails closed: it is undecidable (and score-r1 exits 1) while a registered scene or one of its arms 1-3 is
+missing, a cell is short of 20 replies, or a reply of arms 1-3 is not JSON or was cut at max_tokens.
 
     python scripts/eval_r1_blind.py build-r1 BLIND_DIR --out PACK.jsonl [--with-arm4] [--rika-mode control]
         [--check-against R0_PACK.jsonl]         arms 1-3 (and 4: F2 over the logged engine prompt), each row checked
@@ -18,7 +24,8 @@ command costs $0: it replays recorded logs with their recorded mind outputs and 
 
 A blind-read directory holds one folder per seat (p1, p2, p3), each with the events.jsonl blind_game_server wrote, and
 optionally template/ and server_summary.json (the live calls' count and spend); an events.jsonl file, or a folder
-holding one, works anywhere a directory does. For --compare, PATH@logged or PATH@current[:V3] picks each side's
+holding one, works anywhere a directory does. A crashed run's log is read up to its torn last line, which is dropped
+(an empty log is an error, exit 2). For --compare, PATH@logged or PATH@current[:V3] picks each side's
 rebuild (PATH alone is PATH@logged). The engine profiles use tests/conftest.py's seams and pytest's MonkeyPatch, so
 pytest must be installed; Mind v3 as E154 ran it is read from this checkout's git history (LEGACY_V3_REV).
 
@@ -89,6 +96,18 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def positive_int(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool) and x > 0
+
+
+def max_tokens(body: dict) -> int:
+    """The most one sample of `body` may write: its max_tokens, a positive integer (with none, nothing bounds what a
+    call costs)."""
+    n = body.get("max_tokens") if isinstance(body, dict) else None
+    require(positive_int(n), f"max_tokens must be a positive integer, not {n!r}")
+    return n
+
+
 def digest(text: str) -> str:
     return sha256(text.encode()).hexdigest()
 
@@ -116,8 +135,27 @@ def write_rows(path, rows) -> None:
 
 
 def read_log(path) -> list[Event]:
-    with open(path, encoding="utf8") as f:
-        return [Event(**json.loads(line)) for line in f if line.strip()]
+    """A recorded log's events. A torn last line (a crashed run's, cut mid-write) is dropped, as persist.resume and
+    scripts/playtest_digest.py drop it; a broken line before it, a line that is no event, and a log with no events
+    are errors (ValueError)."""
+    with open(path, "rb") as f:
+        lines = f.read().split(b"\n")
+    out = []
+    for i, line in enumerate(lines):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:  # a UnicodeDecodeError is one too
+            if any(rest.strip() for rest in lines[i + 1:]):
+                raise ValueError(f"{path}: line {i + 1} is not JSON") from None
+            break  # the torn last line
+        try:
+            out.append(Event(**row))
+        except TypeError:
+            raise ValueError(f"{path}: line {i + 1} is not an event") from None
+    require(out, f"{path}: no events (an empty log)")
+    return out
 
 
 def seat_logs(paths) -> dict[str, Path]:
@@ -526,6 +564,7 @@ def rebuild(events: list, profile: str = "logged", v3: str = "auto", settings: d
     """Replay `events` (a recorded log) and rebuild every mind request's prompt and body: see the module's docstring.
     `restart`: "auto" (the first player act's tick), None (one mind from tick 0) or a tick. `stop`: the tick to stop
     after (the rest isn't replayed)."""
+    require(events, "an empty log has nothing to rebuild")
     genesis, end = events[0], events[-1]
     require(genesis.kind == "genesis", "a log starts with genesis")
     logged = str(genesis.data["engine"])
@@ -664,6 +703,7 @@ SEED_RULE = ("per sample rep 0..19: int(sha256(f'r1:{seat}:{filed_tick}:{agent}:
              "one sample)")
 RIKA_MODES = ("control", "f6_single_telling")
 F6_LINE = "You heard this already"  # sim_voice.heard_again's sentence
+F6_ARMS = (2, 3)  # the arms whose engine prompt carries Engine 156's lines, F6's among them
 
 
 @dataclass(frozen=True)
@@ -852,12 +892,9 @@ def build_pack(blind, with_arm4: bool = False, rika_mode: str = "control", setti
                 if arm == 1:
                     require(row["engine_prompt_equals_e154"],
                             f"{scene.id}/arm1: the engine prompt does not hash to the logged prompt_hash")
-                if scene.id.startswith("rika-") and rika_mode == "f6_single_telling" and arm in (2, 3):
-                    require(F6_LINE in row["body"]["messages"][-1]["content"],
-                            f"{row['id']}: rika_mode f6_single_telling, but no F6 line ({F6_LINE!r}) is in the prompt")
                 rows[row["id"]] = row
     ordered = [rows[f"{s.id}/arm{a}"] for s in SCENES for a in arms]
-    problems = verify_pack(ordered)
+    problems = verify_pack(ordered)  # among its checks, an f6_single_telling Rika with no F6 line
     require(not problems, "the built pack fails its own checks: " + "; ".join(problems))
     return ordered, report
 
@@ -901,6 +938,9 @@ def verify_pack(rows: list, reps: int = REPS) -> list[str]:
             problems.append(f"{rid}: content_tokens does not match the message")
         if body.get("seed") != r["world_seed"]:
             problems.append(f"{rid}: the body's seed is not world_seed")
+        if not positive_int(body.get("max_tokens")):  # each sample's output bound: the cost bound needs it
+            problems.append(f"{rid}: the body's max_tokens must be a positive integer, not {body.get('max_tokens')!r}")
+        text = None
         try:
             text = engine_text(content, r["engine_prompt_hash16"])
             if tokens(text) != r["engine_prompt_tokens"]:
@@ -914,6 +954,10 @@ def verify_pack(rows: list, reps: int = REPS) -> list[str]:
             problems.append(f"{rid}: arm 1's engine prompt does not hash to the logged prompt_hash")
         if sid.startswith("rika-") and r.get("rika_mode", "control") not in RIKA_MODES:
             problems.append(f"{rid}: rika_mode must be one of {RIKA_MODES}")
+        # fix 2: a Rika row registered against F6 gates F2 (gating), so arms 2-3 must show F6 firing there
+        if sid.startswith("rika-") and r.get("rika_mode") == "f6_single_telling" and r["arm"] in F6_ARMS \
+                and F6_LINE not in (content if text is None else text):
+            problems.append(f"{rid}: rika_mode f6_single_telling, but no F6 line ({F6_LINE!r}) is in the prompt")
         scenes[sid].append(r)
         for rep in range(reps):
             seed = sample_seed(r["seat"], r["filed_tick"], r["agent"], r["arm"], rep)
@@ -953,10 +997,10 @@ def check_against(rows: list, ref: list) -> dict:
 def cost(rows: list, reps: int = REPS) -> dict:
     """What `reps` samples of every row send (the engine's estimate, (chars + 3) // 4) and what they can cost: at E154's
     measured rate and at the list ceiling over the prompt tokens (R0 gate §8, fix 3), and a bound at the ceiling over
-    the prompt tokens plus every sample's max_tokens."""
+    the prompt tokens plus every sample's max_tokens (each a positive integer, or no bound is given: ValueError)."""
     sent = sum(r["content_tokens"] for r in rows)
     engine_t = sum(r["engine_prompt_tokens"] for r in rows)
-    out = sum(r["body"].get("max_tokens") or 0 for r in rows)
+    out = sum(max_tokens(r["body"]) for r in rows)
     per_m = Decimal(1_000_000)
     return {"rows": len(rows), "reps": reps, "calls": len(rows) * reps, "sent_tokens": sent, "engine_tokens": engine_t,
             "max_output_tokens": out, "sent_tokens_x_reps": sent * reps, "engine_tokens_x_reps": engine_t * reps,
@@ -1016,26 +1060,53 @@ def check_logs(rows: list, blind) -> list[str]:
     return problems
 
 
+REPLY_BINDS = ("content_sha256", "body_sha256_without_seed")  # a reply's copy of its pack row's: what it answered
+
+
+def stale(x: dict, r: dict) -> str | None:
+    """Why reply `x` can't be shown to answer pack row `r` as it stands (None where it can): each reply run-r1
+    writes carries its row's content_sha256 and body_sha256_without_seed, so a rebuilt pack never takes a reply to
+    another prompt or body, and one written before replies carried them is refused, not guessed at."""
+    for k in REPLY_BINDS:
+        if k not in x:
+            return (f"{x.get('id')} rep {x.get('rep')}: the reply has no {k} (written before replies named the "
+                    "request they answer), so nothing shows it answers this pack's")
+        if x[k] != r[k]:
+            return (f"{x.get('id')} rep {x.get('rep')}: the reply answered another request ({k} {str(x[k])[:16]}, "
+                    f"the pack's {str(r[k])[:16]}): the pack changed since it was sent")
+    return None
+
+
 def read_replies(path, rows: list, reps: int = REPS) -> dict:
     """{id: {rep: reply}} from run-r1's output, each checked: a pack id, a rep in range, once, with the sample seed
-    the rule gives."""
+    the rule gives, answering the row's prompt and body as they stand (stale)."""
     by_id = {r["id"]: r for r in rows}
     out = defaultdict(dict)
     for x in read_rows(path):
+        require(isinstance(x, dict), f"{path}: a reply row that is not an object: {str(x)[:120]}")
         rid, rep = x.get("id"), x.get("rep")
-        require(rid in by_id, f"a reply for {rid}, which the pack doesn't hold")
+        require(isinstance(rid, str) and rid in by_id, f"a reply for {rid}, which the pack doesn't hold")
         require(type(rep) is int and 0 <= rep < reps, f"{rid}: rep {rep} is outside 0..{reps - 1}")
         require(rep not in out[rid], f"{rid}: rep {rep} twice")
         r = by_id[rid]
         want = sample_seed(r["seat"], r["filed_tick"], r["agent"], r["arm"], rep)
         require(x.get("seed") == want, f"{rid} rep {rep}: seed {x.get('seed')}, the rule gives {want}")
+        why = stale(x, r)
+        require(why is None, why)
         out[rid][rep] = x
     return out
 
 
+DECIDING_ARMS = (1, 2, 3)  # what plan §6.3's answers read: arm 2 against its bars, 3 against 2, and 1-3's echo
+
+
 def score_pack(rows: list, replies: dict, echo_n: int = ECHO_N, reps: int = REPS) -> dict:
     """Plan §6.3's table and decision from the replies: each scene's measures per arm (count of `reps`, and how many
-    replies were not JSON), the echo rate per arm, and the two answers: does F2 ship, is F3b needed."""
+    replies were not JSON or were cut at max_tokens), the echo rate per arm, and the two answers: does F2 ship, is
+    F3b needed. The answers fail closed: each is None, with every reason in `undecidable`, unless every registered
+    scene has arms 1-3, every cell holds `reps` replies (the bars count out of REPS), and no cell the answers read
+    (`gating`: arms 1-3, whose replies are both their scene's measures and their arm's echo) has a reply that is not
+    JSON or was cut at max_tokens (finish_reason "length", as llm.py counts a truncated call)."""
     by_scene = defaultdict(dict)
     for r in rows:
         by_scene[r["id"].partition("/")[0]][r["arm"]] = r
@@ -1047,8 +1118,9 @@ def score_pack(rows: list, replies: dict, echo_n: int = ECHO_N, reps: int = REPS
             tg, held = grams(text, echo_n), held_aim(text)
             got = replies.get(r["id"], {})
             complete &= len(got) == reps
-            counts, unparsed = Counter(), 0
+            counts, unparsed, truncated = Counter(), 0, 0
             for rep, x in got.items():
+                truncated += x.get("finish_reason") == "length"
                 m = score_reply(sid, x.get("content"), held)
                 if m.get("unparsed"):
                     unparsed += 1
@@ -1060,7 +1132,7 @@ def score_pack(rows: list, replies: dict, echo_n: int = ECHO_N, reps: int = REPS
                     echo[arm]["echo"] += echoes(line, text, echo_n, tg)
             echo[arm]["replies"] += len(got)
             cells.append({"id": r["id"], "scene": sid, "arm": arm, "n": len(got), "unparsed": unparsed,
-                          "counts": dict(counts)})
+                          "truncated": truncated, "counts": dict(counts), "gating": arm in DECIDING_ARMS})
     table, f2, f3b = [], True, False
     cell = {(c["scene"], c["arm"]): c for c in cells}
     for sid, arms in by_scene.items():
@@ -1083,10 +1155,20 @@ def score_pack(rows: list, replies: dict, echo_n: int = ECHO_N, reps: int = REPS
     echo_meets = None if rate.get(1) is None or rate.get(2) is None else rate[2] <= rate[1]
     echo_no_worse = None if rate.get(2) is None or rate.get(3) is None else rate[3] <= rate[2]
     f2 = f2 and echo_meets is not False and echo_no_worse is not False and complete
-    return {"cells": cells, "table": table, "echo_n": echo_n,
+    why = [] if reps == REPS else [f"the bars count out of {REPS} replies a cell, not {reps}"]
+    why += [f"{s.id}: not in the pack" for s in SCENES if s.id not in by_scene]
+    why += [f"{sid}: no arm {a}" for sid, arms in by_scene.items() for a in DECIDING_ARMS if a not in arms]
+    for c in cells:
+        if c["n"] != reps:
+            why.append(f"{c['id']}: {c['n']} of {reps} replies")
+        if c["gating"] and c["unparsed"]:
+            why.append(f"{c['id']}: {c['unparsed']} not JSON")
+        if c["gating"] and c["truncated"]:
+            why.append(f"{c['id']}: {c['truncated']} cut at max_tokens")
+    return {"cells": cells, "table": table, "echo_n": echo_n, "reps": reps,
             "echo": {a: {**e, "rate": str(rate[a]) if rate[a] is not None else None} for a, e in sorted(echo.items())},
             "echo_arm2_meets": echo_meets, "echo_arm3_no_worse": echo_no_worse, "complete": complete,
-            "f2_ships": f2 if complete else None, "f3b_needed": f3b if complete else None}
+            "undecidable": why, "f2_ships": None if why else f2, "f3b_needed": None if why else f3b}
 
 
 # ------------------------------------------------------------------------------------------------ the blind-read audit
@@ -1184,11 +1266,19 @@ def aim_wakes(rb: Rebuild, names: dict) -> dict:
     return {**out, "aims_lines": dict(lines), "rows": rows}
 
 
+def named_with(name: str, trade: str, text: str) -> bool:
+    """Whether `text` names `name` with `trade` first in the brackets after it: "Anbalu Mika (woodcutter)", or
+    "Anbalu Mika (woodcutter, your family)"; `name` as the tail of a longer word ("Ann" in "MaryAnn (woodcutter)")
+    is not it."""
+    return bool(re.search(rf"(?<!\w){re.escape(name)}\s*\({re.escape(trade)}\b", text))
+
+
 def heard_makers(rb: Rebuild, names: dict, roles: dict) -> dict:
     """R0 gate §2.3 (c): each `... said to you: "..."` line in a turn's or answer's "# Now" that names a good (wood,
     axe, hoe, remedy) or a trade (woodcutter, crafter, healer), and whether the prompt names a maker of it anywhere (the
     holder counting as a maker of their own trade). The stricter readings: the holder doesn't count (a Makers line
-    naming the trade still does); the maker must be named with the trade ("NAME (trade)" or a Makers line); both."""
+    naming the trade still does); the maker must be named with the trade ("NAME (trade)", "NAME (trade, your
+    family)" or a Makers line); both."""
     out = Counter(lines=0, missing=0, missing_holder_not_maker=0, missing_named_with_trade=0, missing_both=0)
     rows = []
     for c in rb.calls:
@@ -1207,7 +1297,7 @@ def heard_makers(rb: Rebuild, names: dict, roles: dict) -> dict:
                     others = [names[i] for i, r in roles.items() if r == t and i != c.agent]
                     by_name = any(n in text for n in others)
                     makers_line = bool(re.search(rf"Makers:[^\n]*\b{t}s? \(", text))
-                    with_trade = any(f"{n} ({t})" in text for n in others) or makers_line
+                    with_trade = any(named_with(n, t, text) for n in others) or makers_line
                     miss["missing"] += not (mine or by_name)
                     miss["missing_holder_not_maker"] += not (by_name or makers_line)
                     miss["missing_named_with_trade"] += not (mine or with_trade)
@@ -1466,10 +1556,17 @@ def _local(url: str) -> bool:
 
 
 def http_transport(url: str, key: str, timeout: float):
-    """POST a body to `url` with the key as a bearer token; the parsed JSON back. The key goes in the header only."""
+    """POST a body to `url` with the key as a bearer token; the parsed JSON back. The key goes in the header only, to
+    `url` only: a redirect is never followed (urllib would follow a 301-303 as a GET with the same Authorization
+    header, to any host), so a 3xx is an HTTPError, which run_r1 records as a failed call."""
+    import urllib.error
     import urllib.request
 
-    opener = urllib.request.build_opener(*([urllib.request.ProxyHandler({})] if _local(url) else []))
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            raise urllib.error.HTTPError(req.full_url, code, f"refusing to follow a redirect ({msg})", headers, fp)
+
+    opener = urllib.request.build_opener(NoRedirect, *([urllib.request.ProxyHandler({})] if _local(url) else []))
 
     def send(body: dict) -> dict:
         req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
@@ -1483,9 +1580,11 @@ def run_r1(rows: list, out_path, reps: int = REPS, dry_run: bool = False, spend_
            max_usd=None, api_key: str | None = None, url: str = OPENROUTER_URL, timeout: float = 30.0,
            retries: int = 2, limit: int | None = None, transport=None, log=print) -> dict:
     """Send each pending (row, rep) once, its body verbatim but for the sample seed, appending each reply as it lands
-    ({id, rep, seed, content, finish_reason, usage, model}); a rerun skips every (id, rep) already in `out_path`.
-    Nothing is sent unless spend is approved, a positive --max-usd is given, a key is set and the pending calls' cost
-    bound (cost()'s, at the list ceiling with every max_tokens) is within it; a dry run only reports."""
+    ({id, rep, seed, content_sha256, body_sha256_without_seed, content, finish_reason, usage, model}: the two hashes
+    are the row's, naming the prompt and body the reply answers); a rerun skips every (id, rep) already in
+    `out_path`, and refuses one that answered another prompt or body (a rebuilt pack: stale). Nothing is sent unless
+    spend is approved, a positive --max-usd is given, a key is set and the pending calls' cost bound (cost()'s, at
+    the list ceiling with every max_tokens) is within it; a dry run only reports."""
     problems = verify_pack(rows, reps)
     if problems:
         raise Refused("the pack fails its preflight: " + "; ".join(problems))
@@ -1498,15 +1597,18 @@ def run_r1(rows: list, out_path, reps: int = REPS, dry_run: bool = False, spend_
     done = set()
     if Path(out_path).exists():
         for x in read_rows(out_path):
-            if x.get("id") not in by_id or type(x.get("rep")) is not int:
+            if not isinstance(x, dict) or not isinstance(x.get("id"), str) or x["id"] not in by_id \
+                    or type(x.get("rep")) is not int:
                 raise Refused(f"{out_path} holds a reply this pack can't have made: {str(x)[:120]}")
+            why = stale(x, by_id[x["id"]])
+            if why is not None:
+                raise Refused(f"{out_path}: {why}; write this pack's replies to a new --out")
             done.add((x["id"], x["rep"]))
     pending = [(r, rep) for rep in range(reps) for r in rows if (r["id"], rep) not in done]
     if limit is not None:
         pending = pending[:max(limit, 0)]
     per_m = Decimal(1_000_000)
-    bound_of = {r["id"]: (r["content_tokens"] + (r["body"].get("max_tokens") or 0)) * RATE_CEILING / per_m
-                for r in rows}
+    bound_of = {r["id"]: (r["content_tokens"] + max_tokens(r["body"])) * RATE_CEILING / per_m for r in rows}
     bound = sum((bound_of[r["id"]] for r, _ in pending), Decimal(0))
     sent = sum(r["content_tokens"] for r, _ in pending)
     plan = {"pending": len(pending), "done": len(done), "reps": reps, "sent_tokens": sent,
@@ -1528,8 +1630,9 @@ def run_r1(rows: list, out_path, reps: int = REPS, dry_run: bool = False, spend_
         raise Refused(f"refusing to send: --max-usd {max_usd!r} is not a number") from None
     if not cap.is_finite() or cap <= 0:
         raise Refused(f"refusing to send: --max-usd must be a positive number, not {max_usd}")
+    api_key = api_key.strip() if isinstance(api_key, str) else ""
     if not api_key:
-        raise Refused("refusing to send: OPENROUTER_API_KEY is not set")
+        raise Refused("refusing to send: OPENROUTER_API_KEY is not set (or is only whitespace)")
     if url != OPENROUTER_URL and not _local(url):
         raise Refused(f"refusing to send: {url} is neither OpenRouter's endpoint nor a local test server")
     if bound > cap:
@@ -1566,6 +1669,7 @@ def run_r1(rows: list, out_path, reps: int = REPS, dry_run: bool = False, spend_
                 continue
             choice = reply["choices"][0]
             f.write(json.dumps({"id": r["id"], "rep": rep, "seed": body["seed"],
+                                **{k: r[k] for k in REPLY_BINDS},
                                 "content": choice["message"]["content"], "finish_reason": choice.get("finish_reason"),
                                 "usage": reply.get("usage"), "model": reply.get("model")}) + "\n")
             f.flush()
@@ -1585,7 +1689,7 @@ def _table(rows: list[tuple[str, object]], heads=None) -> str:
 
 
 def _print_score(s: dict) -> None:
-    arms = sorted({a for t in s["table"] for a in t["per_arm"]})
+    arms, reps = sorted({a for t in s["table"] for a in t["per_arm"]}), s.get("reps", REPS)
     lines = []
     for t in s["table"]:
         bar = f"{t['op']} {t['bar']}/{REPS}" if t["bar"] is not None else "reported"
@@ -1596,11 +1700,15 @@ def _print_score(s: dict) -> None:
         lines.append((f"{t['scene']} {t['measure']}", *(t["per_arm"].get(a, "-") for a in arms), bar, verdict))
     print(_table(lines, [f"arm {a}" for a in arms] + ["bar", ""]))
     unparsed = {c["id"]: c["unparsed"] for c in s["cells"] if c["unparsed"]}
-    short = {c["id"]: c["n"] for c in s["cells"] if c["n"] != REPS}
+    truncated = {c["id"]: c["truncated"] for c in s["cells"] if c.get("truncated")}
+    short = {c["id"]: c["n"] for c in s["cells"] if c["n"] != reps}
     print(f"echo (word {s['echo_n']}-grams): " + ", ".join(
         f"arm {a} {e['echo']}/{e['spoken']} spoken ({e['rate']})" for a, e in s["echo"].items()))
-    print(f"not JSON: {unparsed or 'none'}; rows short of {REPS}: {short or 'none'}")
-    yes = lambda v: "not decidable (incomplete)" if v is None else "yes" if v else "no"  # noqa: E731
+    print(f"not JSON: {unparsed or 'none'}; cut at max_tokens: {truncated or 'none'}; rows short of {reps}: "
+          f"{short or 'none'}")
+    if s.get("undecidable"):
+        print("undecidable: " + "; ".join(s["undecidable"]))
+    yes = lambda v: "not decidable (see above)" if v is None else "yes" if v else "no"  # noqa: E731
     print(_table([("F2 ships?", yes(s["f2_ships"])), ("F3b needed?", yes(s["f3b_needed"]))]))
 
 
@@ -1693,6 +1801,7 @@ def main(argv=None) -> int:
                 require(not verify_pack(rows, args.reps), "the pack fails its preflight (score-r1 --preflight)")
                 sc = score_pack(rows, read_replies(args.replies, rows, args.reps), args.echo_n, args.reps)
                 out["score"] = sc
+                status |= bool(sc["undecidable"])  # fails closed: an undecided table is no pass
                 if not args.json:
                     _print_score(sc)
             if args.json:
