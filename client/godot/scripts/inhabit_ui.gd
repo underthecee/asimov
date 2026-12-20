@@ -396,7 +396,7 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 			return "%s %s." % [a, what.replace("you", _who(d.get("to"), me_id, names))]
 		"said":  # say-1: words spoken aloud, the player's own included; talk-1: and the chip it was said with
 			if not d.has("text"):  # reach-1: seen speaking, from too far to hear the words
-				return "%s says something to %s, too far off to hear." % [a, _who(d.get("with"), me_id, names)]
+				return "%s say%s something to %s, too far off to hear." % [a, "" if mine else "s", _who(d.get("with"), me_id, names)]
 			var ask := ""
 			match str(d.get("move", "")):
 				"asks_food":
@@ -427,14 +427,14 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 		"unheld":  # C-E1b: a line of yours that held nothing, quiet, with why (honesty: no ledger change)
 			var held_not := unheld_line(e, me_id, names)
 			return "[color=#8a93a6]%s[/color]" % held_not if held_not != "" else ""
-		"reply":  # say-1: a villager's answer to what was said to it
+		"reply":  # say-1: a villager's answer to what was said to it (your own body's too, said as "You answer", P2-1)
 			if not d.has("says"):  # reach-1: seen answering, from too far to hear
-				return "%s answers %s, too far off to hear." % [a, _who(d.get("with"), me_id, names)]
+				return "%s answer%s %s, too far off to hear." % [a, "" if mine else "s", _who(d.get("with"), me_id, names)]
 			var w := str(d.get("says", ""))
 			if w == "":
-				return "%s doesn't answer." % a
+				return "%s %s answer." % [a, "don't" if mine else "doesn't"]
 			var to_you: bool = d.get("with") != null and int(d["with"]) == me_id
-			var line := "%s answers%s: \u201c%s\u201d" % [a, "" if to_you else " " + _who(d.get("with"), me_id, names),
+			var line := "%s answer%s%s: \u201c%s\u201d" % [a, "" if mine else "s", "" if to_you else " " + _who(d.get("with"), me_id, names),
 					w.replace("[", "[lb]")]
 			if to_you and str(d.get("next", "")) == "leave":  # pt11: 5 of 7 lost lines went to someone who had just left
 				line += " %s walks away." % a
@@ -442,15 +442,16 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 			if cant != "":  # aipt3: 22 of 46 typed asks went to someone with nothing to spare, and no reply said so
 				return "[color=#f0c060]%s[/color]\n    [color=#8a93a6]%s[/color]" % [line, cant]
 			return "[color=#f0c060]%s[/color]" % line if to_you else line
-		"voiced":  # relay-2b: what one villager says aloud to another as it passes something on, and the answer
+		"voiced":  # relay-2b: what one villager says aloud to another as it passes something on, and the answer; your own
+			# body's before you took it over too (the backlog's), said as "You answer Voor: “…”" or "You tell Voor: “…”" (P2-1)
 			var other := _who(d.get("to"), me_id, names)
 			if not d.has("says"):  # seen speaking, from too far to hear
-				return "%s says something to %s, too far off to hear." % [a, other]
+				return "%s say%s something to %s, too far off to hear." % [a, "" if mine else "s", other]
 			var heard := str(d.get("says", ""))
 			if heard == "":
 				return ""
-			return "%s %s %s: \u201c%s\u201d" % [a, "answers" if str(d.get("turn", "")) == "heard" else "tells", other,
-					heard.replace("[", "[lb]")]
+			var verb := "answer" if str(d.get("turn", "")) == "heard" else "tell"
+			return "%s %s%s %s: \u201c%s\u201d" % [a, verb, "" if mine else "s", other, heard.replace("[", "[lb]")]
 		"plan_receipt":
 			return "You plan your day." if d.get("ok", false) else ""
 		"receipt":

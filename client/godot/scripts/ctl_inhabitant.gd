@@ -140,6 +140,9 @@ var convo_once := false     # --convo 1 (dev, screenshots): open the conversatio
 var _stall_walk := -99       # the view tick a click's walk reached the goods stall: its page opens with the market's view
 var _board_walk := -99       # ... reached the notice board: its page opens with the plaza's view (its civic reading)
 var _source_walk := {}       # {"id": sid, "tick": tick} when a click's walk reached a source before the confirming view landed
+var _convo_walk_target := -1 # P2-6: whom a click's walk is to that opened the talk with them as it set off (-1: none); Esc
+                             # closing the talk stops that walk alone. Cleared on arrival, a key's step, a refused walk,
+                             # any other click, that Esc, a drop and a new welcome
 var emotes := {}             # id -> an emote over their head for a moment (map_view._draw_emotes)
 # Lane 9 slice C: who spoke to you first, so Enter turns to them
 const UNPROMPTED_S := 12.0   # Enter opens on whoever addressed you unprompted, for this long after
@@ -275,6 +278,7 @@ func _build_slice_c(args: Dictionary) -> void:
 		_stall_walk = -99
 		_board_walk = -99
 		_source_walk = {}
+		_convo_walk_target = -1
 		if _welcome_n > 0:
 			intro_on = false  # P0-2: a drop is no arrival, so no late welcome fills the vignette over the recap (a
 			# failure before any welcome, as a test harness's dead socket gives, leaves the arrival to come)
@@ -1050,6 +1054,7 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	_stall_walk = -99
 	_board_walk = -99
 	_source_walk = {}
+	_convo_walk_target = -1
 	tasks_by_day = {}
 	purse = {}
 	chest_read = {}
@@ -1310,7 +1315,8 @@ func _take_prices(v: Dictionary) -> void:
 
 func _choose_good(action: String, good: String, label: String) -> void:
 	## Slice B: a buy or a sale at the goods stall, a good by its id (live_client.act's `good`), sent now: one at a
-	## time, as every act is.
+	## time, as every act is. Playtest P1-1: and a remedy taken from your pockets (pockets_bar.gd), `take_remedy` with no
+	## good ("": the engine takes the one you hold), as the panels' E list sent it.
 	if not pending.is_empty():
 		_chat_note("Your last act hasn't landed yet. Try again in a moment.")
 		return
@@ -2089,6 +2095,7 @@ func _walk_keys(delta: float) -> void:
 			_stall_walk = -99
 			_board_walk = -99
 			_source_walk = {}
+			_convo_walk_target = -1
 			if convo.visible:
 				convo.close()
 		elif nav.active() and not v.get("asleep", true) and not client.paused and not _overlay_open():
@@ -2168,6 +2175,7 @@ func _walk_lines(evs: Array) -> void:
 			_stall_walk = -99
 			_board_walk = -99
 			_source_walk = {}
+			_convo_walk_target = -1
 			_walk_stop = null
 			walking = false  # asleep, or bedtime: the engine has the body
 			client.walk_want = null
@@ -2581,8 +2589,13 @@ func _escape() -> void:
 		board.close()
 	elif convo.visible:
 		convo.close()
-		if nav != null and str(nav.goal.get("kind", "")) == "person":
-			nav.cancel()  # and a click's walk up to someone with it: arriving would open it again, the line taking the keys
+		if nav != null and _convo_walk_target >= 0 and str(nav.goal.get("kind", "")) == "person" \
+				and int(nav.goal.get("id", -1)) == _convo_walk_target:
+			# and the walk up to them that the talk's click set off: arriving would open it again, the line taking the
+			# keys. That walk alone (P2-6), even with the stage turned since to whom a line named (_send_line); a walk
+			# to someone else that a later click set off (a hail, a walk over) goes on.
+			nav.cancel()
+		_convo_walk_target = -1
 	else:
 		arc.toggle_menu()
 
@@ -2607,6 +2620,7 @@ func _click(at: Vector2) -> void:
 	var map = get_parent().get("map") if get_parent() != null else null
 	if map == null or client.view.get("asleep", true):
 		return
+	_convo_walk_target = -1  # P2-6: a click that acts ends what the last one set off with its talk (on them again: set anew)
 	var p := ClickNav.pick(at, map.frame, int(client.me["id"]), hearers(), client.view.get("things", []),
 			map.frame.get("goods_stall", Rect2()), client.view.get("sources", []), map.frame.get("notice_board", Rect2()))
 	match str(p["kind"]):
@@ -2661,6 +2675,7 @@ func _click(at: Vector2) -> void:
 			if hearers().has(id):
 				if can_walk():
 					nav.set_goal(p)
+					_convo_walk_target = id  # the talk's own walk up: Esc closing the talk stops it (_escape)
 				hover = {}
 				convo.open(id)  # the line takes the keys at once; the walk up to them goes on under it
 			elif hailable().has(id):  # walking by, too far for a line: they stop and wait while you walk up
@@ -2677,6 +2692,7 @@ func _click(at: Vector2) -> void:
 
 
 func _nav_arrived(got: Dictionary) -> void:
+	_convo_walk_target = -1  # P2-6: the walk is over (arrived, or lost on the way): Esc has none of it to stop
 	match str(got.get("kind", "")):
 		"person":
 			var id := int(got["id"])

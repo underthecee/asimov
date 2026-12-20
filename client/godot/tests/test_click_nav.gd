@@ -10,6 +10,7 @@ extends SceneTree
 
 const ClickNav := preload("res://scripts/click_nav.gd")
 const MapView := preload("res://scripts/map_view.gd")
+const VerbWords := preload("res://scripts/verb_words.gd")
 
 var bad := []
 
@@ -141,6 +142,11 @@ func _init() -> void:
 			% ClickNav.hover_label({"kind": "thing", "id": 30}, names, [], [], tl))
 	check(ClickNav.hover_label({"kind": "thing", "id": 31}, names, [], [], tl) == "Click to use · Your bench", "hover on a bench")
 	check(ClickNav.hover_label({"kind": "thing", "id": 32}, names, [], [], tl) == "Click to use · Kite new", "hover on a new kind")
+	# playtest P2-5: your bed says what a click on it does, rest (VerbWords.THING_USE's "Rest in your bed"), not "use"
+	var beds := tl + [{"id": 33, "kind": "bed", "pos": [4, 1]}]
+	var bed_hover := ClickNav.hover_label({"kind": "thing", "id": 33}, names, [], [], beds)
+	check(bed_hover == "Click to rest · Your bed" and VerbWords.THING_USE.get("bed", "") == "Rest in your bed", "hover on your bed: %s" % bed_hover)
+	check(ClickNav.hover_label({"kind": "thing", "id": 31}, names, [], [], beds) == "Click to use · Your bench", "a bed changed the bench's hover")
 	check(ClickNav.hover_label({"kind": "goods_stall", "id": -1}, names, [], [], tl) == "Click to trade · Goods stall", "hover on the stall")
 	check(ClickNav.hover_label({"kind": "notice_board", "id": -1}, names, [], [], tl) == "Click to read · Notice board", "hover on the board")
 	for none in [{"kind": "self", "id": 1}, {"kind": "ground", "id": -1}, {}]:
@@ -164,7 +170,7 @@ func _init() -> void:
 	if bad.is_empty():
 		print("click nav: ok (you, someone, a thing, the goods stall, the notice board, the ground; x then y; arriving beside"
 				+ " them, at the market or where the chest is read; the board's rect;"
-				+ " the words by the pointer; the browser's first press, and none swallowed after the vignette)")
+				+ " the words by the pointer, your bed's 'Click to rest'; the browser's first press, and none swallowed after the vignette)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

@@ -23,6 +23,11 @@
 # D. The playtest's P2s in the real client: a click on your bed at home by night rests, once (§3.3), a day on
 #    yesterday's rows (§3.5), a click on a full plot refused at once with no walk, but never on the plot your own
 #    work holds (§3.6), the chat's plate kept off by the place tags (§3.7).
+# E. The live playtest's P1-1 (2026-12-19): sick, with a remedy in your pockets and the server offering take_remedy,
+#    the status plate says to click it, and your remedy and the sick badge at the foot are chips; a real click on
+#    either sends the engine's own {"action": "take_remedy"}, one at a time (a second press says to wait and sends
+#    nothing), with the click's sound; the engine's spent says it was taken (its float and sound); without the offer
+#    both are plain badges again and the status plate says nothing to click.
 # Exits 1 on any failure.
 extends SceneTree
 
@@ -39,6 +44,8 @@ const NoticeBoard := preload("res://scripts/notice_board.gd")
 const StallUI := preload("res://scripts/stall_ui.gd")
 const WorkUI := preload("res://scripts/work_ui.gd")
 const Look := preload("res://scripts/game_look.gd")
+const Words := preload("res://scripts/inhabit_ui.gd")
+const Pockets := preload("res://scripts/pockets_bar.gd")
 const PD := 144  # the fixture's ticks_per_day
 const ME := 0
 
@@ -386,13 +393,15 @@ func _run() -> void:
 	await _e156()
 	await _e157()
 	await _p2()
+	await _remedy()
 	if bad.is_empty():
 		print("e157 integration: ok (act_args and the act fields; Engine 156: no gift, sale or food row, nothing of Engine"
 				+ " 157's sent, the board read by a click; Engine 157: a plot's click sends no `for`, work for someone in their"
 				+ " words, the stall by a click and its food row's sales and foot, the board by a click and its gifts by chip and"
 				+ " key and their foot, board and stage one at a time, the reading's granary and the dawn's, the day-book's gift,"
 				+ " forgotten by a new session; P2: one rest by a click on the bed, yesterday's rows, a full plot refused at the"
-				+ " click, tags off the chat)")
+				+ " click, tags off the chat; P1-1: a sick body's remedy and sick badge take_remedy by a click while it is offered,"
+				+ " one at a time, its float and sound, plain badges again once taken)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
@@ -535,7 +544,7 @@ func _e157() -> void:
 	var chips: Array = ctl.board.chips_now().map(func(c): return str(c["label"]))
 	check(chips == ["Give 1 coin", "Give 5 coin", "Give 10 coin", "Give 1 food to the granary"], "the board's chips: %s" % [chips])
 	var tip: Control = ctl.board.find_child("Give2", true, false)
-	check(tip != null and tip.tooltip_text == "Give 5 coin to the village chest (2)" and ctl.board._hint.text == "1-3 give coin · 4 give food · E / Esc close",
+	check(tip != null and tip.tooltip_text == "Give 5 coin to the village chest (2)" and ctl.board._hint.text == "1-3 give coin · 4 give food · Esc close",
 			"the chips' keys as said: '%s' / '%s'" % [tip.tooltip_text if tip != null else "", ctl.board._hint.text])
 	sent0 = _intents().size()
 	ctl._game_input(_key(KEY_2))
@@ -697,3 +706,106 @@ func _p2() -> void:
 	check(drawn.size() == 1 and not (drawn[0][1] as Rect2).intersects(want) and not (drawn[0][1] as Rect2).intersects(map._hints_rect)
 			and (drawn[0][1] as Rect2).end.y <= want.position.y, "a place tag over the chat's plate (§3.7): %s, plate %s" % [drawn, want])
 	ctl.client.places.erase("test_yard")
+
+
+# ---------------------------------------------------------------- E. P1-1: a remedy by a click
+
+func _press(c: Control) -> void:
+	## A real left click on `c` where it is drawn (root.push_input: the GUI first, as a player's click).
+	var at := c.get_global_rect().get_center()
+	var mv := InputEventMouseMotion.new()
+	mv.position = at
+	mv.global_position = at
+	root.push_input(mv)
+	for down in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = down
+		ev.position = at
+		ev.global_position = at
+		root.push_input(ev)
+
+
+func _chips(bar: Control) -> Array:
+	return bar.find_children("*", "Button", true, false).filter(func(b): return str(b.name) in ["Remedy", "Sick"])
+
+
+func _remedy() -> void:
+	## E. The live playtest's P1-1: sick in the clean view, the remedy in your pockets is clicked to take it.
+	var w := _welcome(false)
+	(w["world"]["goods"] as Array).append({"id": "remedy", "label": "remedy", "plural": "remedies", "price": 5,
+			"maker_role": "healer", "use": "sick"})
+	w["verbs"]["act"]["good"] = ["axe", "hoe", "remedy"]
+	_frame(w)
+	_frame({"type": "events", "events": []})
+	await process_frame
+	if ctl.convo.visible:
+		ctl.convo.close()
+	ctl.nav.cancel()
+	ctl.pending = {}
+	var t := int(w["view"]["tick"]) + 3 * PD
+	var sick := {"present": [], "sick": 2, "goods": {"remedy": 1}, "offer": {"take_remedy": []}}
+	_tick(t, [], _view(w, t, sick))
+	await _frames(4)
+	var bar: Control = ctl.pockets
+	check(bar != null and bar.is_visible_in_tree(), "the pockets strip isn't shown: %s" % [bar])
+	check(Words.needs(ctl.client.view, ctl.goods_tbl) == "Sick: 2 days left. Click your remedy to take it.",
+			"the status plate's line while a remedy is offered: '%s'" % Words.needs(ctl.client.view, ctl.goods_tbl))
+	var chips := _chips(bar)
+	check(chips.map(func(b): return str(b.name)) == ["Remedy", "Sick"], "the remedy's chips: %s" % [chips.map(func(b): return str(b.name))])
+	if chips.size() != 2:
+		return
+	var rem: Button = chips[0]
+	var badge: Button = chips[1]
+	check(rem.tooltip_text == "1 remedy · Click to take a remedy" and badge.tooltip_text == "Sick, 2 days left · Click to take a remedy"
+			and rem.icon != null and badge.icon != null, "the chips' tooltips and pictures: '%s', '%s'" % [rem.tooltip_text, badge.tooltip_text])
+	for b in chips:
+		check(b.focus_mode == Control.FOCUS_NONE and b.mouse_filter == Control.MOUSE_FILTER_STOP and not b.disabled and b.is_visible_in_tree(),
+				"%s takes the keys or no click" % b.name)
+	# a real click on the sick badge: the engine's own act, its label in hand, the click's sound; it walks nowhere
+	var out0: int = ctl.client.out_log.size()
+	ctl.sfx.history = []  # the last Sfx.HISTORY names asked for: from here on
+	var c0: int = ctl.chat_lines.size()
+	_press(badge)
+	await process_frame
+	var went: Array = ctl.client.out_log.slice(out0).filter(func(m): return str(m.get("verb", "")) == "act")
+	check(went.size() == 1 and _same(went[0]["args"], {"action": "take_remedy"}), "a click on the sick badge sent %s" % [went])
+	check(str(ctl.pending.get("label", "")) == "Take a remedy" and ctl.sfx.history == ["click"] and not ctl.nav.active(),
+			"the act in hand: pending %s, sounds %s, walk %s" % [ctl.pending, ctl.sfx.history, ctl.nav.goal])
+	# a second press while it is on its way: says to wait, sends nothing
+	_press(rem)
+	await process_frame
+	check(ctl.client.out_log.slice(out0).filter(func(m): return str(m.get("verb", "")) == "act").size() == 1
+			and _chat_has("Your last act hasn't landed yet. Try again in a moment.", c0),
+			"a press while the remedy is on its way: sent %s, chat %s" % [ctl.client.out_log.slice(out0), ctl.chat_lines.slice(c0)])
+	# the engine takes it: the receipt (ok, not in the chat), the remedy spent on the sickness, the offer gone
+	var t2 := t + 1
+	var act_id := int(ctl.pending.get("id", 0))
+	var rcpt := _ev("receipt", t2, {"action": "take_remedy", "ok": true, "why": "took remedy"})
+	rcpt["parents"] = [act_id]
+	var spent := _ev("spent", t2, {"goods": {"remedy": 1}, "on": "sick"}, ME, "player")
+	spent["parents"] = [rcpt["id"]]
+	ctl.sfx.history = []
+	_tick(t2, [rcpt, spent], _view(w, t2, {"present": [], "sick": 2, "goods": {"remedy": 0}, "offer": {}}))
+	await _frames(4)
+	check(ctl.pending.is_empty(), "the remedy taken, still pending: %s" % [ctl.pending])
+	check(ctl.floaters.any(func(f): return str(f.get("text", "")) == "Took 1 remedy") and ctl.sfx.history.has("remedy"),
+			"the remedy's float and sound: %s, %s" % [ctl.floaters, ctl.sfx.history])
+	check(not _chat_has("you take a remedy", c0) and not _chat_has("Not sent", c0), "the chat after the remedy: %s" % [ctl.chat_lines.slice(c0)])
+	# the offer gone: no chip, the sick badge a plain badge again, and the status plate says nothing to click
+	check(_chips(bar).is_empty() and bar.find_children("*", "PanelContainer", true, false).any(func(c): return (c as Control).tooltip_text == "Sick, 2 days left"),
+			"the strip once the remedy is taken: chips %s" % [_chips(bar).map(func(b): return str(b.name))])
+	check(Words.needs(ctl.client.view, ctl.goods_tbl) == "Sick: 2 days left; your work goes at half pace.",
+			"the status plate's line once taken: '%s'" % Words.needs(ctl.client.view, ctl.goods_tbl))
+	# a remedy in hand but none offered (taken already for this sickness): a plain badge, which no click acts on
+	_tick(t2 + 1, [], _view(w, t2 + 1, {"present": [], "sick": 2, "goods": {"remedy": 1}, "offer": {}}))
+	await _frames(4)
+	var out1: int = ctl.client.out_log.size()
+	var plain: Array = bar.find_children("*", "TextureRect", true, false).filter(func(c): return (c as Control).tooltip_text == "1 remedy")
+	check(_chips(bar).is_empty() and plain.size() == 1, "a remedy with none offered: chips %s, badge %s" % [_chips(bar), plain])
+	if plain.size() == 1:
+		_press(plain[0])
+		await process_frame
+	check(ctl.client.out_log.slice(out1).filter(func(m): return str(m.get("verb", "")) == "act").is_empty() and ctl.pending.is_empty(),
+			"a click on a remedy not offered sent %s" % [ctl.client.out_log.slice(out1)])
+

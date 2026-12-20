@@ -78,6 +78,7 @@ func _init() -> void:
 	_test_receipts()
 	await _test_page()
 	await _test_gives()
+	await _test_no_e_hint()
 	_test_glyphs()
 	_finish()
 
@@ -89,7 +90,7 @@ func _finish() -> void:
 				"no focus, ×, E, Esc, one page sound, the view's reading, glyphs; E157: the spend line's parts above zero in " +
 				"order, gifts, never a time; the float; the granary's reading line; the kept reading; the give chips by offer, " +
 				"purse and granary; the receipt's words; 1 to 4 and the chips saying (what, count), no ctl, the foot, E and Esc; " +
-				"E156's page unchanged)")
+				"E156's page unchanged; P2-2: no word on the page or in its source names E, which still puts it away)")
 	else:
 		for x in bad.slice(0, 40):
 			printerr("FAIL: ", x)
@@ -270,9 +271,9 @@ func _test_chips() -> void:
 	# the keys line: PR #299's with no chips; the chips' keys first
 	var ff := v.duplicate(true)
 	ff["coin"] = 0
-	var hints := [[[], "E / Esc close"], [chips, "1-3 give coin · 4 give food · E / Esc close"],
-			[chips.slice(0, 2), "1-2 give coin · E / Esc close"], [chips.slice(0, 1), "1 give coin · E / Esc close"],
-			[Board.give_chips(ff), "4 give food · E / Esc close"]]
+	var hints := [[[], "Esc close"], [chips, "1-3 give coin · 4 give food · Esc close"],
+			[chips.slice(0, 2), "1-2 give coin · Esc close"], [chips.slice(0, 1), "1 give coin · Esc close"],
+			[Board.give_chips(ff), "4 give food · Esc close"]]
 	for h in hints:
 		check(said([Board.hint_for(h[0])]) == [h[1]], "the keys line: %s" % Board.hint_for(h[0]))
 	check(Board.hint_for(chips, false) == Board.HINT, "hint_for without digits: %s" % Board.hint_for(chips, false))
@@ -439,7 +440,7 @@ func _test_gives() -> void:
 	await process_frame
 	check(shown_lines(board) == ["Village chest: 312 coin", "Float kept: 60 coin", "Tithes last night: 41 coin", "Granary: 54 of 66 food",
 			"Your tithes this year: 23 coin", SPENT], "E157's lines: %s" % [shown_lines(board)])
-	check(hint.text == "1-3 give coin · 4 give food · E / Esc close", "the keys line: %s" % hint.text)
+	check(hint.text == "1-3 give coin · 4 give food · Esc close", "the keys line: %s" % hint.text)
 	words.append_array(chip_texts(board) + [hint.text] + gives.get_children().map(func(b): return (b as Button).tooltip_text))
 	for c in [board] + board.find_children("*", "Control", true, false):
 		check(c.focus_mode == Control.FOCUS_NONE, "%s takes the keys" % c.name)
@@ -471,7 +472,7 @@ func _test_gives() -> void:
 	less["coin"] = 7
 	less["food"] = 0
 	board.take_view(less)
-	check(chip_texts(board) == ["Give 1 coin", "Give 5 coin"] and hint.text == "1-2 give coin · E / Esc close", "7 coin, no food: %s, '%s'"
+	check(chip_texts(board) == ["Give 1 coin", "Give 5 coin"] and hint.text == "1-2 give coin · Esc close", "7 coin, no food: %s, '%s'"
 			% [chip_texts(board), hint.text])
 	check(board.key(key_ev(KEY_3)) and board.key(key_ev(KEY_4)) and gave.size() == 5, "a key with no chip gave: %s" % [gave])
 	check(not board.key(key_ev(KEY_5)) and not board.key(key_ev(KEY_9)) and not board.key(key_ev(KEY_W)) and board.is_open(), "5, 9 or W taken")
@@ -513,6 +514,62 @@ func _test_gives() -> void:
 	check(is_equal_approx(board.get_rect().size.y, e156_h) and hint.text == Board.HINT and hint.get_line_count() == 1,
 			"the page after its chips: %s, keys on %d lines (E156's height %s)" % [board.get_rect(), hint.get_line_count(), e156_h])
 	host.free()
+
+
+func _page_words(board) -> Array:
+	## Every word the page shows or a pointer over it reads: its labels', its chips' and their tooltips.
+	var out := []
+	for c in [board] + board.find_children("*", "Control", true, false):
+		if c is Label:
+			out.append((c as Label).text)
+		elif c is Button:
+			out.append((c as Button).text)
+		if (c as Control).tooltip_text != "":
+			out.append((c as Control).tooltip_text)
+	return out
+
+
+func _test_no_e_hint() -> void:
+	# Playtest P2-2: the clean view teaches no E, so nothing on the page says it (the keys line, the × chip's tooltip,
+	# a chip's), with no chips, with chips and digit_keys off, and with digit_keys on; E still puts the page away.
+	var host := Control.new()
+	host.size = Vector2(1024, 768)
+	root.add_child(host)
+	var board := Board.new()
+	board.sfx = FakeSfx.new()
+	host.add_child(board)
+	await process_frame
+	var v := {"tick": 700, "place": "plaza", "coin": 12, "food": 2, "offer": {"give_chest": []},
+			"chest": {"coin": 312, "tithe_last": 41, "float": 60, "granary": {"food": 54, "target": 66}, "last_day": LAST}}
+	var seen := []
+	for step in ["no chips", "chips, keys off", "chips, keys on"]:
+		board.digit_keys = step == "chips, keys on"
+		var shown := board.open({"coin": 312, "tithe_last": 41}, 23) if step == "no chips" else board.open(Board.civic_of(v), 23, "", v)
+		await process_frame
+		await process_frame
+		var said_now := _page_words(board)
+		check(shown and board.is_open() and said_now.size() >= 5, "%s: the page with %s" % [step, said_now])
+		check(said_now.has(Board.HINT if step != "chips, keys on" else "1-3 give coin · 4 give food · Esc close")
+				and said_now.has("Put the notice board away (Esc)"), "%s: the keys line and the × chip's tooltip in %s" % [step, said_now])
+		if step != "no chips":
+			check(said_now.has("Give 1 coin to the village chest" + (" (1)" if board.digit_keys else "")), "%s: a chip's tooltip in %s" % [step, said_now])
+		for w in said_now:
+			for e in ["E / ", "E or ", "(E)", "E close", "E to "]:
+				check(not str(w).contains(e), "%s: '%s' says '%s'" % [step, w, e])
+		seen.append_array(said_now)
+		# E still puts it away, though nothing says so
+		check(board.key(key_ev(KEY_E, step == "chips, keys off")) and not board.is_open(), "%s: E no longer puts the page away" % step)
+	for w in seen:
+		if str(w) != "" and not words.has(str(w)):
+			words.append(str(w))
+	board.digit_keys = false
+	host.free()
+	# and no string in the board's source names E as a way to close it: no hint can come back unsaid by these tests
+	var src := FileAccess.get_file_as_string("res://scripts/notice_board.gd")
+	var re := RegEx.new()
+	re.compile("\"[^\"\n]*\\bE (/|or) [^\"\n]*\"")
+	check(src.length() > 1000, "notice_board.gd's source unread: %d" % src.length())
+	check(re.search_all(src).is_empty(), "notice_board.gd says E: %s" % [re.search_all(src).map(func(m): return m.get_string())])
 
 
 func _test_glyphs() -> void:

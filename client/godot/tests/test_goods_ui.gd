@@ -293,7 +293,7 @@ func _economy(names: Dictionary) -> void:
 	check(GoodsTable.price_shifts({}, market["prices"], t).is_empty() and GoodsTable.price_shifts(market["prices"], market["prices"], t).is_empty(), "no shift")
 
 	# the body's note: sick (with a remedy to take, or not), short of an input, or nothing
-	check(GoodsTable.body_note(sick, t) == "Sick: 2 days left. Take a remedy (E).", "sick note: %s" % GoodsTable.body_note(sick, t))
+	check(GoodsTable.body_note(sick, t) == "Sick: 2 days left. Click your remedy to take it.", "sick note: %s" % GoodsTable.body_note(sick, t))
 	var sick1 := sick.duplicate(true)
 	sick1["sick"] = 1
 	sick1["offer"].erase("take_remedy")

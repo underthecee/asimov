@@ -254,7 +254,7 @@ func build() -> void:
 	_amb_vol = amb[1]
 	_amb_vol.value_changed.connect(_set_ambience_db)
 	var keys := _text()
-	keys.text = "[b]WASD[/b] walk  ·  [b]Click[/b] someone to talk, or a field, stall, board, or thing to act\n" \
+	keys.text = "[b]WASD[/b] walk  ·  [b]Click[/b] someone to talk, or plots, trees, stalls, the notice board, or your bed to act\n" \
 			+ "[b]Enter[/b] talk  ·  [b]M[/b] map  ·  [b]J[/b] journal  ·  [b]Esc[/b] close / menu"
 	mcol.add_child(keys)
 	var row := HFlowContainer.new()
