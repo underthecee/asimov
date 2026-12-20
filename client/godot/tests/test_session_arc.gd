@@ -135,6 +135,12 @@ func _init() -> void:
 	var buttons: Array = ui.find_children("*", "BaseButton", true, false)
 	check(buttons.size() >= 7 and buttons.all(func(b): return b.focus_mode == Control.FOCUS_NONE), "a menu button takes the keys")
 	check(buttons.any(func(b): return b is Button and b.text == "Your days"), "no Your days in the menu")
+	var rts: Array = ui._menu.find_children("*", "RichTextLabel", true, false)
+	var keys_txt := "\n".join(rts.map(func(r): return str(r.text)))
+	for want in ["[b]Click[/b]", "[b]Enter[/b]", "[b]M[/b]", "[b]J[/b]", "[b]Esc[/b]"]:
+		check(keys_txt.contains(want), "menu keys missing %s: %s" % [want, keys_txt])
+	for stale in ["[b]E[/b]", "[b]Y[/b]", "[b]N[/b]", "[b]O[/b]"]:
+		check(not keys_txt.contains(stale), "menu keys kept stale %s: %s" % [stale, keys_txt])
 	# the menu going says so, once a close (ctl_inhabitant brings up a vignette it held back)
 	var gone := [0]
 	ui.menu_closed.connect(func(): gone[0] += 1)
