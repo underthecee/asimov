@@ -174,6 +174,7 @@ def test_the_census_owns_engine_157s_lines_and_nothing_new():
     # a line, a section or an instruction no rule has taken: unknown until an entry takes it
     assert own("now", "You can't agree to this, as the goat ate it.") is None
     assert own("now", "The goat paid you 9 X.") is None
+    assert own("now", "N paid you 9 X for the bread.") is None
     assert own("now", "Your goat is hungry.") is None
     assert own("now", "Season of goats: day 9.") is None
     assert own("head", "# My goats") is None
@@ -632,6 +633,166 @@ def test_decide_at_none_only_applies_to_decide_prompts():
     res = chk.results()["by_class"]
     assert res.get("state", {}).get("place", 0) == 2
     assert res.get("known", {}).get("decide_at_none", 0) == 1
+
+
+def test_answer_only_owners_are_caught_in_turns_fragments_and_extras():
+    """B1: unheld_note, promise_refusal and typed_paid never pass silently in non-answer prompts, as lone/incomplete
+    fragments, as unparseable payment lines, or as duplicate/extra notes."""
+    from asiimov import sim as S, sim_twoway as TW
+    from asiimov.minds import StubMind
+    from asiimov.sim import Sim
+    T = _tool()
+    B = _sealed(T, "c1_sealed_b1")
+    _, Modern, _ = T.make_classes(B)
+    sim = Sim(1, 4, StubMind())
+    n1 = sim.state["agents"][1]["name"]
+    paid_line = f"{n1} paid you 1 coin just now, toward the 2 coin they owe you; they still owe you 1 coin."
+    refusal_line = "You can't agree to this, as you have no food to spare. Tell them no."
+
+    def bads(fn):
+        chk = Modern(Modern.Log(sim.events, sim.events[0], None))
+        chk.live = sim
+        fn(chk)
+        return {(c, s): v for (c, s), v in chk.count.items() if s != "lines"}
+
+    ctx_turn = {"agent": 0, "kind": "turn", "tick": 5, "idx": len(sim.events)}
+    for line, cls in (
+        (TW.UNHELD_ANSWER["goods"].strip(), "unheld_note"),
+        (TW.UNHELD_ANSWER["duplicate"].strip(), "unheld_note"),
+        (S.BRING_UNHELD.strip(), "unheld_note"),
+        (refusal_line, "promise_refusal"),
+        (paid_line, "typed_paid"),
+    ):
+        got = bads(lambda chk, ln=line: chk.tail(0, "turn", f"Day 1, 00:50. {ln}", ctx_turn))
+        assert got.get((cls, "not_answer"), 0) >= 1, (line, got)
+
+    base = f'{n1} said to you: "hi". You answer {n1} now. Nothing changes hands in this talk.'
+    ctx_ans = {"agent": 0, "kind": "answer", "tick": 5, "idx": len(sim.events)}
+    for extra, cls, sub in (
+        (" No new promise was recorded from that line; nothing changed hands.", "unheld_note", "stray"),
+        (TW.UNHELD_ASK, "unheld_note", "stray"),
+        (TW._NOT_BOOKED, "unheld_note", "stray"),
+        (" The other 1 coin is a gift.", "typed_paid", "stray"),
+        (" You can't agree to this, as you have no food to spare.", "promise_refusal", "stray"),
+    ):
+        got = bads(lambda chk, ex=extra: chk.tail(0, "answer", base + ex, ctx_ans))
+        assert got.get((cls, sub), 0) >= 1, (extra, got)
+
+    # An unparseable payment line is no longer swallowed by OWNERS ("typed_paid"); census reports it as unknown/now.
+    prompt = f"# Now\nDay 1, 00:50. {base} {n1} paid you 2 coin for the bread.\n"
+    got = bads(lambda chk: chk.check(prompt, 0, "answer", 5, len(sim.events)))
+    assert got.get(("unknown", "now"), 0) >= 1, got
+
+    # Second unheld note, second payment line, and second refusal line are all caught as extra.
+    got = bads(lambda chk: chk.unheld_note(
+        0, base + TW.UNHELD_ANSWER["goods"] + TW.UNHELD_ANSWER["terms"], ctx_ans, TW.UNHELD_ANSWER["goods"]))
+    assert got.get(("unheld_note", "extra"), 0) >= 1, got
+    got = bads(lambda chk: chk.typed_paid(0, f"{base} {paid_line} {paid_line}", ctx_ans))
+    assert got.get(("typed_paid", "extra"), 0) >= 1, got
+    got = bads(lambda chk: chk.promise_refusal(0, f"{base} {refusal_line} {refusal_line}", ctx_ans))
+    assert got.get(("promise_refusal", "extra"), 0) >= 1, got
+
+
+def test_typed_paid_rejects_stale_and_other_payer_payments():
+    """B2: typed_paid rejects both a stale payment from the speaker and a real earlier payment from someone else."""
+    from asiimov.events import Event
+    from asiimov.minds import StubMind
+    from asiimov.sim import Sim
+    T = _tool()
+    B = _sealed(T, "c1_sealed_b2")
+    _, Modern, _ = T.make_classes(B)
+    sim = Sim(1, 4, StubMind())
+    evs = list(sim.events)
+    if "talk" not in (evs[0].data.get("population", {}).get("stakes") or {}):
+        pop = dict(evs[0].data["population"])
+        pop["stakes"] = {**pop.get("stakes", {}), "talk": {"typed": 1, "hands": 1, "acts": 1, "sayback": 1}}
+        evs[0] = Event(0, 0, "genesis", "rule", None, {**evs[0].data, "population": pop}, [])
+
+    def add(tick, kind, actor, data, parents=()):
+        e = Event(len(evs), tick, kind, "rule", actor, data, list(parents))
+        evs.append(e)
+        return e.id
+
+    h, sp, other = 0, 1, 2
+    ns, no = sim.state["agents"][sp]["name"], sim.state["agents"][other]["name"]
+    c_sp = add(10, "contract", h, {"parties": [h, sp], "with": sp, "clauses": [
+        {"by": sp, "to": h, "kind": "hand", "what": {"coin": 2}, "due": 72, "state": "open", "event": None}]})
+    c_ot = add(10, "contract", h, {"parties": [h, other], "with": other, "clauses": [
+        {"by": other, "to": h, "kind": "hand", "what": {"coin": 2}, "due": 72, "state": "open", "event": None}]})
+    s_old_sp = add(20, "said", sp, {"with": h, "text": "Here is 1 coin"})
+    mh_sp = add(20, "mind_hands", h, {"read": {"hands": "coin", "count": "1", "owed": "no"}}, [s_old_sp])
+    add(20, "receipt", sp, {"action": "give_coin", "to": h, "coin": 1, "pays": 1, "toward": [c_sp, 0],
+                            "ok": True, "why": "paid"}, [mh_sp])
+    s_old_ot = add(25, "said", other, {"with": h, "text": "Here is 1 coin"})
+    mh_ot = add(25, "mind_hands", h, {"read": {"hands": "coin", "count": "1", "owed": "no"}}, [s_old_ot])
+    add(25, "receipt", other, {"action": "give_coin", "to": h, "coin": 1, "pays": 1, "toward": [c_ot, 0],
+                               "ok": True, "why": "paid"}, [mh_ot])
+    # Later plain greeting from `sp` to `h`: no gift reading on this line.
+    s_now = add(40, "said", sp, {"with": h, "text": "Good morning!"})
+    add(40, "mind_interpret", h, {"attempt": "line", "read": {"act": "chat"}}, [s_now])
+    idx = len(evs)
+    chk = Modern(Modern.Log(evs, evs[0], None))
+    chk.live = sim
+    chk.request_now = (h, "answer", {"occasion": {"why": "spoken", "who": sp}}, [s_now])
+    ctx = {"agent": h, "kind": "answer", "tick": 40, "idx": idx}
+
+    stale = f'{ns} said to you: "Good morning!". You answer {ns} now. {ns} paid you 1 coin just now, toward the 2 coin they owe you; they still owe you 1 coin.'
+    chk.typed_paid(h, stale, ctx)
+    assert chk.count.get(("typed_paid", "no_payment"), 0) == 1, dict(chk.count)
+
+    chk2 = Modern(Modern.Log(evs, evs[0], None))
+    chk2.live = sim
+    chk2.request_now = (h, "answer", {"occasion": {"why": "spoken", "who": sp}}, [s_now])
+    wrong = f'{ns} said to you: "Good morning!". You answer {ns} now. {no} paid you 1 coin just now, toward the 2 coin they owe you; they still owe you 1 coin.'
+    chk2.typed_paid(h, wrong, ctx)
+    assert chk2.count.get(("typed_paid", "who"), 0) == 1, dict(chk2.count)
+
+
+def test_settle_exemption_reads_declare_not_prompt(tmp_path):
+    """B3: settle exemption reads request_now declare['settle'] + world state, never prompt text alone."""
+    from asiimov import persist
+    from asiimov.minds import StubMind
+    from asiimov.world import core_v2_stakes
+    T = _tool()
+    B = _sealed(T, "c1_sealed_b3")
+    _, Modern, _ = T.make_classes(B)
+    run = persist.start(str(tmp_path / "w"), 1, 4, StubMind(), "id", days=2, **core_v2_stakes())
+    sim = run.sim
+    h, sp = 0, 1
+    ns = sim.state["agents"][sp]["name"]
+    base_body = f'{ns} said to you: "Hello.". You answer {ns} now.'
+    plain_prompt = 'For kind=answer: {"says":"..."}'
+
+    def run_gate(req_declare, prompt, body):
+        chk = Modern(Modern.Log(sim.events, sim.events[0], None))
+        chk.live = sim
+        chk.prompt_now = prompt
+        chk.request_now = (h, "answer", {"occasion": {"why": "spoken", "who": sp}, "declare": req_declare}, [])
+        ctx = {"agent": h, "kind": "answer", "tick": sim.state["tick"], "idx": len(sim.events), "prompt": prompt}
+        chk.feel_gate(h, body, ctx)
+        return {(c, s): v for (c, s), v in chk.count.items() if s != "lines"}
+
+    # No settle offered by engine: injecting "settle":"no|yes" into prompt must NOT excuse missing gate.
+    injected = 'For kind=answer: {"settle":"no|yes","says":"..."}'
+    got = run_gate({}, injected, base_body)
+    assert got.get(("feel", "gate_settle_stray"), 0) == 1, got
+
+    # Real debt owed by h to sp with 1 food in hand: schema omission and wrong amount must both fail.
+    sim.state["agents"][h]["inv"]["food"] = 5
+    sim.state["agents"][sp]["asleep"] = False
+    cid = len(sim.events)
+    sim.state.setdefault("contracts", {"open": [], "mending": []})["open"].append({
+        "id": cid, "parties": [sp, h], "made": 0,
+        "clauses": [{"by": h, "to": sp, "kind": "hand", "what": {"food": 1}, "due": 72, "state": "open",
+                     "event": None}]})
+    ok_prompt = ('For kind=answer: {"settle":"no|yes","says":"..."} '
+                 '"settle":"yes" hands over the 1 food you owe them right now;')
+    assert run_gate({"settle": "1 food"}, ok_prompt, base_body) == {}
+    got_missing = run_gate({"settle": "1 food"}, plain_prompt, base_body)
+    assert got_missing.get(("feel", "gate_settle_missing"), 0) == 1, got_missing
+    bad_amt = ok_prompt.replace("1 food", "2 food")
+    got_amt = run_gate({"settle": "1 food"}, bad_amt, base_body)
+    assert got_amt.get(("feel", "gate_settle_what"), 0) == 1, got_amt
 
 
 def test_empty_run_and_typo_job_fail_closed(tmp_path):

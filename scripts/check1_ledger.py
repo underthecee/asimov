@@ -400,7 +400,17 @@ OWNERS = [
             r"Nothing moved from you to N|You do nothing more about it now\.$)",
      "unread"),
     # sim_typed.gift_said's payment line, and the gate's sentence (G-a, G-b)
-    ("now", r"(?:N has just paid you |N paid you (?:the |9 X)|The other 9 X\+? is a gift\.$)", "typed_paid"),
+    # sim_typed.gift_said's payment line, and the gate's sentence (G-a, G-b); lowercase answer-tail suffixes stay
+    # joined across SENTENCE_CUT (same pattern as "That promise stands." above)
+    ("now", r"(?:N (?:has just paid you|paid you) (?:the 9 X\+? they owed you(?: just now)?|"
+            r"9 X\+?(?: just now)?, (?:toward the 9 X\+? they owe you; they still owe you 9 X\+?|"
+            r"the last of the 9 X\+? they owed you))\.|The other 9 X\+? is a gift\.)"
+            r"(?: says is what you say back to (?:N|them), aloud, in one line\."
+            r"| next is what you do after: stay keeps you here talking with them; carry_on ends the talk and you go"
+            r" on with your day; leave means you want to get away from them, and you avoid them for a while\."
+            r"| tell is (?:who you now agree to pass N's message on to: one person, by name, or nobody\."
+            r"|nobody: you already carry 9 messages? from N that you have not yet passed on, and you take no more until"
+            r" you have\.))*$", "typed_paid"),
     ("now", r"You answer (?:N|them) now\.|Nothing changes hands in this talk\.$", "feel"),
     # the engine's instructions
     ("now", r"(?:Your action happens now|A new goal replaces|To pursue something|Leave goal empty|A shop block|"
@@ -748,14 +758,14 @@ def make_classes(B):
                 refusal=re.compile(r" You can't agree to this(?:, as (?P<r>[^.]+)| now)\. Tell them no\."),  # :747
             )
             # the engine's own words and readings the gate's rules hold a line to (G-a, G-b, G-c, contracts.py:747)
-            from asiimov import contracts as CT, sim as S, sim_twoway as TW
+            from asiimov import contracts as CT, sim as S, sim_base as SBM, sim_twoway as TW, sim_typed as ST
             from asiimov.interpret import INTERPRET_LINE
             from asiimov.sim_talk import is_price_inquiry
             from asiimov.sim_typed import YESNO_VALUES, typed_gift
             self.words = SimpleNamespace(
                 unheld=dict(TW.UNHELD_ANSWER), bring=S.BRING_UNHELD, later_why=dict(CT.LATER_WHY),
                 offer_why=dict(S.OFFER_WHY), line=INTERPRET_LINE, neither=YESNO_VALUES[2], inquiry=is_price_inquiry,
-                gift=typed_gift,
+                gift=typed_gift, ask_wait=SBM.ASK_WAIT_TICKS, gives=dict(ST.GIVES),
                 notes=sorted({x for x in [*TW.UNHELD_ANSWER.values(), S.BRING_UNHELD] if x}, key=len, reverse=True))
             self.prompt_now = ""  # the prompt being read (check, ModernMutator.run): a declared settle is in its schema
             self.request_now = None  # (agent, kind, view, parents) of the mind request being built (Hooks)
@@ -1247,6 +1257,8 @@ def make_classes(B):
             if kind == "answer":
                 self.typed_paid(h, body, ctx)
                 self.promise_refusal(h, body, ctx)
+            else:
+                self.answer_only_strays(kind, body, ctx)
             if kind in ("answer", "decide"):
                 m = self.rx.speaker.search(body)
                 sp = self.log.ids[m.group("s")] if m else None
@@ -1257,6 +1269,15 @@ def make_classes(B):
                 body = self.heard_peel(h, body, ctx)
             body = self.unheld_peel(body)
             return super().tail(h, kind, body, ctx)
+
+        def answer_only_strays(self, kind, body, ctx):
+            """B1: owners that are checked only inside answers (unheld_note, promise_refusal, typed_paid) must never
+            pass silently in any other prompt kind."""
+            for ln in body.split("\n"):
+                for s in sentences(ln):
+                    own = owner_of("now", self.shape_of(s))
+                    if own in ("unheld_note", "promise_refusal", "typed_paid"):
+                        self.bad(own, "not_answer", s[:240], ctx, f"in a {kind} prompt")
 
         def here_fact(self, h, body, ctx):
             """ " N is here." (sim_claims.HERE_FACT, met-truth: an answer's tail, of one its line names): N is at the
@@ -1312,7 +1333,7 @@ def make_classes(B):
             note, whatever the line was read as (gate_unheld); any other line is the sealed rule's (plain talk, by its
             reading), with the reading Typed._plain_line takes of it in a unified world (G-a: UnifiedHands)."""
             body = self.answer_to_peel(h, body, ctx)
-            if self.settle_offered(ctx):
+            if self.check_settle_schema(h, ctx):
                 return self.gate_settle(h, body, ctx)
             occ = self.gate_occasion(h, body)
             if occ is not None:
@@ -1407,10 +1428,44 @@ def make_classes(B):
                                for r in hands.get(e.id, ()))) for e in lines]
 
         # ------------------------------------------------------------------------------ G-b: what couldn't be held
-        def settle_offered(self, ctx):
-            """Whether the reply may settle what the listener owes the speaker now (declare's `settle`: its schema
-            asks "settle":"no|yes"), where the plain and settle_ask branches leave the gate's sentence out."""
-            return '"settle":"no|yes"' in (ctx.get("prompt") or self.prompt_now or "")
+        def settle_want(self, h):
+            """What declare['settle'] offered on this answer (e.g. '1 food'), or None."""
+            now = self.request_now
+            if now is not None and now[0] == h and now[1] == "answer":
+                return (now[2].get("declare") or {}).get("settle")
+            return None
+
+        def check_settle_schema(self, h, ctx):
+            """B3: decide whether settle is offered from the request's declare['settle'] and live world state (never
+            from prompt text alone), and report schema/meaning mismatches in both directions."""
+            prompt = ctx.get("prompt") or self.prompt_now or ""
+            has_field = '"settle":"no|yes"' in prompt
+            m_mean = re.search(r'"settle":"yes" hands over the (?P<what>[^.;"]+?) you owe them right now;', prompt)
+            now = self.request_now
+            if now is not None and now[0] == h and now[1] == "answer":
+                want = self.settle_want(h)
+                if want:
+                    if self.live is not None:
+                        sp_id = self.answer_occasion(h)[0].get("who")
+                        if type(sp_id) is int and 0 <= sp_id < len(self.live.state["agents"]):
+                            sp, a = self.live.state["agents"][sp_id], self.live.state["agents"][h]
+                            w = self.live._settle_what(a, sp_id)
+                            if sp["asleep"] or not self.live._owes(a, sp_id) or w is None \
+                                    or not self.live._has(a, w) or self.offer_side(w) != want:
+                                self.bad("feel", "gate_settle_state", str(want), ctx,
+                                         f"world settle: {self.offer_side(w) if w else None}")
+                    if not has_field:
+                        self.bad("feel", "gate_settle_missing", str(want), ctx,
+                                 "declare offered settle, missing from schema")
+                    elif m_mean is None or m_mean.group("what") != want:
+                        self.bad("feel", "gate_settle_what",
+                                 m_mean.group(0) if m_mean else "(missing settle meaning)", ctx, f"declare: {want}")
+                    return True
+                if has_field or m_mean:
+                    self.bad("feel", "gate_settle_stray", '"settle":"no|yes"' if has_field else m_mean.group(0), ctx,
+                             "declare offered no settle")
+                return False
+            return has_field
 
         def gate_settle(self, h, body, ctx):
             self.cov["feel/gate_settle"] += 1
@@ -1493,26 +1548,34 @@ def make_classes(B):
             """G-c: the note an answer is told before the gate's sentence where the engine couldn't hold what a line
             asked: `want`, the one its occasion names (UNHELD_ANSWER by the logged reason, BRING_UNHELD for a
             delivery), said (unheld_note/dropped) and no other in its place (unheld_note/swapped); and none where the
-            occasion holds none (unheld_note/stray). The body comes back without it (its words are the engine's
-            own, its census rows engine_rows')."""
+            occasion holds none (unheld_note/stray). Any extra or partial unheld-note sentence left over after
+            removing the expected note is reported too (B1). The body comes back without it."""
             notes = self.words.notes
             got = next((x for x in notes if x in body), None)
             if want:
                 if want in body:
                     self.ok("unheld_note")
                     self.cov[f"unheld_note/{'bring' if want == self.words.bring else 'unheld'}"] += 1
-                    return body.replace(want, "", 1)
-                if got is not None:
+                    rem = body.replace(want, "", 1)
+                elif got is not None:
                     self.bad("unheld_note", "swapped", got.strip()[:200], ctx, f"the occasion's: {want.strip()[:120]}")
-                    return body.replace(got, "", 1)
-                self.bad("unheld_note", "dropped", want.strip()[:200], ctx, "the occasion holds a line the engine "
-                         "couldn't hold")
-                return body
-            if got is not None:
+                    rem = body.replace(got, "", 1)
+                else:
+                    self.bad("unheld_note", "dropped", want.strip()[:200], ctx, "the occasion holds a line the engine "
+                             "couldn't hold")
+                    rem = body
+            elif got is not None:
                 self.bad("unheld_note", "stray", got.strip()[:200], ctx, "no occasion holds a line the engine couldn't "
                          "hold")
-                return body.replace(got, "", 1)
-            return body
+                rem = body.replace(got, "", 1)
+            else:
+                rem = body
+            for ln in rem.split("\n"):
+                for s in sentences(ln):
+                    if owner_of("now", self.shape_of(s)) == "unheld_note":
+                        self.bad("unheld_note", "stray" if not want else "extra", s[:240], ctx,
+                                 "extra or partial unheld-note sentence")
+            return rem
 
         def paid_said(self, rid):
             """What receipt `rid` paid toward a debt, as Typed._paid_said words it, read from the log: a give paid
@@ -1550,58 +1613,129 @@ def make_classes(B):
             return {"pays": side(pays), "of": side(terms), "still": side(still) if still else "",
                     "whole": not earlier and not still, "extra": side({give[d["action"]]: extra}) if extra > 0 else ""}
 
+        def line_paid_receipt(self, h, sp, sid, i):
+            """B2: the debt-payment receipt behind answered line `sid` (from `sp` to `h`), mirroring
+            Typed._gift_line and _tapped_paid in asiimov/sim_typed.py:283-330. Returns (receipt_id, tapped)."""
+            L, W = self.log, self.words
+            if sid is None or not L.talk_typed or not (0 <= sid < len(L.ev)):
+                return None, False
+            m = next((e for e in reversed(L.readings.get(sid, ()))
+                      if e.id < i and e.actor == h and W.gift(e)), None)
+            if m is None:
+                return None, False
+            what, _count = W.gift(m)
+            r = next((e for e in L.ev[m.id + 1:i] if e.kind == "receipt" and e.parents[:1] == [m.id]), None)
+            if r is not None:
+                return (r.id, False) if r.data.get("ok") else (None, False)
+            tapped_goods = m.data.get("tapped") or ()
+            if (what not in W.gives and what not in tapped_goods) or any(
+                    e.kind == "unheld" and m.id in e.parents for e in L.ev[m.id + 1:i]):
+                return None, False
+            if what not in tapped_goods:
+                return None, False
+            tick = L.ev[sid].tick
+            for j in range(sid - 1, -1, -1):
+                e = L.ev[j]
+                if e.tick <= tick - W.ask_wait:
+                    break
+                if e.kind != "receipt" or e.actor != sp or e.data.get("to") != h or not e.data.get("ok"):
+                    continue
+                if e.data.get("action") == "agree":
+                    return None, False
+                if e.data.get("action") in (W.gives.get(what), "settle") and e.parents \
+                        and type(e.parents[0]) is int and 0 <= e.parents[0] < len(L.ev) \
+                        and L.ev[e.parents[0]].kind == "act":
+                    return e.id, True
+            return None, False
+
         def typed_paid(self, h, body, ctx):
-            """G-c: a typed payment's line (sim_typed.gift_said, Typed._paid_said) is the latest payment its payer made
-            the holder toward a debt (typed_paid/no_payment): its form (whole, still owed, the last of it), what it
-            paid, of which promise's goods, what is still owed of them, what past it was a gift, and whether it was
-            tapped (a chip's give: "has just paid you") or said ("paid you ... just now")."""
+            """G-c / B1 / B2: a typed payment's line (sim_typed.gift_said, Typed._paid_said) must name the answered
+            line's speaker and match that line's own gift receipt (or tap within ASK_WAIT_TICKS); extra payment lines
+            and unparsed/lone typed_paid-owned sentences are reported."""
             L, i = self.log, ctx["idx"]
-            for m in self.rx.paid.finditer(body):
-                key = (h, ctx["tick"], i, "typed_paid", m.group(0))
-                if key in self.seen:
-                    continue
-                self.seen.add(key)
-                x, line = L.ids.get(m.group("x")), m.group(0).strip()
-                rid = next((r for r in reversed(L.paid_to.get((x, h), ())) if r < i), None)
-                want = self.paid_said(rid) if rid is not None else None
-                if want is None:
-                    self.bad("typed_paid", "no_payment", line, ctx, "no payment from them to the holder toward a debt")
-                    continue
-                r = L.ev[rid]
-                tapped = bool(r.parents) and L.ev[r.parents[0]].kind == "act"
-                form = "whole" if want["whole"] else "still" if want["still"] else "last"
-                said = "whole" if m.group("whole") else "still" if m.group("still") else "last"
-                self.cov[f"typed_paid/{form}"] += 1
-                if said != form:
-                    self.bad("typed_paid", "form", line, ctx, f"log: {form} (receipt {rid})")
-                elif form != "whole" and m.group("pays") != want["pays"]:
-                    self.bad("typed_paid", "pays", line, ctx, f"log: paid {want['pays']} (receipt {rid})")
-                elif (m.group("whole") or m.group("of") or m.group("last")) != want["of"]:
-                    self.bad("typed_paid", "of", line, ctx, f"log: toward the {want['of']}")
-                elif form == "still" and m.group("still") != want["still"]:
-                    self.bad("typed_paid", "still", line, ctx, f"log: they still owe {want['still']}")
-                elif (m.group("extra") or "") != want["extra"]:
-                    self.bad("typed_paid", "extra", line, ctx, f"log: past it, {want['extra'] or 'nothing'} a gift")
-                elif (m.group("did") == "has just paid you") != tapped or bool(m.group("wnow") or m.group("pnow")) \
-                        == tapped:
-                    self.bad("typed_paid", "tapped", line, ctx, f"log: {'a chip' if tapped else 'their words'} paid it")
-                else:
-                    self.ok("typed_paid")
+            ms = list(self.rx.paid.finditer(body))
+            for em in ms[1:]:
+                key = (h, ctx["tick"], i, "typed_paid_extra", em.group(0))
+                if key not in self.seen:
+                    self.seen.add(key)
+                    self.bad("typed_paid", "extra", em.group(0).strip(), ctx, "more than one payment line")
+            rem = self.rx.paid.sub("", body)
+            for ln in rem.split("\n"):
+                for s in sentences(ln):
+                    if owner_of("now", self.shape_of(s)) == "typed_paid":
+                        key = (h, ctx["tick"], i, "typed_paid_stray", s)
+                        if key not in self.seen:
+                            self.seen.add(key)
+                            self.bad("typed_paid", "stray", s[:240], ctx, "unattached or unparsed payment sentence")
+            if not ms:
+                return
+            occ, parents = self.answer_occasion(h)
+            sp = occ.get("who") if occ.get("why") == "spoken" else None
+            if sp is None:
+                msp = self.rx.speaker.search(body)
+                sp = L.ids.get(msp.group("s")) if msp else None
+            sid = parents[0] if (parents and type(parents[0]) is int and 0 <= parents[0] < len(L.ev)
+                                 and L.ev[parents[0]].kind == "said") else None
+            if self.request_now is None and sid is None:
+                _, gl = self.gate_lines(h, body, ctx)
+                sid = gl[-1][0].id if gl else None
+            m = ms[0]
+            key = (h, ctx["tick"], i, "typed_paid", m.group(0))
+            if key in self.seen:
+                return
+            self.seen.add(key)
+            x, line = L.ids.get(m.group("x")), m.group(0).strip()
+            if sp is None or x != sp:
+                self.bad("typed_paid", "who", line, ctx,
+                         f"speaker is {L.names.get(sp) if sp is not None else 'none'}, not {m.group('x')}")
+                return
+            rid, tapped = self.line_paid_receipt(h, sp, sid, i)
+            want = self.paid_said(rid) if rid is not None else None
+            if want is None:
+                self.bad("typed_paid", "no_payment", line, ctx, "the answered line made no payment toward a debt")
+                return
+            form = "whole" if want["whole"] else "still" if want["still"] else "last"
+            said = "whole" if m.group("whole") else "still" if m.group("still") else "last"
+            self.cov[f"typed_paid/{form}"] += 1
+            if said != form:
+                self.bad("typed_paid", "form", line, ctx, f"log: {form} (receipt {rid})")
+            elif form != "whole" and m.group("pays") != want["pays"]:
+                self.bad("typed_paid", "pays", line, ctx, f"log: paid {want['pays']} (receipt {rid})")
+            elif (m.group("whole") or m.group("of") or m.group("last")) != want["of"]:
+                self.bad("typed_paid", "of", line, ctx, f"log: toward the {want['of']}")
+            elif form == "still" and m.group("still") != want["still"]:
+                self.bad("typed_paid", "still", line, ctx, f"log: they still owe {want['still']}")
+            elif (m.group("extra") or "") != want["extra"]:
+                self.bad("typed_paid", "extra", line, ctx, f"log: past it, {want['extra'] or 'nothing'} a gift")
+            elif (m.group("did") == "has just paid you") != tapped or bool(m.group("wnow") or m.group("pnow")) \
+                    == tapped:
+                self.bad("typed_paid", "tapped", line, ctx, f"log: {'a chip' if tapped else 'their words'} paid it")
+            else:
+                self.ok("typed_paid")
 
         # ------------------------------------------------------------------------------ contracts.py:747: a refusal
         def promise_refusal(self, h, body, ctx):
             """Contracts._promise_choice's refusal: an offer with a promise in it (its occasion's `later`) is told "You
             can't agree to this, as R." (or "...now.") and "Tell them no." where, and only where, the world withholds
             it at the prompt, as Sim._request asks (Deals._offer_limit, then Contracts._later_limit: read-only), R
-            the reason's words (LATER_WHY, else OFFER_WHY; none: "now"); missing, a reason swapped or a stray one."""
+            the reason's words (LATER_WHY, else OFFER_WHY; none: "now"); missing, a reason swapped or a stray one.
+            Extra or incomplete refusal sentences are reported too (B1)."""
             live, W = self.live, self.words
-            m = self.rx.refusal.search(body)
-            if live is None:
-                return
-            key = (h, ctx["tick"], ctx["idx"], "promise_refusal", m.group(0) if m else "")
+            ms = list(self.rx.refusal.finditer(body))
+            key = (h, ctx["tick"], ctx["idx"], "promise_refusal", body)
             if key in self.seen:
                 return
             self.seen.add(key)
+            for em in ms[1:]:
+                self.bad("promise_refusal", "extra", em.group(0).strip(), ctx, "more than one refusal sentence")
+            rem = self.rx.refusal.sub("", body)
+            for ln in rem.split("\n"):
+                for s in sentences(ln):
+                    if owner_of("now", self.shape_of(s)) == "promise_refusal":
+                        self.bad("promise_refusal", "stray", s[:240], ctx, "incomplete or unparsed refusal sentence")
+            if live is None:
+                return
+            m = ms[0] if ms else None
             occ = self.answer_occasion(h)[0]
             off = occ.get("offer") if occ.get("why") == "spoken" else None
             if not (off and off.get("later")):
@@ -3823,13 +3957,24 @@ def make_classes(B):
 
             def add(b, s):  # a sentence said right after "You answer X now."
                 return b[:ans.end()] + " " + s + b[ans.end():]
-            settle = C.settle_offered(ctx)
+            settle_what = C.settle_want(h)
+            settle = bool(settle_what)
             occ = None if settle else C.gate_occasion(h, body)
             if F in body and occ is not None:
                 self._plant("feel/gate_unheld_dropped", True, C.tail, h, "answer", body.replace(" " + F, "", 1), ctx)
             elif settle and F not in body and ans:
                 self._plant("feel/gate_settle_added", True, C.tail, h, "answer", add(body, F), ctx)
-            elif L.unified and occ is None and not settle:
+            elif not settle and F in body and '"says":"..."' in C.prompt_now:
+                self._plant("feel/gate_settle_stray", True, C.tail, h, "answer", body.replace(" " + F, "", 1),
+                            {**ctx, "prompt": C.prompt_now.replace('"says":"..."', '"settle":"no|yes","says":"..."', 1)})
+            if settle:
+                new = self._bump_num(settle_what)
+                old_mean = f'"settle":"yes" hands over the {settle_what} you owe them right now;'
+                if new and old_mean in C.prompt_now:
+                    new_mean = f'"settle":"yes" hands over the {new} you owe them right now;'
+                    self._plant("feel/gate_settle_what", True, C.tail, h, "answer", body,
+                                {**ctx, "prompt": C.prompt_now.replace(old_mean, new_mean, 1)})
+            if not settle and L.unified and occ is None:
                 before = C.gate_before(h, ctx)
                 m, lines = C.gate_lines(h, body, ctx)
                 if F in body and before is None and lines and all(p for _, p in lines):
@@ -3843,9 +3988,14 @@ def make_classes(B):
                 other = next(x for x in W.notes if x != want and want not in x)
                 self._plant("unheld_note/swapped", True, C.tail, h, "answer", body.replace(want, other, 1), ctx)
                 self._plant("unheld_note/dropped", True, C.tail, h, "answer", body.replace(want, "", 1), ctx)
+                self._plant("unheld_note/extra", True, C.tail, h, "answer", body + W.unheld["goods"], ctx)
             elif not want and F in body:
                 self._plant("unheld_note/added", True, C.tail, h, "answer",
                             body.replace(" " + F, W.unheld["goods"] + " " + F, 1), ctx)
+                self._plant("unheld_note/fragment", True, C.tail, h, "answer",
+                            body + " No new promise was recorded from that line; nothing changed hands.", ctx)
+                self._plant("typed_paid/lone_extra", True, C.tail, h, "answer",
+                            body + " The other 1 coin is a gift.", ctx)
             # a payment
             for m in C.rx.paid.finditer(body):
                 got = m.group(0)
@@ -3866,6 +4016,10 @@ def make_classes(B):
                 if fake:
                     self._plant("typed_paid/who", True, C.tail, h, "answer",
                                 body.replace(got, got.replace(m.group("x"), fake, 1), 1), ctx)
+                real_other = next((g for g, t in L.paid_to if t == h and g != x), None)
+                if real_other is not None:
+                    self._plant("typed_paid/other_payer", True, C.tail, h, "answer",
+                                body.replace(got, got.replace(m.group("x"), L.names[real_other], 1), 1), ctx)
             # a refusal
             off = C.answer_occasion(h)[0].get("offer")
             r = C.rx.refusal.search(body)
