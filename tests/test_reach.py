@@ -395,6 +395,7 @@ def _bodies_at(b: Bodies) -> Bodies:
     c.map, c.held, c.tick, c.f = b.map, b.held, b.tick, b.f
     c.routes, c.at = {k: dict(v) for k, v in b.routes.items()}, {k: list(v) for k, v in b.at.items()}
     c.working, c.kind, c.spots = set(b.working), b.kind, b.spots  # make-work-real: who is at work, and the sources' spots
+    c.halted = dict(b.halted)  # Engine 158 (P1): who a halt stands still, until when
     return c
 
 
@@ -668,6 +669,22 @@ def test_a_line_to_one_who_just_set_off_reaches_it_inside_the_place_and_stops_it
     assert halt.data["pos"] == anchor(sim, place) and place_at(sim.map, halt.data["pos"]) == place
     assert halt.data["depart"] == tick + LISTEN_TICKS - 1 and l["route"]["to"] == "woods"
     assert l["occasion"]["why"] == "spoken"
+    # Engine 158 (P1, playtest §3.1): halted inside the speaker's place, the listener is with the speaker while it waits
+    # there. Its answer is in reach, never `apart` (157's was: the answer lost), and a give to it lands at once, the
+    # body staying where it stands (157's walked off after the walker to hand it over)
+    me, n, reply = sim.state["agents"][b], len(sim.events), None
+    assert not sim._within(me, l, REACH) and sim._waits_inside(me, l) and sim._near(me, l)
+    for _ in range(LISTEN_TICKS):
+        assert not check.step([])
+        reply = next((e for e in sim.events[n:] if e.kind == "reply" and e.actor == l["id"]), None)
+        if reply is not None:
+            break
+    assert reply is not None and reply.data["with"] == b and "apart" not in reply.data and sim._halted(l)
+    n = len(sim.events)
+    assert me["inv"]["food"] > 0 and not check.step([act("give_food", l["id"])])
+    gave = next(e for e in sim.events[n:] if e.kind == "receipt" and e.data["why"] == "gave")
+    assert gave.actor == b and gave.data == {"action": "give_food", "ok": True, "why": "gave", "to": l["id"], "food": 1}
+    assert me["place"] == place and not [e for e in sim.events[n:gave.id] if e.actor == b and e.kind == "activity"]
     for _ in range(OCCASION_TICKS + LISTEN_TICKS + 30):
         assert not check.step([])
         if l["route"] is None:

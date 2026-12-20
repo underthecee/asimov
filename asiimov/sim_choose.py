@@ -21,11 +21,16 @@ can't read or check falls back to the rule, so a silent mind changes nothing. Wo
 """
 import json
 
+from . import claims as claim_rules
 from .goods import bare, count_words
 from .memory import assemble_prompt, prompt_hash, SCHEMA, DELIBERATE_LINE
 from .minds import MindRequest
 from .sim_base import DEFAULT_STEP_TICKS, TICKS_PER_DAY
 
+# Engine 158 (§3.3, check 1's KNOWN choose_clock): the choose call's Now opens on the clock every other prompt says,
+# the day as claims.day_name names it and the minutes ("Day 1, 03:10."), not the day counted from 0 and the hour
+# alone ("Day 0, 03:00."). A prompt seam: False for 157.
+CHOOSE_CLOCK = True
 CHOOSE_ATTEMPT = 9  # the choice's mind event, found by the villager, the tick and this (minds.mind_key)
 ACTS = ("buy", "stock_up", "haggle", "barter", "ask_kin", "ask_kin_food", "stall", "go_without")
 KIN_ACTS = ("ask_kin", "ask_kin_food")  # asks of one's own family, never the need's maker
@@ -93,7 +98,11 @@ class Choose:
             lack = (f"{', '.join(sick)} {'is' if len(sick) == 1 else 'are'} sick at home and the house has no "
                     f"{bare(good)}. A remedy makes a sickness end sooner.")
         rel = a["relationships"]
-        lines = [f"Day {self.state['tick'] // TICKS_PER_DAY}, {self._hour():02d}:00.", lack,
+        tick = self.state["tick"]
+        m = (tick % TICKS_PER_DAY) * 10
+        now = f"{claim_rules.day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}." if CHOOSE_CLOCK else \
+            f"Day {tick // TICKS_PER_DAY}, {self._hour():02d}:00."
+        lines = [now, lack,
                  f"You hold {a['inv']['coin']} coin and {a['inv']['food']} food.",
                  f"One unit of {bare(good)} costs {price} coin in the village today.",
                  f"Who makes {bare(good)}:"]

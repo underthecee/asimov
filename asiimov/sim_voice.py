@@ -48,8 +48,12 @@ HEARD_NOTHING = " You do nothing more about it now."
 # first-hand source the log never held): where the listener had heard what it is told before, its heard turn says
 # from whom and when, beside what it now knows: from the claim it holds where that isn't this telling's (heard_again),
 # else from the first line said aloud to it about the claim before this one (heard_before). A claim told again with
-# fewer hops, or as fresh, takes the place of the one held (R9), so the log is what still knows. A seam: False for 155.
+# fewer hops, or fresher, takes the place of the one held (R9), so the log is what still knows. A seam: False for 155.
 HEARD_AGAIN = True
+# Engine 158 (§3.4; the Wave E check-1 audit §6.3, 119 heard turns): where neither of those finds it, from the earliest
+# talk or `told` before the line that passed the claim to it from a teller its own note names ("X told me": a hop on,
+# not hearsay), other than this telling (heard_earlier). A prompt seam: False for 157.
+HEARD_EARLIER = True
 
 
 def heard_when(tick: int, now: int) -> str:
@@ -79,6 +83,48 @@ def heard_before(events, listener: int, origin: int, upto: int):
         if e.kind == "voiced" and e.data.get("turn") == "pass" and e.data.get("to") == listener \
                 and e.data.get("claim") == origin and not e.data.get("apart"):
             return e
+    return None
+
+
+def told_claim(events, holder: int, cid) -> tuple:
+    """Engine 158 (§3.4): (origin, hops) of the claim event `cid` gave `holder`, from the log alone, as Claims._pass
+    counts them. A claim's id is the event that gave it: a talk that passed it to `holder` (its `claims`, [[to, the
+    teller's claim id]], the teller the other of the two) or a `told` to it leads back to the teller's own, one hop
+    each, and any other event began a claim first-hand (hops 0). (None, None) where `cid` gave `holder` none."""
+    hops = 0
+    while type(cid) is int and 0 <= cid < len(events):
+        e = events[cid]
+        if e.kind == "talk":
+            pair = (e.actor, e.data.get("with"))
+            got = next((c for x, c in e.data.get("claims", ()) if x == holder), None) if holder in pair else None
+            holder = pair[1] if holder == pair[0] else pair[0]
+        elif e.kind == "told":
+            got, holder = (e.data.get("claim") if e.data.get("to") == holder else None), e.actor
+        else:
+            return cid, hops
+        if not (type(got) is int and got < cid):  # a teller passes on a claim it held before
+            return None, None
+        cid, hops = got, hops + 1
+    return None, None
+
+
+def heard_earlier(events, listener: int, origin: int, upto: int, told_in, quoted: int | None = None):
+    """Engine 158 (§3.4): (the telling, its teller) for the earliest talk or `told` before event `upto` that passed the
+    claim begun at event `origin` to `listener` from a teller its note names, other than `told_in` (this telling's
+    own); or None. Every such telling left the listener "X told me" (Claims._pass) whether or not it kept the claim,
+    but a talk's pass at `quoted` hops or past (the relay stake's quoted hops, relay-4) is hearsay: "heard people say",
+    no teller named, and is passed over. A tell's delivery always names its teller. Where the claim held is this
+    telling's (heard_again) and no line said aloud came first (heard_before), this is the one the turn names."""
+    if not (HEARD_AGAIN and HEARD_EARLIER):
+        return None
+    for i in range(origin + 1, min(upto, len(events))):  # nothing before its first cause passes it on
+        e = events[i]
+        if i == told_in or e.kind not in ("talk", "told"):
+            continue
+        o, hops = told_claim(events, listener, i)
+        if o != origin or (e.kind == "talk" and quoted is not None and hops >= quoted):
+            continue
+        return e, (e.actor if e.kind == "told" or e.actor != listener else e.data["with"])
     return None
 
 
@@ -282,6 +328,12 @@ class Voice:
             first = heard_before(self.events, a["id"], c["origin"], q["event"]) if not again else None
             if first is not None:
                 again = f" You heard this already, from {agents[first.actor]['name']} {heard_when(first.tick, tick)}."
+            elif not again:  # Engine 158 (§3.4): else the earliest telling the listener's own note names
+                earlier = heard_earlier(self.events, a["id"], c["origin"], q["event"], told_in,
+                                        len(self._relay()["quote"]))
+                if earlier is not None:
+                    e, teller = earlier
+                    again = f" You heard this already, from {agents[teller]['name']} {heard_when(e.tick, tick)}."
             fact = again + fact
             come = q.get("come")  # relay-3 (R3): what the engine drew at the `told` this turn answers, if it drew
             if come:  # come-held-at-turn: read again at the turn's own tick, which may be ticks after the `told`; a

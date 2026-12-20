@@ -187,7 +187,7 @@ def test_rest_until_and_what_disturbs_it():
         assert not live.disturbs(ev(k, 3, **{"with": BODY, "household": BODY}), BODY), k
 
 
-def test_refusals(tmp_path, monkeypatch):
+def test_refusals(tmp_path):
     """cant_rest, in §3.1.6's order: a paused world; by day a body on its way, away from home, or home in daylight; by
     night one with an ask open to it, or with an intent of its own still waiting for its tick. The rest op is the
     inhabitant's only control, and a god has none."""
@@ -231,10 +231,20 @@ def test_refusals(tmp_path, monkeypatch):
             await me.wait(tick_at(NIGHT - 1))  # 21:00 now, for 100 s
             a = runner.sim.state["agents"][BODY]
             assert runner.sim.state["tick"] == NIGHT and a["place"] == a["home"] and a["route"] is None
-            real = inhabitant.view
-            monkeypatch.setattr(inhabitant, "view", lambda sim, aid: {**real(sim, aid), "asks": [{"from": 0}]})
-            assert await refusal(me) == "ask"  # an ask open to it is answered first
-            monkeypatch.setattr(inhabitant, "view", real)
+            # an ask standing for the body (in the shape Talk._hold_ask files one) is answered first. The rest reads the
+            # view's own asks (inhabitant.open_asks, Engine 158: no whole view built for it), and one at its `until`
+            # stands no more. Set back before the world's next tick, which never sees it.
+            sim, p = runner.sim, runner.sim.state["player"]
+            assert p["agent"] == BODY and "asks" not in p
+            q = {"asker": 0, "action": "ask_food", "event": len(sim.events) - 1, "src": len(sim.events) - 1,
+                 "until": NIGHT + 1}
+            p["asks"] = [q]
+            assert inhabitant.open_asks(sim, BODY) == [q]
+            assert [x["from"] for x in inhabitant.view(sim, BODY)["asks"]] == [0]
+            assert await refusal(me) == "ask"
+            q["until"] = NIGHT
+            assert inhabitant.open_asks(sim, BODY) == [] == inhabitant.view(sim, BODY)["asks"]
+            del p["asks"]
             me.send(act("hi", NIGHT, action="say", target=0, text="Good night"))  # a line waits for its tick
             assert await refusal(me) == "pending"
             god.send(control("step"))

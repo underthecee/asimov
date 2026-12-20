@@ -282,6 +282,11 @@ def is_trade_payment(read: dict | None, text: str, owes_what: bool = False) -> b
                 return True
     return False
 DECIDE_ATTEMPT = 2  # a decide call's key beside the listener's own request that tick (0) and a reflect retry (1)
+# Engine 158 (§3.3, check 1's KNOWN decide_at_none): a decision asked of a villager away from any place (a walker a
+# line reached on its way) says where it is as every other prompt says it (Sim._situation, Living._life_head): "You
+# are on your way to the X." or "You are out in the open, between places.", not "You are at None.". A prompt seam:
+# False for 157.
+DECIDE_WHERE = True
 # acts: the keys of the decisions one line puts to its listener in a tick (minds.mind_key), in the order filed: its ask
 # (text-1's own key), then a typed line's sale beside it (buy-words). One line lands on a listener a tick, so two at
 # most; a keyed offer's are Deals' OFFER_ATTEMPTS (interpret has 14 and 15).
@@ -660,7 +665,10 @@ class Talk:
             + (f"{count_words(g, 1)} costs {self._good_price(g)} coin at the stall. "
                + self._deal_good_extra(t, g, goods_items[g]) if g in goods_items else "")
             for g in deal_goods)
-        situation = (f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. You are at {t['place']}. "
+        where = f"You are at {t['place']}." if t["place"] is not None or not DECIDE_WHERE else \
+            f"You are on your way to the {t['route']['to']}." if t["route"] else \
+            "You are out in the open, between places."
+        situation = (f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. {where} "
                      f"Hunger {t['needs']['hunger']}/1000. You carry {t['inv']['food']} food and {t['inv']['coin']} coin. "
                      + (f"You carry {t['inv'][craft]} {craft}. " if craft else "")
                      + deal_info
