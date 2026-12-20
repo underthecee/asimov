@@ -144,13 +144,15 @@ class Bodies:
     between the player's body and someone in the open to reach (B1.3) without asking the engine. It follows
     who is possessed, each walker's route (an `activity` with its `from`, a `halt`), the tile a player
     walked its body to (`moved`), and the time inside the tick of the last player act (`f`), which is the
-    time the engine judges reach at."""
+    time the engine judges reach at. Engine 158 (P1): and until when a `halt` stands a walker still (`halted`, the
+    halt's `depart`), as long as no later walk, arrival or move replaces that halt (Movement._halted)."""
 
     def __init__(self, sim: Sim):
         self.map = sim.map
         self.held = sim.state.get("player", {}).get("agent")
         self.routes = {a["id"]: {k: a["route"][k] for k in ("from", "to", "depart")}
                        for a in sim.state["agents"] if a["route"]}
+        self.halted = {a["id"]: a["route"]["depart"] for a in sim.state["agents"] if sim._halted(a)}
         self.at = {a["id"]: list(a["at"]) for a in sim.state["agents"] if "at" in a}
         self.tick, self.f = sim.state["tick"], sim._f if sim._window == sim.state["tick"] else 0
         # make-work-real: a villager at work on a source stands at a spot beside it (Sim._source_spot), which the
@@ -196,14 +198,20 @@ class Bodies:
                 self.at.pop(a, None)  # it sets off from the tile the player had put it on
             if d.get("arrive", e.tick) == e.tick:
                 self.routes.pop(a, None)
+                self.halted.pop(a, None)
             elif "from" in d:
                 self.routes[a] = {"from": d["from"], "to": d["place"], "depart": e.tick}
+                self.halted.pop(a, None)  # a walk set off again (Movement._walk_on) or anew: no halt holds it
+            # else the walk it is on goes on as it was (Movement._set_activity, same place), halt and all
         elif e.kind == "halt":
             self.routes[a] = {"from": d["pos"], "to": d["place"], "depart": d["depart"]}
+            self.halted[a] = d["depart"]
         elif e.kind in ("arrive", "wake"):
             self.routes.pop(a, None)
+            self.halted.pop(a, None)
         elif e.kind == "moved":
             self.routes.pop(a, None)
+            self.halted.pop(a, None)
             self.at[a] = list(d["pos"])
         elif e.kind == "took_up":
             self.src[a] = d["source"]
@@ -238,6 +246,11 @@ class Bodies:
         return self.held == a and where.get(a) is not None and b in self.routes \
             and place_at(self.map, self.tile(b, where)) == where[a]
 
+    def waits_inside(self, a: int, b: int, where: dict) -> bool:
+        """Engine 158 (P1, Movement._waits_inside): walker `b` stands halted, its halt not yet over, on a tile of the
+        place the player's body `a` stands in: while it waits there, the two are together."""
+        return self.inside(a, b, where) and self.halted.get(b, -1) >= self.tick
+
 
 def presence_violations(events: list[Event], start: int, where: dict, bodies: Bodies | None = None,
                         things: "Things | None" = None) -> list[str]:
@@ -248,7 +261,9 @@ def presence_violations(events: list[Event], start: int, where: dict, bodies: Bo
     reach-1: with `bodies` (the positions, also from the log alone), an act between the player's body and
     someone else may also happen with one of them in the open, when their tiles are within reach at the
     act's time, or within sight for a hail; and a `halt` stops a walker on the tile its route puts it on.
-    hold-2: a line also reaches a walker still seen inside the place the player's body stands in."""
+    hold-2: a line also reaches a walker still seen inside the place the player's body stands in. Engine 158 (P1):
+    and any act does, while that walker stands halted there (Bodies.waits_inside, behind sim_movement.HEAR_INSIDE)."""
+    from . import sim_movement as _SM  # Engine 158's seam HEAR_INSIDE, read where no_engine_158 patches it
     out = []
     for e in events[start:]:
         d, a = e.data, e.actor
@@ -276,7 +291,8 @@ def presence_violations(events: list[Event], start: int, where: dict, bodies: Bo
             ok = where[a] == where[other]
         else:
             ok = bodies is not None and (bodies.within(a, other, where, tiles) or (
-                e.kind == "receipt" and d["action"] == "say" and bodies.inside(a, other, where)))
+                e.kind == "receipt" and d["action"] == "say" and bodies.inside(a, other, where)) or (
+                _SM.HEAR_INSIDE and (bodies.waits_inside(a, other, where) or bodies.waits_inside(other, a, where))))
         if not ok:
             out.append(f"event {e.id}: {e.kind} between {a} at {where.get(a)!r} and {other} at {where.get(other)!r}")
     return out

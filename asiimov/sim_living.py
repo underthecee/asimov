@@ -682,13 +682,17 @@ def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str,
     return prompt, {name: tokens(text) for name, text in sections.items()}
 
 
-def shown(e: dict) -> dict:
+def shown(e: dict, log=None) -> dict:
     """A villager's own line as an inhabitant's client gets it: in the shape of a line said aloud (`voiced`: to, says,
-    and turn "heard" for an answer), which a client already draws. The log keeps `spoke`."""
+    and turn "heard" for an answer), which a client already draws. The log keeps `spoke`. Engine 158 (P2): given the
+    `log`, an answer is turn "heard" only where the line it answers (`re`) was its listener's (`to`): a reply turn
+    may say its line to anyone here, and one said to the player about another's line answers the player nothing."""
     if e["kind"] != "spoke":
         return e
     d = e["data"]
-    return {**e, "kind": "voiced", "data": {"to": d["to"], "says": d["text"], **({"turn": "heard"} if d.get("depth") else {})}}
+    heard = d.get("depth") and (log is None or (type(d.get("re")) is int and 0 <= d["re"] < len(log)
+                                                and log[d["re"]].actor == d["to"]))
+    return {**e, "kind": "voiced", "data": {"to": d["to"], "says": d["text"], **({"turn": "heard"} if heard else {})}}
 
 
 # ---------------------------------------------------------------------- the layer

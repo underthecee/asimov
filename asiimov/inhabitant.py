@@ -164,6 +164,15 @@ def welcome_world(sim, aid: int) -> dict:
     return out
 
 
+def open_asks(sim, aid: int) -> list[dict]:
+    """The asks standing for the villager now, as the engine holds them (state["player"]["asks"]): aimed at the body
+    `aid` while it is held, each until its `until` (one at `until` times out first). The view's `asks` lists these,
+    and a rest waits on them (live.py's _rest_refusal) without building a view."""
+    st = sim.state
+    tick = st["tick"]
+    return [q for q in st.get("player", {}).get("asks", []) if st["player"]["agent"] == aid and q["until"] > tick]
+
+
 def view(sim, aid: int, cache: dict | None = None) -> dict:
     """The villager at the current view tick, as the spec's whitelist. `offer` is what a deliberation would
     be offered from here (Sim._view, _situation and _offer, as _player_deliberate computes it); the engine
@@ -188,13 +197,14 @@ def view(sim, aid: int, cache: dict | None = None) -> dict:
            # space-1: those in sight who aren't here with it, across open ground. Each with what draws it: its
            # tile, and its route if it is walking. reach-1: one within a tile is in reach (`reach`), may be named
            # in an act, and shows whether it sleeps; the rest are seen standing or walking, and no more.
+           # Engine 158 (P1): so is a walker stopped by its line inside its place, while it waits there (_waits_inside).
            # A walker carries `in`, the span of this tick (in 600ths) it is in sight for, and one that comes
            # into sight later in the tick is listed too, to be drawn as it passes.
            "seen": [{"id": o, "name": agents[o]["name"], "role": agents[o]["role"],
                      "place": agents[o]["place"], "pos": _pos(sim, agents[o]), "route": _route(agents[o]["route"]),
                      **going.get(o, {}), **_sick(sim, agents[o]),
                      **({"reach": True, "asleep": agents[o]["asleep"], **_carries(sim, a, agents[o])}
-                        if sim.reach(a, agents[o]) else {})}
+                        if sim.reach(a, agents[o]) or sim._waits_inside(a, agents[o]) else {})}
                     for o in sight if o not in here]
            + [{"id": o, "name": agents[o]["name"], "role": agents[o]["role"], "place": None,
                "pos": g["track"][0][1:], "route": None, **g}  # not in sight yet: where it will first be seen
@@ -208,8 +218,7 @@ def view(sim, aid: int, cache: dict | None = None) -> dict:
                      "says": says(sim.events, _ev(sim.events[q["event"]]), aid),
                      **{k: q[k] for k in ("what", "price", "gives", "gets", "paid") if k in q},
                      **({"question": sim.events[q["event"]].data["question"]} if q["action"] == "sayback" else {})}
-                    for q in st.get("player", {}).get("asks", [])
-                    if st["player"]["agent"] == aid and q["until"] > tick]}  # one at `until` times out first
+                    for q in open_asks(sim, aid)]}  # one at `until` times out first
     it = a["intent"]
     if it:  # its own mind's words: what this body meant to do (Steering, 2026-11-10; never another's)
         out["intent"] = {"goal": it["goal"], "i": it["i"],
@@ -591,8 +600,9 @@ def scrub(e: dict, aid: int, log=None, near: set | None = None) -> dict:
     words for an act aimed at this villager. reach-1: given `near`, an event by someone outside it that doesn't
     name this villager carries only what SIGHT lists: that it moved or spoke, never the words. hold-2: nor does an
     answer the engine marked `apart` (spoken once this villager had walked out of reach). living-1: a villager's own
-    line (`spoke`) reaches a client as a line said aloud (`voiced`), which it already draws."""
-    e = living_shown(e)
+    line (`spoke`) reaches a client as a line said aloud (`voiced`), which it already draws; given the log, an answer
+    reads as one (turn "heard") only where it answers its own listener (Engine 158, P2)."""
+    e = living_shown(e, log=log)
     if e["actor"] == aid:  # its own, with its own intent's goal and steps (what it meant to do)
         data = {k: v for k, v in e["data"].items() if k not in ("stream", "index", "pick_stream", "jitter_min")}
         if e["kind"] == "missed" and "other" in data and not (isinstance(data["other"], dict)
