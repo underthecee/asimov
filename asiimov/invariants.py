@@ -1211,7 +1211,16 @@ def contract_violations(sim: Sim) -> list[str]:
     it: a `deal` or a `kept` for done, a `breach` for broken. G2: a `come` clause, only with `vows` and alone in its
     record, hands nothing over; every other clause hands something. An open clause's due time is a slot (a come's:
     any tick) not yet past, unless it is `owed` (no due time left). A `deliver` errand is the errand of an open clause its body owes its
-    target."""
+    target. Engine 158 (F-B), under the key `work`: a `work` clause hands nothing over and holds its terms as made (a
+    plot's source and its place, 1 to WORK_UNITS_MAX units, for one of the hirer's household other than the worker) and
+    its units worked so far (`done`: at most its units, each the worker's `produce` at that source naming the clause,
+    or (the player's own work_at) for that one, since the contract and by its due time, and none in two clauses or
+    mends); a pay clause dated `after` a work clause is coin the hirer owes the worker, a slot after the work while
+    both are open, and void only by that work clause's breach; a promise that `follows` a work clause owes, to the
+    hirer (under "for", to whom the work was for), the food its units made, by a slot at least `window` off; a mend of
+    broken work holds what its breach left and its own units; and a body out to do work (`hired`) is out on a live
+    clause or mend of its own."""
+    from .contracts import WORK_ROUTES, next_slot
     st, n, out = sim.state, len(sim.state["agents"]), []
     cfg = st.get("stakes", {}).get("contracts")
     recs = st.get("contracts", {}).get("open", [])
@@ -1221,6 +1230,8 @@ def contract_violations(sim: Sim) -> list[str]:
     ends = {"done": ("deal", "kept", "plea"), "broken": ("breach",),  # contract-3: a lend's food moved in its plea
             "void": ("breach",)}  # plans-2a: the player's half of a meeting the villager broke, and only that
     later = sim._later_counts()  # Engine 157 (P1-2, LATER_GOODS): what a promised part may count, the world's goods too
+    route = WORK_ROUTES.get(cfg.get("work")) if type(cfg.get("work")) in (int, str) else None  # Engine 158 (F-B)
+    seen: dict = {}  # Engine 158: each produce counted toward work, and where
     for r in recs:
         ev = sim.events[r["id"]] if type(r["id"]) is int and 0 <= r["id"] < len(sim.events) else None
         ok = (ev is not None and ev.kind == "contract" and ev.data["parties"] == r["parties"] and ev.tick == r["made"]
@@ -1229,17 +1240,23 @@ def contract_violations(sim: Sim) -> list[str]:
               and any(c["state"] == "open" for c in r["clauses"]))
         for i, c in enumerate(r["clauses"] if ok else []):
             come = c["kind"] == "come"  # G2: a promise to come hands nothing over and falls due at a bedtime
+            work = c["kind"] == "work"  # Engine 158 (F-B): neither does a promise of work
             if "tw" in c:  # two-way: the player's own word, by its own rule
                 ok = ok and _tw_ok(sim, r, i, ev) and c["state"] in ("open", "done", "broken")
             else:
                 ok = ok and c["kind"] in KINDS and {c["by"], c["to"]} == set(r["parties"]) \
                     and offer_side_ok(c["what"], later[len(COUNTS):]) \
-                    and offer_empty(c["what"]) == come and (not come or (cfg.get("vows") == 1 and (
+                    and offer_empty(c["what"]) == (come or work) and (not come or (cfg.get("vows") == 1 and (
                         len(r["clauses"]) == 1 or _mine_ok(r["clauses"], cfg))))
                 ok = ok and ("mine" not in c or (c is r["clauses"][-1] and _mine_ok(r["clauses"], cfg))) \
                     and (c["state"] != "void" or (c.get("mine") == 1 and r["clauses"][0]["state"] == "broken"
-                                                  and c["event"] == r["clauses"][0]["event"]))
-            if "tw" not in c and ("at" in c or "place" in c or "time" in c):  # plans-1: a come's slots, only with `plans`: a time, a place
+                                                  and c["event"] == r["clauses"][0]["event"])
+                         or ("after" in c and _after_ok(r, c, route, next_slot)
+                             and r["clauses"][c["after"]]["state"] == "broken"
+                             and c["event"] == r["clauses"][c["after"]]["event"]))
+                ok = ok and (not work or _work_ok(sim, r, i, ev, route, seen)) \
+                    and ("after" not in c or _after_ok(r, c, route, next_slot))
+            if "tw" not in c and not work and ("at" in c or "place" in c or "time" in c):  # plans-1: a come's slots, only with `plans`: a time, a place
                 # of the map, and (plan-hours) the time of day the words named, whose window holds the time
                 # (plans-2b: and a promise to bring's, only with `plans_bring`)
                 ok = ok and (come or cfg.get("plans_bring") == 1) and cfg.get("plans") == 1 and type(c.get("at")) is int \
@@ -1253,14 +1270,123 @@ def contract_violations(sim: Sim) -> list[str]:
             else:
                 ok = ok and c["state"] in ends and type(c["event"]) is int and 0 <= c["event"] < len(sim.events) \
                     and sim.events[c["event"]].kind in ends[c["state"]]
+        if ok and "follows" in ev.data:  # Engine 158 (F-B): the food a work clause's units made, promised on
+            ok = _follows_ok(sim, r, ev, route, cfg)
         if not ok:
             out.append(f"contract {r}")
+    for m in st.get("contracts", {}).get("mending", []):  # Engine 158: a mend of broken work, and its units
+        if "work" in m and not _work_mend_ok(sim, m, route, seen):
+            out.append(f"mending {m}")
+    for a in st["agents"]:  # Engine 158: a body out to do work is out on a live promise of its own
+        if "hired" in a and not _hired_ok(sim, a, recs):
+            out.append(f"agent {a['id']} hired {a['hired']}")
     for aid, ov in errands:
         r = next((r for r in recs if r["id"] == ov["contract"]), None)
         c = r["clauses"][ov["clause"]] if r is not None and 0 <= ov["clause"] < len(r["clauses"]) else None
         if c is None or c["state"] != "open" or c["by"] != aid or c["to"] != ov["target"]:
             out.append(f"agent {aid} deliver errand {ov} with no open clause")
     return out
+
+
+def _work_ok(sim: Sim, r: dict, i: int, ev: Event, route, seen: dict) -> bool:
+    """Engine 158 (F-B): work clause `i` of record `r` (made by contract `ev`), as contract_violations reads it."""
+    from .contracts import WORK_UNITS_MAX
+    c, made, agents, events = r["clauses"][i], ev.data["clauses"], sim.state["agents"], sim.events
+    m = made[i] if i < len(made) else {}
+    src = sim.source(c.get("source"))
+    rows = (sim._work() or {}).get("sources", {})
+    row = rows.get(src["kind"]) if src is not None else None
+    units, done, fr = c.get("units"), c.get("done"), c.get("for")
+    if route is None or row is None or "good" in row or c.get("place") != row["place"] \
+            or any(c.get(k) != m.get(k) for k in ("by", "to", "kind", "for", "source", "place", "units")) \
+            or m.get("done") != [] or c["by"] != ev.data.get("with") or c["to"] != ev.actor \
+            or not (type(units) is int and 1 <= units <= WORK_UNITS_MAX and type(done) is list and len(done) <= units
+                    and type(fr) is int and 0 <= fr < len(agents) and fr != c["by"]
+                    and fr in sim.state["families"][agents[c["to"]]["family"]]["members"]):
+        return False
+    return _units_ok(events, done, c["by"], c["source"], (r["id"], i), fr, r["made"], c["due"], seen)
+
+
+def _units_ok(events, done, by, sid, key, fr, since, until, seen) -> bool:
+    """Engine 158: units counted toward work `key`: each `by`'s produce at source `sid` naming `key` (or, the player's
+    work_at, for `fr`), from tick `since` to `until`, and in no other clause or mend."""
+    for p in done:
+        e = events[p] if type(p) is int and 0 <= p < len(events) else None
+        if e is None or e.kind != "produce" or e.actor != by or e.data.get("source") != sid or p in seen \
+                or not since <= e.tick <= until \
+                or ((e.data.get("contract"), e.data.get("clause")) != key and e.data.get("for") != fr):
+            return False
+        seen[p] = key
+    return True
+
+
+def _after_ok(r: dict, c: dict, route, next_slot) -> bool:
+    """Engine 158 (PC-5): a pay clause dated after work clause `after`: coin the hirer owes the worker, due a slot
+    after the work while both are open."""
+    j = c["after"]
+    w = r["clauses"][j] if type(j) is int and 0 <= j < len(r["clauses"]) else None
+    return route is not None and w is not None and w["kind"] == "work" and c["kind"] == "hand" \
+        and (c["by"], c["to"]) == (w["to"], w["by"]) and set(c["what"]) <= {"coin"} \
+        and ("open" not in (c["state"], w["state"]) or c["state"] != w["state"] or c["due"] == next_slot(w["due"], TICKS_PER_DAY))
+
+
+def _follows_ok(sim: Sim, r: dict, ev: Event, route, cfg: dict) -> bool:
+    """Engine 158 (F-B, F1.1a, F1.1d; PC-4b): a promise that follows a work clause, kept (`kept`) or made good
+    (`mended`, its last parent): one `hand` the worker owes of the food its units made, to the hirer or under "for"
+    to whom it was for, dated by a slot at least `window` off."""
+    events, d = sim.events, ev.data
+    cid, i = d["follows"] if isinstance(d["follows"], list) and len(d["follows"]) == 2 else (None, None)
+    con = events[cid] if type(cid) is int and 0 <= cid < ev.id else None
+    wc = con.data["clauses"][i] if con is not None and con.kind == "contract" and type(i) is int \
+        and 0 <= i < len(con.data["clauses"]) else None
+    end = events[ev.parents[-1]] if ev.parents and type(ev.parents[-1]) is int and 0 <= ev.parents[-1] < ev.id else None
+    if route is None or wc is None or wc["kind"] != "work" or end is None or end.kind not in ("kept", "mended") \
+            or (end.data.get("contract"), end.data.get("clause")) != (cid, i) or len(d["clauses"]) != 1:
+        return False
+    done = end.data.get("produce", []) if end.kind == "kept" else \
+        events[end.data["breach"]].data.get("done", []) + end.data.get("produce", [])
+    food = sum(events[p].data.get("food", 0) for p in done if type(p) is int and 0 <= p < ev.id)
+    c, to = d["clauses"][0], wc["for"] if route == "for" else wc["to"]
+    window = {**CONTRACT_DEFAULTS, **cfg}["window"]
+    return food >= 1 and len(r["clauses"]) == 1 and c["kind"] == "hand" and (c["by"], c["to"]) == (wc["by"], to) \
+        and c["what"] == {"food": food} and c["due"] % TICKS_PER_DAY in SLOTS and c["due"] >= ev.tick + window \
+        and d["parties"] == [to, wc["by"]] and ev.actor == to and d.get("with") == wc["by"] \
+        and (r["clauses"][0]["by"], r["clauses"][0]["to"]) == (c["by"], c["to"])
+
+
+def _work_mend_ok(sim: Sim, m: dict, route, seen: dict) -> bool:
+    """Engine 158: a mend of broken work holds what its breach left and the units worked toward it since."""
+    events = sim.events
+    b = events[m["breach"]] if type(m.get("breach")) is int and 0 <= m["breach"] < len(events) else None
+    con = events[b.data["contract"]] if b is not None and b.kind == "breach" else None
+    wc = con.data["clauses"][b.data["clause"]] if con is not None else None
+    if route is None or wc is None or wc["kind"] != "work" or m["work"] != b.data.get("units") \
+            or not (type(m["work"]) is int and 1 <= m["work"]) or type(m.get("done")) is not list \
+            or len(m["done"]) >= m["work"] or b.data.get("mend") != 1:
+        return False
+    return _units_ok(events, m["done"], b.actor, wc["source"], (con.id, b.data["clause"]), None, b.tick,
+                     sim.state["tick"], seen)
+
+
+def _hired_ok(sim: Sim, a: dict, recs: list) -> bool:
+    """Engine 158: what a body out to do work (`hired`) is out on: an open work clause of its own, at its source for
+    whom it is for; or a mend of its own broken work, which a `mend_due` of its set out on."""
+    h, events = a["hired"], sim.events
+    if not isinstance(h, dict):
+        return False
+    if "breach" in h:
+        m = next((m for m in sim.state.get("contracts", {}).get("mending", []) if m.get("breach") == h["breach"]), None)
+        b = events[h["breach"]] if m is not None and "work" in m else None
+        wc = events[b.data["contract"]].data["clauses"][b.data["clause"]] if b is not None else None
+        e = events[h["event"]] if type(h.get("event")) is int and 0 <= h["event"] < len(events) else None
+        return wc is not None and b.actor == a["id"] and set(h) == {"breach", "source", "for", "event"} \
+            and (h["source"], h["for"]) == (wc["source"], wc["for"]) and e is not None and e.kind == "mend_due" \
+            and e.actor == a["id"] and e.data.get("breach") == b.id
+    r = next((r for r in recs if r["id"] == h.get("contract")), None)
+    c = r["clauses"][h["clause"]] if r is not None and type(h.get("clause")) is int \
+        and 0 <= h["clause"] < len(r["clauses"]) else None
+    return c is not None and c["kind"] == "work" and c["state"] == "open" and c["by"] == a["id"] \
+        and set(h) == {"contract", "clause", "source", "for"} and (h["source"], h["for"]) == (c["source"], c["for"])
 
 
 def _tw_ok(sim: Sim, r: dict, i: int, ev: Event) -> bool:
