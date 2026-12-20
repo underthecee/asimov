@@ -11,9 +11,14 @@ prompt: its kept words heard of, its commission, its lifetime lines and a promis
 worlds with a trade aim's row (aim_trade), a stand-in mind that names trade sides in its aims and a held body's civic
 acts: the trade sides a turn owes and an aim's end once its good moved, the reconnect turn, the feel blocks' days ago
 and four causes, a gift to the village and work for someone as notes and as the claims of those who saw or got it,
-the market's sale of food and the granary's meals. The rest are fast: the kit is untouched, the tool's words of time
-are the engine's, the census owns every kind of line Engine 157 says and nothing new, the season is owed from Engine
-157 on (a 156 log reads as it did), and the hooks keep the engine's interpret signature and put every wrapper back.
+the market's sale of food and the granary's meals. So are three played --core-v2 worlds, a held body talking to
+villagers ($0: StubMind, or a stand-in reader of the body's lines): the gate's "Nothing changes hands in this talk."
+where mind_interpret reads the lines (G-a), and where a line asked for what the engine couldn't hold, with the note
+said before it (G-b, G-c). The same worlds read a reply that may settle a debt and so is told no such sentence, a
+typed payment's line and a refused promise (contracts.py:747). The rest are fast: the kit is untouched, the tool's
+words of time are the engine's, the census owns every kind of line Engine 157 says (the notes and refusals read from
+the engine's own words) and nothing new, the season is owed from Engine 157 on (a 156 log reads as it did), and the
+hooks keep the engine's interpret signature and put every wrapper back.
 """
 import collections
 import hashlib
@@ -145,7 +150,30 @@ def test_the_census_owns_engine_157s_lines_and_nothing_new():
     assert own("act", T.TRADE_LINE) == own("act", T.TRADE_LINE + T.TRADE_TAIL) == "trade"  # F3b's trade-only line
     assert own("act", "- aim_on: if that aim is about one of these, which one it is about; else none.") == "say"
     assert own("now", "Why it is your turn: you last spoke with N at least a day ago.") == "life"  # reconnect
+    # the gate's sentence (G-a, G-b) and a typed payment's line (sim_typed.gift_said), each read by its rule
+    assert own("now", "Nothing changes hands in this talk.") == own("now", "You answer N now.") == "feel"
+    for s in ("N has just paid you the 9 X they owed you.", "N paid you the 9 X they owed you just now.",
+              "N paid you 9 X just now, toward the 9 X they owe you; they still owe you 9 X.",
+              "N has just paid you 9 X, the last of the 9 X they owed you.", "The other 9 X is a gift.",
+              "The other 9 X+ is a gift."):
+        assert own("now", s) == "typed_paid", s
+    # G-c: every sentence of the notes said where the engine couldn't hold what a line asked, and the refusal of a
+    # promise for each reason the engine has words for (contracts.py:747), read from the engine's own words
+    from asiimov import contracts as CT, sim as S, sim_twoway as TW
+    notes = {s for x in [*TW.UNHELD_ANSWER.values(), TW.UNHELD_ASK, TW._NOT_BOOKED, S.BRING_UNHELD]
+             for s in T.sentences(x)}
+    assert len(notes) >= 5 and "Tell them no." not in notes
+    for s in notes:  # each owned: unheld_note's, but for one instruction OWNERS took already (say)
+        assert own("now", s) in ("unheld_note", "say"), s
+    assert [s for s in notes if own("now", s) == "say"] == [
+        "Do not claim a debt was paid, or agree to a new deal or promise."]
+    for r in [*CT.LATER_WHY.values(), *S.OFFER_WHY.values()]:
+        assert own("now", f"You can't agree to this, as {r}.") == "promise_refusal", r
+    assert own("now", "You can't agree to this now.") == "promise_refusal"
+    assert own("now", "Tell them no.") == "say"
     # a line, a section or an instruction no rule has taken: unknown until an entry takes it
+    assert own("now", "You can't agree to this, as the goat ate it.") is None
+    assert own("now", "The goat paid you 9 X.") is None
     assert own("now", "Your goat is hungry.") is None
     assert own("now", "Season of goats: day 9.") is None
     assert own("head", "# My goats") is None
@@ -181,8 +209,8 @@ def test_the_hooks_keep_the_engines_interpret_signature_and_put_everything_back(
     T = _tool()
     B = _sealed(T, "c1_sealed_under_test")
     names = [(SIN.Interpret, "_interp_file"), (SIN.Interpret, "_interp_said"), (S.Sim, "__init__"),
-             (S, "assemble_prompt"), (V, "assemble_prompt"), (CH, "assemble_prompt"), (S, "assemble_decide"),
-             (TK, "assemble_decide"), (LV, "life_prompt")]
+             (S.Sim, "_request"), (S, "assemble_prompt"), (V, "assemble_prompt"), (CH, "assemble_prompt"),
+             (S, "assemble_decide"), (TK, "assemble_decide"), (LV, "life_prompt")]
     before = [getattr(o, n) for o, n in names]
     engine = list(inspect.signature(SIN.Interpret._interp_file).parameters.values())
     with T.Hooks(B, None, {}, 0, T.make_classes(B)):
@@ -425,6 +453,166 @@ def test_engine_157s_own_lines_read_clean_and_every_plant_in_them_is_caught(tmp_
                 "note/civic_worked_at", "note/civic_worked_by", "note/civic_granary", "claim/civic_seen",
                 "claim/civic_where"):
         assert tried[fam] > 0, fam
+
+
+# A $0 played --core-v2 world (argv: out seed agents body days lines gap mode [to]). The held body says `lines` lines,
+# `gap` ticks apart or more between 08:00 and 18:00, to those beside it at the plaza. plain: StubMind reads them (as
+# chat). rich: a stand-in reader reads the body's six lines as the model is asked to (chat, tells, a price inquiry, an
+# ask for food, an answer yes, a gift of coin, which pays toward what the giver owes where it owes); then the body asks
+# for a delivery none can promise and offers one about to eat 1 coin now for all the food it can spare later. follow:
+# StubMind; the body greets `to`, one who owes it, `lines` times wherever it goes.
+PLAYED = r'''
+import json, sys
+from asiimov import persist
+from asiimov.minds import MindReply, StubMind
+from asiimov.world import core_v2_stakes
+
+PLAIN = ["Good morning! How are you today?", "Do you have any food to spare today?", "What are you working on?",
+         "The weather is fine today.", "Have you seen anything interesting lately?", "I hope your family is well."]
+RICH = [("Good morning! How are you today?", {"act": "chat"}),
+        ("I heard the market has bread today.", {"act": "tells", "what": "nothing"}),
+        ("How much would you charge for 1 food?", {"act": "offers_buy", "what": "food", "count": "1"}),
+        ("Could you spare 1 food for me?", {"act": "asks", "what": "food", "count": "1"}),
+        ("Yes, that sounds right to me.", {"act": "answers", "answer": "yes"}),
+        ("Here, take 1 coin.", {"act": "gives", "what": "coin", "count": "1"})]
+BRING = ("Could you bring me 1 food tomorrow?", {"act": "proposes", "by": "listener", "what": "food", "count": "1",
+                                              "sure": "unsure"})
+READS = dict(RICH + [BRING])
+
+
+class Reader(StubMind):
+    """StubMind, but each line of READS is read as READS says (StubMind reads none of them so)."""
+    sim = None
+
+    def decide(self, req):
+        r = super().decide(req)
+        text = req.kind == "interpret" and self.sim.events[req.view["interpret"]["line"]].data.get("text")
+        if text not in READS:
+            return r
+        return MindReply(json.dumps({**json.loads(r.raw_output), **READS[text]}), r.model, r.sampling, r.finish_reason)
+
+
+out, (seed, agents, body, days, lines, gap), mode = sys.argv[1], map(int, sys.argv[2:8]), sys.argv[8]
+to = int(sys.argv[9]) if mode == "follow" else -1
+mind = Reader() if mode == "rich" else StubMind()
+run = persist.start(out, seed, agents, mind, "id", days=days, **core_v2_stakes())
+sim = mind.sim = run.sim
+ag = sim.state["agents"]
+me = ag[body]
+run.advance(48)
+step, last, said = "possess", -99, 0
+
+
+def near():
+    return [x for x in ag if x["id"] != body and not x["asleep"] and sim._near(me, x)]
+
+
+def due(t):  # the first noon or dusk five hours off or more
+    return min(d * 144 + s for d in (t // 144, t // 144 + 1) for s in (72, 108) if d * 144 + s - t >= 30)
+
+
+while sim.state["tick"] < days * 144:
+    t, acts = sim.state["tick"], []
+    hour = (t % 144) // 6
+    if step == "possess":
+        acts, step = [{"kind": "possess", "agent": body}], "plaza" if to < 0 else "follow"
+    elif step == "plaza" and me["route"] is None:
+        if me["place"] == "plaza":
+            step = "talk"
+        else:
+            acts = [{"kind": "act", "action": "go_to", "place": "plaza"}]
+    elif step == "talk" and 8 <= hour < 18 and t - last >= gap and me["place"] == "plaza":
+        if said == lines:
+            step = "bring" if mode == "rich" else "done"
+        elif near():
+            pick = near()[said % len(near())]
+            text = RICH[said % len(RICH)][0] if mode == "rich" else PLAIN[said % len(PLAIN)]
+            acts, said, last = [{"kind": "act", "action": "say", "target": pick["id"], "text": text}], said + 1, t
+    elif step == "bring" and 8 <= hour < 18 and t - last >= gap and near():  # a delivery none can promise
+        acts, step, last = [{"kind": "act", "action": "say", "target": near()[0]["id"], "text": BRING[0]}], "offer", t
+    elif step == "offer" and 8 <= hour < 16 and t - last >= gap and me["inv"]["coin"] >= 1:
+        # 1 coin now for all the food one about to eat can spare, by a later noon or dusk: in its tick its hunger
+        # grows, it eats, then it answers, and the meal leaves it nothing to spare (contracts.py:747's refusal)
+        v = next((x for x in near() if 2 <= x["inv"]["food"] <= 4 and not sim._between(body, x["id"])
+                  and x["needs"]["hunger"] + x["body"]["metabolism"] // 100 >= 500 and t < x["sleep_tick"]), None)
+        if v is not None:
+            acts, step = [{"kind": "act", "action": "offer", "target": v["id"], "give": {"coin": 1}, "want": {},
+                           "later": {"give": {}, "want": {"food": v["inv"]["food"] - 1}, "due": due(t)}}], "done"
+    elif step == "follow" and me["route"] is None and not ag[to]["asleep"]:  # greet `to` wherever it goes
+        if sim._near(me, ag[to]) and t - last >= gap and said < lines:
+            acts, said, last = [{"kind": "act", "action": "say", "target": to, "text": PLAIN[0]}], said + 1, t
+        elif not sim._near(me, ag[to]) and ag[to]["place"] not in (None, me["place"]):
+            acts = [{"kind": "act", "action": "go_to", "place": ag[to]["place"]}]
+    run.player[t] = acts
+    run.advance(t + 1)
+run.finish()
+print(json.dumps({"said": said, "step": step}))
+'''
+
+
+def _played(tmp_path, *argv):
+    """A PLAYED world read by replay with a plant in every prompt (--log --mutate 1): it reads clean, every plant of
+    this tool's is caught and no control is reported. Its summary, its coverage and what the body did."""
+    world, out = tmp_path / "world", tmp_path / "out"
+    env = {**os.environ, "TMPDIR": str(tmp_path)}
+    run = subprocess.run([sys.executable, "-B", "-c", PLAYED, str(world), *map(str, argv)], cwd=ROOT, env=env,
+                         capture_output=True, text=True, timeout=600)
+    assert run.returncode == 0, run.stderr[-2000:]
+    r = _run(["--log", str(world / "events.jsonl"), "--mutate", "1", "--out", str(out), "--json"], tmp_path)
+    st = json.loads(r.stdout)["sets"]["log"]
+    assert st["replay"] == {"identical": 1} and st["bad"] == {} and st["known"] == {}, st["bad"]
+    assert r.returncode == 0 and st["passed"] and st["plants_caught"]
+    T = _tool()
+    ours = {k: v for k, v in st["mutations"].items() if k.startswith(T.PLANTS)}
+    assert all(c == n for c, n in ours.values()), {k: (v, st["mutations_missed"].get(k)) for k, v in ours.items()
+                                                    if v[0] < v[1]}
+    assert all(f == 0 for f, _ in st["controls"].values()), st["controls"]
+    cover = collections.Counter(json.loads((out / "worlds.jsonl").read_text().splitlines()[0])["cover"])
+    return st, cover, json.loads(run.stdout.strip().splitlines()[-1])
+
+
+def test_a_played_core_v2_worlds_plain_talk_is_told_its_gate(tmp_path):
+    """G-a: twelve lines said at the plaza in a --core-v2 world, each read by mind_interpret as chat and answered
+    with the gate's "Nothing changes hands in this talk.": none is reported (the sealed rule, which knows only
+    mind_hands, reported each as unread), and the sentence dropped from each answer, by the sealed plant and by
+    this tool's, is caught: 12/12."""
+    st, cover, did = _played(tmp_path, 1, 25, 23, 3, 12, 8, "plain")
+    assert did == {"said": 12, "step": "done"}
+    assert st["mutations"]["feel/gate"] == [12, 12]
+    assert st["mutations"]["feel/gate_unified_dropped"] == [12, 12]
+    assert cover["feel/gate"] == 12 and cover["feel/gate_unified"] >= 12
+
+
+def test_a_richer_played_world_reads_clean_and_every_plant_in_it_is_caught(tmp_path):
+    """G-a to G-c and contracts.py:747 on 24 lines a stand-in reader reads (chat, tells, a price inquiry, an ask for
+    food, an answer yes, a gift of coin that pays part of a debt), a delivery none can promise and a refused
+    promise. No line is reported, and every plant in them is caught: the gate's sentence dropped where it is owed
+    and added where the line was no plain talk, the note swapped, dropped and added, a payment's sum, goods, rest,
+    form and payer, and the refusal's reason changed, the refusal dropped and one added."""
+    st, cover, did = _played(tmp_path, 7, 25, 18, 3, 24, 6, "rich")
+    assert did == {"said": 24, "step": "done"}
+    c, n = st["mutations"]["feel/gate"]
+    assert c == n > 0
+    for k in ("feel/gate_unified", "feel/gate_unheld_unheld", "feel/gate_unheld_bring", "feel/gate_before_gift",
+              "unheld_note/unheld", "unheld_note/bring", "census/unheld_note", "typed_paid/still", "census/typed_paid",
+              "promise_refusal/nothing_to_spare", "census/promise_refusal"):
+        assert cover[k] > 0, k  # a rule that read nothing would pass on any engine
+    for fam in ("feel/gate_unified_dropped", "feel/gate_unified_added", "feel/gate_unheld_dropped",
+                "unheld_note/swapped", "unheld_note/dropped", "unheld_note/added", "typed_paid/pays", "typed_paid/of",
+                "typed_paid/still", "typed_paid/form", "typed_paid/who", "promise_refusal/reason",
+                "promise_refusal/dropped", "promise_refusal/added"):
+        assert st["mutations"].get(fam, (0, 0))[1] > 0, fam
+
+
+def test_a_reply_that_may_settle_a_debt_is_told_no_gate(tmp_path):
+    """A held body greets one who owes it and holds the goods: the answers that may settle the debt now (declare's
+    `settle`) are told no "Nothing changes hands in this talk.", none is reported, and the sentence added to each
+    is caught."""
+    st, cover, did = _played(tmp_path, 7, 25, 15, 2, 6, 6, "follow", 18)
+    assert did["said"] == 6
+    assert cover["feel/gate_settle"] > 0
+    c, n = st["mutations"]["feel/gate_settle_added"]
+    assert c == n == cover["feel/gate_settle"]
 
 
 def test_decide_at_none_only_applies_to_decide_prompts():
