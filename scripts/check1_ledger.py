@@ -329,6 +329,7 @@ RULES = {
 # engine's own instructions (how to answer, a schema: no fact of the world in them), or "unread" for a fact neither
 # tool reads (the audit lists them as scope). A census shape no entry owns is `unknown/<where>`: a line this engine
 # did not say, and the place a later engine's line shows first, until a rule (or "say") and an entry here take it.
+_PAID_ITEM = r"9 (?:X\+?|wood|hoes?|axes?|remed(?:y|ies))(?:(?:, | and )9 (?:X\+?|wood|hoes?|axes?|remed(?:y|ies)))*"
 OWNERS = [
     # heads: each section's reader
     ("head", r"# Now \([a-z]+\)$", "now"),
@@ -399,12 +400,11 @@ OWNERS = [
             r"They owe you |N handed you |N offered you |"
             r"Nothing moved from you to N|You do nothing more about it now\.$)",
      "unread"),
-    # sim_typed.gift_said's payment line, and the gate's sentence (G-a, G-b)
     # sim_typed.gift_said's payment line, and the gate's sentence (G-a, G-b); lowercase answer-tail suffixes stay
     # joined across SENTENCE_CUT (same pattern as "That promise stands." above)
-    ("now", r"(?:N (?:has just paid you|paid you) (?:the 9 X\+? they owed you(?: just now)?|"
-            r"9 X\+?(?: just now)?, (?:toward the 9 X\+? they owe you; they still owe you 9 X\+?|"
-            r"the last of the 9 X\+? they owed you))\.|The other 9 X\+? is a gift\.)"
+    ("now", rf"(?:N (?:has just paid you|paid you) (?:the {_PAID_ITEM} they owed you(?: just now)?|"
+            rf"{_PAID_ITEM}(?: just now)?, (?:toward the {_PAID_ITEM} they owe you; they still owe you {_PAID_ITEM}|"
+            rf"the last of the {_PAID_ITEM} they owed you))\.|The other {_PAID_ITEM} is a gift\.)"
             r"(?: says is what you say back to (?:N|them), aloud, in one line\."
             r"| next is what you do after: stay keeps you here talking with them; carry_on ends the talk and you go"
             r" on with your day; leave means you want to get away from them, and you avoid them for a while\."
@@ -1602,12 +1602,15 @@ def make_classes(B):
                 terms = L.ev[cid].data["clauses"][ci]["what"]
                 earlier = list(word.data.get("payments", []))
                 pays, still, extra = left(terms, earlier), {}, 0
-            else:
+            elif d.get("why") == "paid" and d.get("action") in give \
+                    and isinstance(d.get("toward"), list) and len(d["toward"]) == 2:
                 g = give[d["action"]]
                 cid, ci = d["toward"]
                 terms = L.ev[cid].data["clauses"][ci]["what"]
                 earlier = [x for x in L.toward.get((cid, ci), ()) if x < rid]
                 pays, still, extra = {g: d["pays"]}, left(terms, [*earlier, rid]), d[g] - d["pays"]
+            else:
+                return None
             if not pays:
                 return None
             return {"pays": side(pays), "of": side(terms), "still": side(still) if still else "",
@@ -3210,6 +3213,7 @@ def make_classes(B):
             if (self.chk.stakes.get("living") or {}).get("persistence"):
                 sealed = self.chk.days_ago_text(sealed, tick)
             super().run(sealed, agent, kind, tick, idx)
+            self.chk.prompt_now = prompt  # restore full prompt after sealed plants may have overwritten prompt_now
             if self.n % self.every == 0:  # the sealed stride: the prompts its own plants ran on
                 self.modern_plants(prompt, agent, kind, tick, idx)
 
@@ -3957,6 +3961,7 @@ def make_classes(B):
 
             def add(b, s):  # a sentence said right after "You answer X now."
                 return b[:ans.end()] + " " + s + b[ans.end():]
+            pr = ctx.get("prompt") or C.prompt_now
             settle_what = C.settle_want(h)
             settle = bool(settle_what)
             occ = None if settle else C.gate_occasion(h, body)
@@ -3964,16 +3969,16 @@ def make_classes(B):
                 self._plant("feel/gate_unheld_dropped", True, C.tail, h, "answer", body.replace(" " + F, "", 1), ctx)
             elif settle and F not in body and ans:
                 self._plant("feel/gate_settle_added", True, C.tail, h, "answer", add(body, F), ctx)
-            elif not settle and F in body and '"says":"..."' in C.prompt_now:
+            elif not settle and F in body and '"says":"..."' in pr:
                 self._plant("feel/gate_settle_stray", True, C.tail, h, "answer", body.replace(" " + F, "", 1),
-                            {**ctx, "prompt": C.prompt_now.replace('"says":"..."', '"settle":"no|yes","says":"..."', 1)})
+                            {**ctx, "prompt": pr.replace('"says":"..."', '"settle":"no|yes","says":"..."', 1)})
             if settle:
                 new = self._bump_num(settle_what)
                 old_mean = f'"settle":"yes" hands over the {settle_what} you owe them right now;'
-                if new and old_mean in C.prompt_now:
+                if new and old_mean in pr:
                     new_mean = f'"settle":"yes" hands over the {new} you owe them right now;'
                     self._plant("feel/gate_settle_what", True, C.tail, h, "answer", body,
-                                {**ctx, "prompt": C.prompt_now.replace(old_mean, new_mean, 1)})
+                                {**ctx, "prompt": pr.replace(old_mean, new_mean, 1)})
             if not settle and L.unified and occ is None:
                 before = C.gate_before(h, ctx)
                 m, lines = C.gate_lines(h, body, ctx)
@@ -4020,6 +4025,14 @@ def make_classes(B):
                 if real_other is not None:
                     self._plant("typed_paid/other_payer", True, C.tail, h, "answer",
                                 body.replace(got, got.replace(m.group("x"), L.names[real_other], 1), 1), ctx)
+            if not C.rx.paid.search(body):
+                mg = re.search(rf"(?:^|(?<= ))(?P<x>{C.NM}) handed you (?P<n>\d+) (?P<g>food|coin) just now\.", body)
+                if mg:
+                    n, g = int(mg.group("n")), mg.group("g")
+                    fake_paid = (f"{mg.group('x')} paid you {n} {g} just now, toward the {n + 1} {g} they owe you; "
+                                 f"they still owe you 1 {g}.")
+                    self._plant("typed_paid/plain_gift", True, C.tail, h, "answer",
+                                body[:mg.start("x")] + fake_paid + body[mg.end():], ctx)
             # a refusal
             off = C.answer_occasion(h)[0].get("offer")
             r = C.rx.refusal.search(body)

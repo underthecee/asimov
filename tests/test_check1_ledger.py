@@ -155,7 +155,7 @@ def test_the_census_owns_engine_157s_lines_and_nothing_new():
     for s in ("N has just paid you the 9 X they owed you.", "N paid you the 9 X they owed you just now.",
               "N paid you 9 X just now, toward the 9 X they owe you; they still owe you 9 X.",
               "N has just paid you 9 X, the last of the 9 X they owed you.", "The other 9 X is a gift.",
-              "The other 9 X+ is a gift."):
+              "The other 9 X+ is a gift.", "N has just paid you the 9 hoe they owed you."):
         assert own("now", s) == "typed_paid", s
     # G-c: every sentence of the notes said where the engine couldn't hold what a line asked, and the refusal of a
     # promise for each reason the engine has words for (contracts.py:747), read from the engine's own words
@@ -581,6 +581,7 @@ def test_a_played_core_v2_worlds_plain_talk_is_told_its_gate(tmp_path):
     assert did == {"said": 12, "step": "done"}
     assert st["mutations"]["feel/gate"] == [12, 12]
     assert st["mutations"]["feel/gate_unified_dropped"] == [12, 12]
+    assert st["mutations"]["feel/gate_settle_stray"][1] > 0
     assert cover["feel/gate"] == 12 and cover["feel/gate_unified"] >= 12
 
 
@@ -612,6 +613,7 @@ def test_a_reply_that_may_settle_a_debt_is_told_no_gate(tmp_path):
     st, cover, did = _played(tmp_path, 7, 25, 15, 2, 6, 6, "follow", 18)
     assert did["said"] == 6
     assert cover["feel/gate_settle"] > 0
+    assert st["mutations"]["feel/gate_settle_what"][1] > 0
     c, n = st["mutations"]["feel/gate_settle_added"]
     assert c == n == cover["feel/gate_settle"]
 
@@ -746,6 +748,21 @@ def test_typed_paid_rejects_stale_and_other_payer_payments():
     wrong = f'{ns} said to you: "Good morning!". You answer {ns} now. {no} paid you 1 coin just now, toward the 2 coin they owe you; they still owe you 1 coin.'
     chk2.typed_paid(h, wrong, ctx)
     assert chk2.count.get(("typed_paid", "who"), 0) == 1, dict(chk2.count)
+
+    # Non-debt receipts (plain gift "gave" without `toward`, and "offer") return None from paid_said without KeyError.
+    s_gift = add(45, "said", sp, {"with": h, "text": "Here, take 1 coin."})
+    mh_gift = add(45, "mind_hands", h, {"read": {"hands": "coin", "count": "1", "owed": "no"}}, [s_gift])
+    add(45, "receipt", sp, {"action": "give_coin", "to": h, "coin": 1, "ok": True, "why": "gave"}, [mh_gift])
+    offer_rid = add(46, "receipt", sp, {"action": "offer", "to": h, "ok": True, "why": "offered"})
+    idx_gift = len(evs)
+    chk3 = Modern(Modern.Log(evs, evs[0], None))
+    chk3.live = sim
+    assert chk3.paid_said(offer_rid) is None
+    chk3.request_now = (h, "answer", {"occasion": {"why": "spoken", "who": sp}}, [s_gift])
+    gift_as_paid = (f'{ns} said to you: "Here, take 1 coin.". You answer {ns} now. '
+                    f'{ns} paid you 1 coin just now, toward the 2 coin they owe you; they still owe you 1 coin.')
+    chk3.typed_paid(h, gift_as_paid, {"agent": h, "kind": "answer", "tick": 45, "idx": idx_gift})
+    assert chk3.count.get(("typed_paid", "no_payment"), 0) == 1, dict(chk3.count)
 
 
 def test_settle_exemption_reads_declare_not_prompt(tmp_path):
