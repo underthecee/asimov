@@ -238,13 +238,7 @@ func open() -> void:
 	if convo != null and convo.visible:
 		convo.close()
 	if "e_items" in ctl:
-		ctl.e_items = []
-	if "e_head" in ctl:
-		ctl.e_head = ""
-	if "e_sofar" in ctl:
-		ctl.e_sofar = ""
-	if "deal" in ctl:
-		ctl.deal = {}
+		ctl.e_items = []  # the panels' E list (--panels 1); the clean view has none
 	if "hover" in ctl:
 		ctl.hover = {}
 	var was := visible
@@ -354,13 +348,6 @@ static func food_sell_of(v: Dictionary) -> Dictionary:
 	if price < 0 and _num(v.get("food_price")) > 0:
 		price = _num(v.get("food_price")) - 1
 	return {"have": have, "keep": keep, "surplus": surplus, "price": price}
-
-
-static func market_surplus_nudge(v: Dictionary) -> String:
-	## What the E list leads with at the market while you hold food to spare, "Sell your spare food (5)": it opens this
-	## page, and never sells by itself. "" when there would be no food row (food_sell_of).
-	var f := food_sell_of(v)
-	return ("Sell your spare food (%d)" % int(f["surplus"])) if not f.is_empty() else ""
 
 
 static func food_texts(f: Dictionary) -> Dictionary:

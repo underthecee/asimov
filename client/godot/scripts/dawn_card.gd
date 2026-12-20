@@ -365,7 +365,7 @@ func close_now() -> void:
 
 
 func is_open() -> bool:
-	## Up, or fading out: the deck stays hidden while it is (ctl_inhabitant._sync_deck_visibility).
+	## Up, or fading out.
 	return _state in ["open", "fading"]
 
 

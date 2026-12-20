@@ -76,65 +76,58 @@ jobs:
           for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8776) 2>/dev/null && break; sleep 0.2; done
           python scripts/s16b.py op ws://127.0.0.1:8776/ "" step --until 60
           godot --headless --path client/godot --script res://tests/test_gives_live.gd -- --url ws://127.0.0.1:8776/ --inhabit 29 --panels 1
-      - name: The clean view's rules, whom a typed line is for, what the chat and E show (no server)
+      - name: The clean view's rules, whom a typed line is for and what the chat shows; no ask keys and no list (no server)
         run: godot --headless --path client/godot --script res://tests/test_game.gd
       - name: A web build's arguments from the page's address, and why a live connection ended, in words (no server)
         run: godot --headless --path client/godot --script res://tests/test_web_args.gd
-      - name: The clean view's arrival card, when it shows and what it says (no server)
+      - name: The arrival card's words, which the clean view no longer draws (no server)
         run: godot --headless --path client/godot --script res://tests/test_onboard_card.gd
-      - name: The arrival card and story thread follow the welcome's backlog chunk by chunk, H keeps it away, one listener (no server)
-        run: godot --headless --path client/godot --script res://tests/test_arrival_backlog.gd -- --url ws://127.0.0.1:9/ --inhabit 0 --brief 1
-      - name: The real client's first minutes by hand, intro, first click, deck under the stall, a drop before catch-up, the work row (no server)
+      - name: The welcome's backlog feeds the promises chunk by chunk with nothing popping up, H no key, one listener (no server)
+        run: godot --headless --path client/godot --script res://tests/test_arrival_backlog.gd -- --url ws://127.0.0.1:9/ --inhabit 0
+      - name: The real client's first minutes by hand, intro, no deck, card or list, a click on a villager, a thing, the stall, the board and work, a drop before catch-up (no server)
         run: godot --headless --path client/godot --script res://tests/test_main_probe.gd -- --url ws://127.0.0.1:9/ --inhabit 0 --intro 1
       - name: The clean view's screens and the goods' words, each on its own rules (lanes 4 and 5A; no server)
         run: |
           for t in art click_nav convo goods_ui intro_vignette journal pockets session_arc sfx task_deck village_map almanac dawn_card notice_board chronicle; do
             godot --headless --path client/godot --script "res://tests/test_$t.gd"
           done
-      - name: Story thread, living-world cues, words-only ledger cues, and make-work-real UI (lanes 9, 10A, P2; no server)
+      - name: Story thread's rules, living-world cues, ledger cues, and make-work-real UI (lanes 9, 10A, P2; no server)
         run: |
           godot --headless --path client/godot --script res://tests/test_story_thread.gd
           godot --headless --path client/godot --script res://tests/test_living_world.gd
           godot --headless --path client/godot --script res://tests/test_ledger_cue.gd
           godot --headless --path client/godot --script res://tests/test_work_ui.gd
-      - name: In the real client's clean view, a plain line goes to the nearest villager and a name directs it (a --sandbox world; the deal is made now, hand to hand)
+      - name: Engine 157 in the real client, its frames by hand, the plot, the stall, the board and the bed each done by a click (C-EI; no server)
+        run: godot --headless --path client/godot --script res://tests/test_e157_integration.gd -- --url ws://127.0.0.1:9/ --inhabit 0
+      - name: In the real client's clean view, a plain line goes to the nearest villager and a name directs it; a click on a villager opens the type-only stage, and E, Y, N and H do nothing (a --sandbox world)
         run: |
           python -m asiimov.live --out "$RUNNER_TEMP/game" --agents 100 --seed 17 --sandbox --paused --port 8777 &
           for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8777) 2>/dev/null && break; sleep 0.2; done
           python scripts/s16b.py op ws://127.0.0.1:8777/ "" step --until 60
           godot --headless --path client/godot --script res://tests/test_game_live.gd -- --url ws://127.0.0.1:8777/ --inhabit 29
-      - name: ... and in a world that holds no promises (--sandbox's flags until 2026-12-08), where the deal asks no time
+      - name: ... and in a world that holds no promises (--sandbox's flags until 2026-12-08)
         run: |
           python -m asiimov.live --out "$RUNNER_TEMP/game-now" --agents 100 --seed 17 --things --hold --typed --consent private --relay --relay-voice --paused --port 8780 &
           for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8780) 2>/dev/null && break; sleep 0.2; done
           python scripts/s16b.py op ws://127.0.0.1:8780/ "" step --until 60
           godot --headless --path client/godot --script res://tests/test_game_live.gd -- --url ws://127.0.0.1:8780/ --inhabit 29
-      - name: In a --sandbox world, which holds promises, a deal picked on the E list promises its coin by dusk (the engine's offer act, later)
-        run: |
-          python -m asiimov.live --out "$RUNNER_TEMP/game-later" --agents 100 --seed 17 --sandbox --paused --port 8778 &
-          for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8778) 2>/dev/null && break; sleep 0.2; done
-          python scripts/s16b.py op ws://127.0.0.1:8778/ "" step --until 60
-          godot --headless --path client/godot --script res://tests/test_game_live.gd -- --url ws://127.0.0.1:8778/ --inhabit 29 --later 1
-      - name: The clean view of a fresh --sandbox world, the E list open on a loan's time step (the loan, paid back later)
-        run: |
-          pip install pillow
-          python -m asiimov.live --out "$RUNNER_TEMP/sandbox-loan" --agents 100 --seed 17 --sandbox --paused --port 8779 &
-          for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8779) 2>/dev/null && break; sleep 0.2; done
-          python scripts/s16b.py op ws://127.0.0.1:8779/ "" step --until 60
-          xvfb-run -a -s "-screen 0 1600x900x24" godot --path client/godot -- --url ws://127.0.0.1:8779/ --inhabit 29 --deal loan --screenshot "$RUNNER_TEMP/sandbox-loan.png"
-          python client/godot/tests/check_frame.py "$RUNNER_TEMP/sandbox-loan.png" --clean --deal
       - name: Rest until morning in the real client, at home past midnight in a world held until the hello (P2-A; its rules first, no server)
         run: |
           python -m asiimov.live --out "$RUNNER_TEMP/rest" --agents 25 --core-v2 --tps 1 --rest-tps 8 --hold-until-inhabit --port 8781 &
           for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8781) 2>/dev/null && break; sleep 0.2; done
           godot --headless --path client/godot --script res://tests/test_rest.gd -- --url ws://127.0.0.1:8781/ --inhabit 3
-      - name: The player walks with the keys; the engine holds the tile and the E list is the server's offer (walk-1)
+      - name: Engine 157 on the real engine, by clicks on what the map draws, a plot worked, food sold at the stall, a coin to the chest at the board (C-EI; held until the hello)
+        run: |
+          python -m asiimov.live --out "$RUNNER_TEMP/e157" --agents 25 --core-v2 --civic --start-tick 50 --tps 3 --hold-until-inhabit --port 8782 &
+          for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8782) 2>/dev/null && break; sleep 0.2; done
+          godot --headless --path client/godot --script res://tests/test_e157_live.gd -- --url ws://127.0.0.1:8782/ --inhabit 15 --e157
+      - name: The player walks with the keys; the engine holds the tile and the panels' E list is the server's offer (walk-1)
         run: |
           python -m asiimov.live --out "$RUNNER_TEMP/walk" --agents 25 --paused --port 8772 &
           for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8772) 2>/dev/null && break; sleep 0.2; done
           python scripts/s16b.py op ws://127.0.0.1:8772/ "" step --until 60
           godot --headless --path client/godot --script res://tests/test_walk.gd -- ws://127.0.0.1:8772/ 3
-      - name: Things lie on their tiles; the E list takes, puts down and uses them as the server offers (things-1)
+      - name: Things lie on their tiles; the panels' E list takes, puts down and uses them as the server offers (things-1)
         run: |
           python -m asiimov.live --out "$RUNNER_TEMP/things" --agents 25 --things --paused --port 8773 &
           for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8773) 2>/dev/null && break; sleep 0.2; done
@@ -160,12 +153,9 @@ jobs:
           python scripts/s16b.py op ws://127.0.0.1:8769/ "" step --until 60
           xvfb-run -a -s "-screen 0 1600x900x24" godot --path client/godot -- --url ws://127.0.0.1:8769/ --inhabit 29 --panels 1 --screenshot "$RUNNER_TEMP/frame.png"
           python client/godot/tests/check_frame.py "$RUNNER_TEMP/frame.png"
-          # the default launch is the clean view: the map is the whole frame, with its status line and no panels
+          # the default launch is the clean view: the map is the whole frame, with its status line, no panels and no list
           xvfb-run -a -s "-screen 0 1600x900x24" godot --path client/godot -- --url ws://127.0.0.1:8769/ --inhabit 29 --screenshot "$RUNNER_TEMP/clean.png"
           python client/godot/tests/check_frame.py "$RUNNER_TEMP/clean.png" --clean
-          # ... and with a deal's terms open on the E list (--deal 1 shows the list, and sends nothing)
-          xvfb-run -a -s "-screen 0 1600x900x24" godot --path client/godot -- --url ws://127.0.0.1:8769/ --inhabit 29 --deal 1 --screenshot "$RUNNER_TEMP/deal.png"
-          python client/godot/tests/check_frame.py "$RUNNER_TEMP/deal.png" --clean --deal
       - name: The AI playtest harness sees the client and types into it (plan/ai-playtest.md)
         run: |
           pip install python-xlib pillow

@@ -1,7 +1,8 @@
 # Headless, no server:  godot --headless --path client/godot --script res://tests/test_pockets.gd
 # The pockets strip (pockets_bar.gd; Lane 4 slice C): it keeps to the foot of the screen, right of the keys' plate,
-# and out of the lower right where the E list opens (check_frame.py --clean), at any window size; what you carry
-# is a chip a kind; and none of its buttons takes the keys.
+# and out of the lower right (check_frame.py --clean keeps it clear), at any window size; what you carry is a chip a
+# kind; none of its buttons takes the keys; and a click on a carried thing puts it down or uses it, never hands it to
+# anyone and never opens a list (2026-12-19).
 # Lane 7 slice B: the strip's sick and need badges, and the goods stall's page (stall_ui.gd): which of the market's
 # stalls is the goods stall, its rows only at the market, where the page sits, its keys, its crates of wares.
 extends SceneTree
@@ -27,13 +28,19 @@ class FakeCtl extends RefCounted:
 	var pending := {}
 	var calls := []
 	var e_items := []
-	var e_head := ""
-	var e_sofar := ""
-	var deal := {}
 	var hover := {}
+	var names := {4: "Ari Kaor"}
+	var chosen := []   # what a pockets chip's press sent: [action, target, label, thing]
+	var notes := []
 
 	func _choose_good(action: String, good: String, _label: String) -> void:
 		calls.append([action, good])
+
+	func _choose(action: String, target: int, _place: String, label: String, thing: int = -1, _good := "") -> void:
+		chosen.append([action, target, label, thing])
+
+	func _chat_note(text: String, _colour := Color.WHITE) -> void:
+		notes.append(text)
 
 
 static func key(code: int, shift := false) -> InputEventKey:
@@ -42,6 +49,13 @@ static func key(code: int, shift := false) -> InputEventKey:
 	ev.pressed = true
 	ev.shift_pressed = shift
 	return ev
+
+
+static func _has_static(script: Script, name: String) -> bool:
+	for m in script.get_script_method_list():
+		if str(m.get("name", "")) == name:
+			return true
+	return false
 
 
 func check(ok: bool, what: String) -> void:
@@ -140,15 +154,11 @@ func _slice_b() -> void:
 	page.open()
 	check(not page.is_open(), "the page opened away from the market")
 	ctl.client.view = at_market
-	ctl.e_items = [{"label": "Buy food at the stall", "action": "use", "thing": 9}]
-	ctl.e_head = "Deal with Ari"
-	ctl.e_sofar = "Give 1 coin"
-	ctl.deal = {"shape": "buy"}
+	ctl.e_items = [{"label": "Buy food at the stall", "action": "use", "thing": 9}]  # the panels' list, were it open
 	ctl.hover = {"kind": "goods_stall", "label": "Click to trade · Goods stall"}
 	page.open()
 	check(page.is_open() and page.rows.size() == 3, "the page at the market: %d rows" % page.rows.size())
-	check(ctl.e_items.is_empty() and ctl.deal.is_empty() and ctl.e_head == "" and ctl.e_sofar == "" and ctl.hover.is_empty(),
-			"opening the stall page left an E list, deal or hover behind")
+	check(ctl.e_items.is_empty() and ctl.hover.is_empty(), "opening the stall page left an E list or hover behind")
 	var chips: Array = page.find_children("*", "BaseButton", true, false)
 	check(chips.all(func(b): return b.focus_mode == Control.FOCUS_NONE), "a stall chip takes the keys")
 	check(chips.size() == 7, "the page's chips (two a row and the close): %d" % chips.size())
@@ -283,6 +293,30 @@ func _wear() -> void:
 	bar.free()
 
 
+func _pocket_click() -> void:
+	## A press on the chip of a thing in your hands, on the strip in the tree: the engine's own `drop` (or `use`),
+	## never a hand-over to whom stands beside you, and never a list.
+	var pb = Pockets.new()
+	pb.build()
+	root.add_child(pb)
+	await process_frame
+	var pc := FakeCtl.new()
+	pc.client.view = {"tick": 50, "food": 1, "coin": 2, "carried": [{"id": 30, "kind": "flower"}],
+			"offer": {"drop": [30], "hand": [4]}, "present": [{"id": 4, "pos": [1, 1]}]}
+	pb.ctl = pc
+	pb._process(0.0)
+	var flower: Array = pb.find_children("*", "BaseButton", true, false)
+	check(flower.size() == 1, "the flower in hand has no chip: %d" % flower.size())
+	if flower.size() == 1:
+		flower[0].emit_signal("pressed")
+		check(pc.chosen == [["drop", -1, "Put down the flower", 30]], "a click on the flower in hand: %s" % [pc.chosen])
+		pc.client.view["offer"] = {"hand": [4]}
+		flower[0].emit_signal("pressed")
+		check(pc.chosen.size() == 1 and pc.notes == ["Nothing to do with that here."], "a flower only handed: %s %s" % [pc.chosen, pc.notes])
+		check(pc.chosen.all(func(c): return str(c[0]) != "hand") and pc.e_items.is_empty(), "a pockets click handed or listed")
+	pb.free()
+
+
 func _init() -> void:
 	for view in [Vector2(1280, 800), Vector2(1024, 640), Vector2(1600, 900), Vector2(800, 600), Vector2(2560, 1440), Vector2(640, 480)]:
 		for want in [120.0, 380.0, 900.0]:
@@ -290,11 +324,16 @@ func _init() -> void:
 				var r := Pockets.layout_rect(view, want, left)
 				var w: float = view.x
 				var h: float = view.y
-				var deal_free := Rect2(Vector2(w - 330, h - 290), Vector2(316, 230))  # check_frame.py's lower right
+				var corner_free := Rect2(Vector2(w - 330, h - 290), Vector2(316, 230))  # check_frame.py's lower right
 				check(r.position.y >= h - 52 and r.end.y <= h, "%s: the strip leaves the foot: %s" % [view, r])
 				check(r.size.y >= 40 and r.size.y <= 44, "%s: the strip's height %s" % [view, r.size.y])
-				check(r.position.x >= 180 and r.position.x >= left, "%s (left %s): the strip starts at %s" % [view, left, r.position.x])
-				check(not r.intersects(deal_free), "%s: the strip enters the E list's corner: %s" % [view, r])
+				# never left of `left`, but on a narrow screen, where it slides over the keys' plate's tail only so far as
+				# its want needs to stay whole (never left of LEFT_MIN)
+				var slid: bool = w < Pockets.NARROW and r.position.x < left and r.size.x >= minf(want, w - 10.0 - 180.0)
+				check(r.position.x >= 180 and (r.position.x >= left or slid), "%s (left %s): the strip starts at %s" % [view, left, r.position.x])
+				if w < Pockets.NARROW and want <= w - 10.0 - 180.0:  # a want that fits past LEFT_MIN is whole there
+					check(r.size.x >= want and r.end.x <= w - 10.0, "%s (left %s): a narrow screen cut the strip: %s" % [view, left, r])
+				check(not r.intersects(corner_free), "%s: the strip enters the lower right corner: %s" % [view, r])
 				check(not r.intersects(Rect2(Vector2(20, h - 46), Vector2(140, 30))), "%s: the strip covers the keys' plate" % view)
 				if 180.0 + want + 14.0 <= w and left <= 180.0:
 					check(r.end.x <= w - 14.0, "%s: the strip runs off the screen: %s" % [view, r])
@@ -319,16 +358,21 @@ func _init() -> void:
 	check(not bar.visible, "the strip shows before there is a view")
 	bar.free()
 
-	# words-only switch: suppresses pockets hand-over to a conversation partner
-	check(Pockets.can_hand(false, true, 4, {"hand": [4]}), "pockets can_hand off when buttons enabled")
-	check(not Pockets.can_hand(true, true, 4, {"hand": [4]}), "pockets can_hand stayed on under words-only")
-	check(not Pockets.can_hand(false, false, 4, {"hand": [4]}), "pockets can_hand without open convo")
+	# a click on a carried thing: put down where the server offers it, else used, else nothing; never handed over
+	# (a hand-over is said in words), whoever is beside you or in a conversation
+	check(Pockets.pocket_act({"drop": [30], "use": [30], "hand": [4]}, 30) == "drop", "a carried flower isn't put down")
+	check(Pockets.pocket_act({"use": [40.0], "hand": [4]}, 40) == "use", "a usable thing isn't used (JSON's floats)")
+	check(Pockets.pocket_act({"hand": [4], "take": [30]}, 30) == "", "a thing only handed or taken did something")
+	check(Pockets.pocket_act({}, 30) == "" and Pockets.pocket_act(null, 30) == "", "no offer did something")
+	check(not _has_static(Pockets, "can_hand"), "pockets_bar can still hand a thing to someone")
 
 	_slice_b()
 	await _wear()
+	await _pocket_click()
 
 	if bad.is_empty():
-		print("pockets: ok (at the foot, right of the keys, clear of the E list's corner at every size; a chip a kind; no chip takes the keys;"
+		print("pockets: ok (at the foot, right of the keys, clear of the lower right corner at every size; a chip a kind; no chip takes the keys;"
+				+ " a click puts a thing down or uses it, never hands it;"
 				+ " sick and need badges; the goods stall's page, its spot, its keys, its receipt's foot and its crates; wear under the first pip)")
 	else:
 		for b in bad:

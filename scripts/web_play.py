@@ -171,6 +171,7 @@ REGISTRY = "worlds.json"
 EVICTED_KEEP_S = 30 * 24 * 3600   # an evicted world's row is kept this long, so a returning cookie can be told
 SNAPSHOTS_KEPT = 2                # a parked world's newest snapshots: resume needs the newest valid one, the second
                                   # covers a torn write
+LOG_TAIL_MAX = 16 << 20           # how far back from a parked log's end last_log_tick looks for its last whole line
 WORLD_SESSIONS_MAX = 200          # the session ids a registry row lists, newest last
 NEXT_HOPS = 8                     # a cookie's world, followed through the new worlds it led to (a stale one's `next`)
 
@@ -800,7 +801,9 @@ def park_dir(run_dir: str, keep: int = SNAPSHOTS_KEPT) -> tuple[int | None, int]
     """--resumable: a stopped world's snapshots cut to the newest `keep` (persist's resume reads only the newest valid
     one; the one before covers a torn write), then its tick and its size in bytes. The tick is its newest snapshot's:
     the stop's close takes one, unless an act was taken ahead of its tick (a leave's release), when the reopen re-runs
-    from the one before; that is the same day (one is taken at each day's start)."""
+    from the one before; that is the same day (one is taken at each day's start). So the log's last tick
+    (last_log_tick) can be past this one, where that reopen picks up, or short of it after a close that took one (a
+    snapshot is of the tick about to run): the registry's `tick` is this one, its `log_tick` that."""
     d = os.path.join(run_dir, "snapshots")
     try:
         names = sorted(n for n in os.listdir(d) if re.fullmatch(r"[0-9]{8}\.json", n))
@@ -812,6 +815,42 @@ def park_dir(run_dir: str, keep: int = SNAPSHOTS_KEPT) -> tuple[int | None, int]
         except OSError:
             pass
     return (int(names[-1][:8]) if names else None), dir_bytes(run_dir)
+
+
+def last_log_tick(run_dir: str) -> int | None:
+    """The tick of a run's last whole event line (a torn tail, cut off mid-write, is skipped, as persist's resume
+    drops it), or None when there is none, the log can't be read or its last line is no event with a tick. Read from
+    the end, a block at a time, so a long log costs about its last line (and never more than LOG_TAIL_MAX)."""
+    try:
+        with open(os.path.join(run_dir, "events.jsonl"), "rb") as f:
+            pos, buf = f.seek(0, os.SEEK_END), b""
+            while pos > 0 and len(buf) < LOG_TAIL_MAX:
+                step = min(CHUNK, pos)
+                pos -= step
+                f.seek(pos)
+                buf = f.read(step) + buf
+                lines = buf[:buf.rfind(b"\n") + 1].split(b"\n")[:-1]  # whole lines only
+                for i in range(len(lines) - 1, -1, -1):
+                    if i == 0 and pos > 0:
+                        break  # it may begin before what has been read: read on
+                    if lines[i].strip():
+                        e = json.loads(lines[i])
+                        tick = e.get("tick") if isinstance(e, dict) else None
+                        return tick if safe_tick(tick) else None
+    except (OSError, ValueError, RecursionError):
+        return None
+    return None
+
+
+def park_words(log_tick, snap_tick, snaps_read: bool = True) -> str:
+    """Where a parked world stands, for the gateway's log: its log's last tick, then its newest snapshot's (where a
+    reopen starts re-running; see park_dir), each said only when known. `snaps_read`: False when park_dir failed, so
+    a missing snapshot tick is unknown rather than no snapshot."""
+    snap = (f"snapshot {snap_tick}" if safe_tick(snap_tick) else "no snapshot" if snaps_read
+            else "snapshot unknown")
+    if safe_tick(log_tick):
+        return f"at tick {log_tick} ({snap})"
+    return f"at {snap} (log tick unknown)" if safe_tick(snap_tick) else f"at an unknown tick ({snap})"
 
 
 def world_lock(path: str):
@@ -951,9 +990,12 @@ class Visitors:
                     continue
                 try:
                     tick, size = park_dir(self._world_dir(wid))
+                    log_tick = last_log_tick(self._world_dir(wid))
                 finally:
                     lock.close()
-                row.update(state="parked", tick=tick, bytes=size)
+                row.update(state="parked", tick=tick, log_tick=log_tick, bytes=size)
+                log(f"world {wid}: left open by a gateway that is gone; parked {park_words(log_tick, tick)}, "
+                    f"{size} bytes")
             if row.get("state") == "parked":
                 self._check_parked(wid, row)
         for wid in self._evictions():
@@ -1056,23 +1098,26 @@ class Visitors:
         now = utc_now()
         self.registry[wid] = {"dir": os.path.relpath(self._world_dir(wid), self.worlds_dir), "key": self.key,
                               "engine": self.engine, "agent": agent, "agent_name": w.agent_name, "created_at": now,
-                              "last_seen_at": now, "tick": None, "bytes": 0, "state": "open", "sessions": []}
+                              "last_seen_at": now, "tick": None, "log_tick": None, "bytes": 0, "state": "open",
+                              "sessions": []}
         w.wid, w.dir = wid, self._world_dir(wid)
         self.open_worlds[wid] = w
         self._save_registry()
         return None
 
     async def _park(self, w: World):
-        """--resumable, after the stop: the world parked (its newest snapshots kept, its tick, size and this session
-        recorded) and its lock let go; a world that never got its copy is forgotten. Then eviction."""
+        """--resumable, after the stop: the world parked (its newest snapshots kept, its tick, its log's last tick, its
+        size and this session recorded) and its lock let go; a world that never got its copy is forgotten. Then
+        eviction."""
         wid, row = w.wid, self.registry.get(w.wid)
         made = os.path.exists(os.path.join(w.dir, "events.jsonl"))
-        tick = size = None
+        tick = size = log_tick = None
         if made:
             try:
                 tick, size = await asyncio.to_thread(park_dir, w.dir)
             except OSError as e:
                 log(f"world {wid}: not parked cleanly ({type(e).__name__}: {e})")
+            log_tick = await asyncio.to_thread(last_log_tick, w.dir)
         if w.lock is not None:
             w.lock.close()  # its asiimov.live has exited (stop() waits), so this lets the lock go
             w.lock = None
@@ -1084,11 +1129,14 @@ class Visitors:
             else:
                 state = "stale" if (w.resumed and w.end_reason == "start_failed") else "parked"
                 row.update(state=state, last_seen_at=utc_now(), sessions=(row.get("sessions") or [])[
-                    -(WORLD_SESSIONS_MAX - 1):] + [w.sid], **({"tick": tick, "bytes": size} if size is not None else {}))
+                    -(WORLD_SESSIONS_MAX - 1):] + [w.sid],
+                    **({"tick": tick, "log_tick": log_tick, "bytes": size} if size is not None else {}))
+                where = f"{park_words(log_tick, tick, size is not None)}, " + (
+                    f"{size} bytes" if size is not None else "size unknown")
                 if state == "stale":
-                    log(f"world {wid}: resumed start failed; archived as stale at tick {tick} ({size} bytes)")
+                    log(f"world {wid}: resumed start failed; archived as stale {where}")
                 else:
-                    log(f"world {wid}: parked at tick {tick} ({size} bytes)")
+                    log(f"world {wid}: parked {where}")
             try:
                 self._save_registry()
             except OSError as e:

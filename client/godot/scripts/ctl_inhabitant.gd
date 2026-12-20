@@ -2,6 +2,9 @@
 # - the clean view (the default, joon 2026-12-07): the map fills the screen around your body, a line typed is
 #   said to whoever stands nearest (or whoever it names), and the chat shows what was said. Its rules are
 #   game_rules.gd; the panels below are built and kept hidden, so every line they would show is still followed.
+#   Talk is typed and the world is clicked (2026-12-19): no buttons, lists or key prompts over it. A click walks you
+#   to someone (their conversation opens with its line ready to type), to work (it starts), to a thing (you pick it
+#   up or use it), to the goods stall or the notice board (its page opens), or to the ground.
 # - the panels (--panels 1): what the server sent that villager, in words and buttons: the feed, the plan, who is
 #   here, what can be done, the Talk box, the Trade panel. The AI playtest harness and the older tests read these.
 # The rules of each piece are their own files (inhabit_ui.gd, plan_queue.gd, talk_box.gd, walk_keys.gd,
@@ -17,7 +20,6 @@ const Offer := preload("res://scripts/offer_box.gd")
 const Promises := preload("res://scripts/promise_list.gd")
 const Game := preload("res://scripts/game_rules.gd")
 const Look := preload("res://scripts/game_look.gd")
-const Card := preload("res://scripts/onboard_card.gd")
 const Sfx := preload("res://scripts/sfx.gd")
 const ConvoStage := preload("res://scripts/convo_stage.gd")
 const Journal := preload("res://scripts/journal_ui.gd")
@@ -27,11 +29,10 @@ const Arc := preload("res://scripts/session_arc.gd")
 const ClickNav := preload("res://scripts/click_nav.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
 const StallUI := preload("res://scripts/stall_ui.gd")
-const StoryThread := preload("res://scripts/story_thread.gd")
 const LedgerCue := preload("res://scripts/ledger_cue.gd")
 const WorkUI := preload("res://scripts/work_ui.gd")
 const IntroVignette := preload("res://scripts/intro_vignette.gd")
-const TaskDeck := preload("res://scripts/task_deck.gd")
+const TaskDeck := preload("res://scripts/task_deck.gd")  # its snapshot fills the opening vignette; the deck is never shown
 const Almanac := preload("res://scripts/almanac.gd")
 const DawnCard := preload("res://scripts/dawn_card.gd")
 const NoticeBoard := preload("res://scripts/notice_board.gd")
@@ -69,14 +70,8 @@ var _walk_start := Vector2i.ZERO  # tile where the current key-press started (fo
 var _walk_dir := Vector2i.ZERO    # last direction held during the current walk
 var _walk_stop = null             # target Vector2i while smoothly easing to rest after key release
 var walk_place = ""          # the place the engine last said you walked into (null: the open), for the log line
-var reach := -1              # the villager within reach of E, by where they are drawn
-var e_items := []            # the E list while it is open: [{label, action, target}]
-var e_head := ""             # the clean view: the list's heading while a deal's terms are being picked ("" otherwise)
-var e_sofar := ""            # ... and, over it, what is picked already
-var deal := {}               # ... and the deal so far: {to, shape, due, a, b} (game_rules.deal_menu)
-var deal_tick := -1          # ... and the view tick its pick on the list was made for: the list follows the clock
-var deal_once := false       # --deal 1 (dev, screenshots): open the deal list once on whoever would hear you
-var deal_loan := false       # --deal loan: ... on a loan's time step, where "later" shows (a world with promises)
+var reach := -1              # the panels: the villager within reach of E, by where they are drawn
+var e_items := []            # the panels' E list while it is open: [{label, action, target}] (the clean view has none)
 var halts := {}              # villager id -> the tick they walk on: those who stopped for you (a `halt` event)
 var got_past := false        # an act of yours went through since your last one that failed: its "could not" is old news
 var row_order := []          # hold-2: the people rows of "What you can do" and the Things buttons, in an order that doesn't jump
@@ -120,18 +115,9 @@ var glide := Vector2.ZERO    # clean view: where your body is drawn when the key
 var glide_set := false
 var floaters := []           # clean view: what you just got or gave, rising off your body: {text, good, born}
 var goods_at := {}           # clean view: "food" / "coin" -> [when its count last changed, in seconds, +1 or -1]
-var brief_on := false        # clean view: the arrival card (onboard_card.gd) is shown in this launch at all
-var brief_open := false      # ... it is on the screen now (H shows or hides it; walking, talking or E puts it away)
-var brief_at := -99.0        # ... when it last opened or closed, in seconds, for its ease
-var brief_lines := []        # ... its lines [text, colour, bold], from the last view
-var brief_cues := []         # ... and the keys under it
-var brief_ver := 0           # ... bumped whenever brief_lines rebuilds (for map_view paragraph cache)
-var brief_shown := false     # ... it has opened once this session (on its own once the backlog is in, or by H)
-var brief_dismissed := false # ... the player put it away with H: nothing opens it again on its own this session
 var _fed := {}               # event id -> true: the events _feed has taken in this session (a backlog chunk or a
                              # tick never feeds one twice)
 var _welcome_n := 0          # welcomes so far on this controller: a catch-up timer from an earlier one does nothing
-var _shown_listener := -1    # the listener last drawn into the arrival card / story thread
 # Lane 4 slice C, the clean view only (none of these exist with --panels 1): the sounds, the conversation stage, the
 # journal, the village map, the pockets strip, the session's beginning and end, and click-to-walk
 var sfx = null
@@ -151,27 +137,21 @@ var has_goods_stall := false
 var hover := {}              # {kind, id, label, pos}: what is under the pointer and what a click there would do
 var stall_once := false
 var convo_once := false     # --convo 1 (dev, screenshots): open the conversation stage once on the nearest hearer
-var words_only := false     # --words-only 1: hide person-directed action buttons (stage chips, E person items, pockets hand-over)
 var _stall_walk := -99       # the view tick a click's walk reached the goods stall: its page opens with the market's view
+var _board_walk := -99       # ... reached the notice board: its page opens with the plaza's view (its civic reading)
 var _source_walk := {}       # {"id": sid, "tick": tick} when a click's walk reached a source before the confirming view landed
 var emotes := {}             # id -> an emote over their head for a moment (map_view._draw_emotes)
-# Lane 9 slice C: who spoke to you first, so Enter turns to them; whom you have talked with; and the story thread's
-# now (story_thread.gd fills it; {} until then)
+# Lane 9 slice C: who spoke to you first, so Enter turns to them
 const UNPROMPTED_S := 12.0   # Enter opens on whoever addressed you unprompted, for this long after
 var unprompted_by := -1      # the villager who last spoke to you without your line waiting on them, or -1
 var unprompted_at := -99.0   # ... when, in seconds
-var thread_now := {}
-var talked_to := {}          # id -> true: you said a line to them, or they answered you (today: a new day starts it anew)
-var _talked_day := -1        # the village day talked_to is for
 const REPLY_WAIT_S := 25.0   # a line of yours waits this long on its answer at most (a slow mind takes 3 to 16 s)
 var awaiting_reply := {}     # id -> when your line to them went, in seconds, until they answer, it is lost, or they go
 var ledger_cue := {}         # P2: quiet plate-less ledger confirmation {text, tone, born}
-var orient_at := -99.0       # first-minute orientation pulse: set once on arrival / arrival card close
 var npc_pairs := {}          # speaker_id -> {with: listener_id, at: wall_s} for overheard NPC-to-NPC facing
 var journal_unread := false  # subtle pip on J keycap when a new promise/breach/settle lands while journal is closed
 var intro = null
 var intro_on := false
-var deck = null
 var _last_work_pct := -1
 var _last_work_src := -1
 var _wanted_sounds: Array = []  # P0-4b: the sounds a batch asked for this frame; the loudest by Sfx.RANK plays
@@ -181,16 +161,16 @@ var _step_tile := Vector2i(1 << 30, 0)
 # Aorangi Wave B (03-client-ux-spec.md §2): what the client keeps across a session's days, read off what it was sent.
 # The optional E156 fields (welcome.world.year and .tithe; view.chest or .civic, .tithe, .standing) are read only
 # where they are sent: an E155 world shows none of it, and nothing is guessed in their place.
-var dawn = null              # the dawn card (dawn_card.gd), in the deck's slot
+var dawn = null              # the dawn card (dawn_card.gd), at the top right
 var board = null             # the notice board's page at the plaza (notice_board.gd), in the stall page's slot
-var tasks_by_day := {}       # village day -> the titles of the deck's tasks completed that day (the dawn card, the chronicle)
+var tasks_by_day := {}       # village day -> titles of tasks completed that day (the dawn card, the chronicle); none
+                             # while the task deck isn't shown
 var purse := {}              # view tick -> view.coin, from every view this session (the chronicle's purse readings)
 var chest_read := {}         # the chest's last reading at the plaza, {chest, tick}: the Journal says it elsewhere
 var signs_seen := []         # view.standing's signs as each first came into view (the chronicle's households' signs)
 var _sign_ids := {}          # ... by event id
 var _dawn_prices := {}       # the stall's prices at the last dawn (or the first view that had them): what a card says moved
 var _intro_held := false     # the vignette's populate waited on the menu or the recap: it comes as the menu goes
-var _market_nudged := false  # Engine 157 (C-EI): E led with "Sell your spare food (N)" this market visit (once a visit)
 
 
 func setup(args: Dictionary) -> void:
@@ -211,12 +191,8 @@ func setup(args: Dictionary) -> void:
 		ui[k].visible = false
 	say_once = str(args.get("say", ""))
 	trade_once = args.has("trade")
-	deal_once = args.has("deal")
-	deal_loan = str(args.get("deal", "")) == "loan"
 	stall_once = args.has("stall")
 	convo_once = args.has("convo")
-	words_only = str(args.get("words-only", "0")).to_lower() in ["1", "true", "yes"]
-	brief_on = Card.enabled(args, OS.has_feature("web"), game)
 	var intro_args := IntroVignette.flags(OS.get_cmdline_user_args())
 	intro_args.merge(IntroVignette.flags(args), true)
 	intro_on = IntroVignette.enabled(intro_args, OS.has_feature("web"), game)
@@ -234,11 +210,10 @@ func _build_slice_c(args: Dictionary) -> void:
 	var layer: CanvasLayer = ui["layer"]
 	convo = ConvoStage.new()
 	convo.ctl = self
-	convo.starter_provider = _starters_for
 	convo.build()
 	layer.add_child(convo)
 	layer.move_child(convo, ui["chat"].get_index())  # under the chat line, which moves into its foot
-	ui["talk_line"].gui_input.connect(_talk_line_key)  # its starters' keys while the line is empty
+	ui["talk_line"].gui_input.connect(_talk_line_key)  # an arrow on the empty line gives your feet the keys back
 	pockets = Pockets.new()
 	pockets.ctl = self
 	pockets.build()
@@ -272,32 +247,24 @@ func _build_slice_c(args: Dictionary) -> void:
 	arc.build()
 	arc.menu_closed.connect(_on_menu_closed)
 	layer.add_child(arc)
-	deck = TaskDeck.new()
-	deck.build()
-	deck.visible = false
-	deck.task_completed.connect(_on_task_completed)
-	deck.focus_requested.connect(_on_task_focus)
-	layer.add_child(deck)
-	# Aorangi Wave B: the dawn card in the deck's slot (the deck hides while it is up), under the journal, the map and
-	# the menu; the notice board's page in the stall page's slot, likewise
+	# Aorangi Wave B: the dawn card at the top right, under the journal, the map and the menu; the notice board's page
+	# in the stall page's slot, likewise
 	dawn = DawnCard.new()
 	dawn.sfx = sfx
 	dawn.build()
-	dawn.opened.connect(func(_day): _sync_deck_visibility())
-	dawn.closed.connect(func(_day, _why): _sync_deck_visibility())
 	layer.add_child(dawn)
 	layer.move_child(dawn, journal.get_index())
 	board = NoticeBoard.new()
 	board.sfx = sfx
 	# Wave E C-EI: the board and the conversation stage are one at a time (convo_stage.open puts the board away,
-	# _read_board the stage), so the board's keys 1 to 4 never take the stage's starters 1 to 3
+	# _read_board the stage), so the board's keys 1 to 4 give as its chips do, and never reach a line being typed
 	board.digit_keys = true
 	board.build()
 	board.give.connect(_give_chest)  # Engine 157: a give chip or its key, sent here (the board sends nothing)
 	layer.add_child(board)
 	layer.move_child(board, stall.get_index() + 1)
-	for s in [board.opened, board.closed, stall.visibility_changed]:  # hold/wake dawn before updating deck visibility
-		s.connect(_sync_right_column)
+	for s in [board.opened, board.closed, stall.visibility_changed]:  # a page over its slot holds the dawn card
+		s.connect(_sync_dawn_hold)
 	client.sent.connect(_on_sent)
 	intro = IntroVignette.new()
 	intro.build()
@@ -306,6 +273,7 @@ func _build_slice_c(args: Dictionary) -> void:
 	client.failed.connect(func(_r):
 		awaiting_reply.clear()
 		_stall_walk = -99
+		_board_walk = -99
 		_source_walk = {}
 		if _welcome_n > 0:
 			intro_on = false  # P0-2: a drop is no arrival, so no late welcome fills the vignette over the recap (a
@@ -316,8 +284,7 @@ func _build_slice_c(args: Dictionary) -> void:
 			dawn.close_now()
 		if board != null:
 			board.close()
-		arc.show_recap(true)
-		_sync_deck_visibility())
+		arc.show_recap(true))
 	var map = get_parent().get("map") if get_parent() != null else null
 	if map != null:  # a meeting near in time, somewhere else: a chevron at the screen's edge toward it
 		map.overlays.append(func(ci):
@@ -381,9 +348,6 @@ func process(delta: float) -> void:
 			if unprompted_by >= 0 and Time.get_ticks_msec() / 1000.0 - unprompted_at >= UNPROMPTED_S:
 				unprompted_by = -1  # they spoke to you a while ago: Enter is the nearest's again
 			_aim()
-			_sync_listener_ui()
-			_deck_dodge()
-			_sync_deck_visibility()
 			_chat_draw()
 			_emotes_age()
 		return
@@ -771,8 +735,6 @@ func _chat_show() -> void:
 
 
 func _chat_focus() -> void:
-	if brief_open:
-		_brief_set(false)
 	chat_open = true
 	ui["chat_row"].visible = true
 	ui["talk_line"].grab_focus()
@@ -808,25 +770,6 @@ func _chat_draw() -> void:
 		ui["chat_to"].add_theme_color_override("font_color", Look.YOU if str(aim_now.get("how", "")) != "" or pending.has("say_to") else Look.BAD)
 
 
-func brief_toggle() -> void:
-	## H or ?: the arrival card again, or away. Put away by H, nothing brings it back on its own (a late backlog
-	## chunk, the catch-up, a tick): only H again.
-	if brief_open:
-		brief_dismissed = true
-	_brief_set(not brief_open)
-
-
-func _brief_set(open: bool) -> void:
-	if open:
-		brief_shown = true
-	if brief_open != open:
-		brief_open = open
-		brief_at = Time.get_ticks_msec() / 1000.0
-		if not open and orient_at < 0.0:
-			orient_at = brief_at  # first time the arrival card closes: pulse the thread's compass briefly
-		_sync_deck_visibility()
-
-
 func pin_place(place_id: String, who_name: String) -> void:
 	## Journal People tab: show where this body last saw `who_name` on the village map (body's own memory only).
 	if place_id == "" or vmap == null:
@@ -847,56 +790,9 @@ static func prune_awaiting(awaiting: Dictionary, now: float, hearers: Array, max
 	return out
 
 
-func _starters_for(them: int, them_name: String, sub: Dictionary, asks: Array, offer: Dictionary, view: Dictionary, me_id: int) -> Array:
-	return StoryThread.starters(thread_now, them, them_name, sub, asks, offer, view, me_id,
-			words_only, typed_answers(), typed_hands())
-
-
-func _update_thread(fresh: bool = false) -> void:
-	## Lane 9: the player's one live morning thread from authoritative engine views and events.
-	if not game or client == null or client.me.is_empty() or client.view.is_empty():
-		thread_now = {}
-		return
-	var day := int(client.view.get("tick", 0)) / maxi(1, client.ticks_per_day())
-	if day != _talked_day:
-		if _talked_day >= 0:
-			talked_to = {}  # a new morning: whom you talked with yesterday doesn't skip today's greeting
-		_talked_day = day
-	var who := listener()
-	_shown_listener = who
-	thread_now = StoryThread.active_thread(client.me, client.view, client.seen_events, names,
-			client.ticks_per_day(), talked_to, {} if fresh else thread_now, who)
-
-
-func _brief_build() -> void:
-	## The arrival card's lines from the view now: shown or not, they follow the clock, so H brings back what is true.
-	## Its hello and its Enter cue name whom Enter would talk to now (listener), as the story thread's does.
-	if not brief_on or client == null or client.view.is_empty():
-		return
-	var family: Array = client.welcome.get("world", {}).get("family", [])
-	var who := listener()
-	_shown_listener = who
-	brief_lines = Card.lines(client.me, family, client.view, client.seen_events, names, client.ticks_per_day(), who)
-	brief_cues = Card.cues(client.view, str(names.get(who, "")), words_only, typed_answers() or typed_hands())
-	brief_ver += 1
-
-
-func _sync_listener_ui() -> void:
-	## Keep the arrival card, Enter cue and story thread on the same listener as Enter itself.
-	if not game or client == null or client.view.is_empty():
-		return
-	var cur := listener()
-	if cur == _shown_listener:
-		return
-	_update_thread()
-	if brief_on:
-		_brief_build()
-
-
 func listener() -> int:
-	## Whom Enter talks to now: the one rule the Enter key, the arrival card's hello and the story thread's "Say hello
-	## to" share (enter_target: whoever just spoke to you unprompted while they can hear you, else the nearest who
-	## can), from the nearest worked out afresh, never last frame's. -1: nobody can hear you.
+	## Whom Enter talks to now (enter_target: whoever just spoke to you unprompted while they can hear you, else the
+	## nearest who can), from the nearest worked out afresh, never last frame's. -1: nobody can hear you.
 	if client == null or client.view.is_empty():
 		return -1
 	_near_refresh()
@@ -940,17 +836,11 @@ func _aim() -> void:
 	near_passer = Game.nearest(by, me, near_passer)
 	by.merge(spots)
 	aim_now = Game.aim(text, hear, pass_by, names, int(client.me.get("id", -1)), near_to, near_passer, by, me)
-	if not deal.is_empty() and not e_items.is_empty() and e_head != "" and int(client.view["tick"]) != deal_tick:
-		_deal_show()  # a new tick while a deal's terms are open: what can be picked, and the times, follow the clock
 	if convo_once and convo != null and near_to >= 0:
 		convo_once = false
-		convo.open(near_to, false)
-	if deal_once and Offer.can(client.view, near_to):
-		deal_once = false
-		deal = {"to": near_to, "shape": "loan"} if deal_loan else {"to": near_to, "shape": "buy", "due": 0, "a": 2}  # shown, not sent
-		_deal_show()
+		convo.open(near_to)
 	talk_to = int(aim_now["to"])
-	reach = near_to  # whom E's list is about
+	reach = near_to
 
 
 func _glide(delta: float) -> void:
@@ -1004,44 +894,21 @@ func _send_line(t: int, text: String) -> void:
 			"tick": int(client.view["tick"]), "say_to": t}
 	asked[t] = Words.reads_like_ask(text)
 	last_said[t] = text
-	talked_to[t] = true
 	awaiting_reply[t] = Time.get_ticks_msec() / 1000.0
 	if unprompted_by == t:
 		unprompted_by = -1
-	_update_thread()
 	if convo != null and convo.is_open() and int(convo.target_id) != t:
 		convo.open(t, false)  # a line that named someone else: the stage turns to them
 	if convo != null:
 		convo.note_sent(t, text, int(client.view["tick"]))  # on the stage at once, before its tick comes back
 
 
-func say_to_target(t: int, text: String) -> bool:
-	## Lane 9 slice C: a line to `t` that wasn't typed (a starter on the stage), said as Enter says a typed one, the
-	## chat line left as it is. False, with the chat saying why, when it can't go now.
-	text = text.strip_edges()
-	if t < 0 or text == "" or client.view.is_empty():
-		return false
-	if client.view.get("asleep", false):
-		_chat_note("You are asleep.", Look.BAD)
-		return false
-	if not pending.is_empty():
-		_chat_note("Not said yet: your last line is still on its way.", Look.BAD)
-		return false
-	if not hearers().has(t):
-		_chat_note("%s can't hear you from here." % str(names.get(t, "They")), Look.BAD)
-		return false
-	if game and ui["talk_line"].has_focus():
-		ui["talk_line"].release_focus()
-	_send_line(t, text)
-	return true
-
-
 func _talk_line_key(ev: InputEvent) -> void:
-	## The chat line has the keys: plain text (including digits) always types into it; while empty on the stage, an
-	## arrow gives your feet the keys back (the stage closes and you walk).
+	## The chat line has the keys: plain text (digits too) always types into it; while empty on the stage, an arrow
+	## gives your feet the keys back (the stage closes and you walk).
 	if convo == null or not convo.is_open() or not (ev is InputEventKey) or not ev.pressed or str(ui["talk_line"].text) != "":
 		return
-	if ev.keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT] and not ev.echo and e_items.is_empty():
+	if ev.keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT] and not ev.echo:
 		ui["talk_line"].accept_event()
 		if ui["talk_line"].has_focus():
 			ui["talk_line"].release_focus()
@@ -1090,28 +957,17 @@ func _learn_names(v: Dictionary) -> void:
 
 
 func _on_inhabit_welcome(m: Dictionary) -> void:
-	# a welcome starts the session over (a second one on this controller too): its backlog is fed anew, and the
-	# arrival card may open once again
+	# a welcome starts the session over (a second one on this controller too): its backlog is fed anew
 	_welcome_n += 1
 	_caught_up = false
-	brief_open = false
-	brief_at = -99.0
-	brief_lines = []
-	brief_cues = []
-	brief_shown = false
-	brief_dismissed = intro_on
 	_last_work_pct = -1
 	_last_work_src = -1
 	_fed = {}
 	promises = {}
 	promises_at = 0
 	promises_soon = {}
-	thread_now = {}
-	talked_to = {}
-	_talked_day = -1
 	unprompted_by = -1
 	unprompted_at = -99.0
-	_shown_listener = -1
 	near_to = -1
 	halts = {}
 	leaving = {}
@@ -1125,10 +981,6 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	doing = {}
 	armed = {}
 	e_items = []
-	e_head = ""
-	e_sofar = ""
-	deal = {}
-	deal_tick = -1
 	ledger_cue = {}
 	journal_unread = false
 	floaters = []
@@ -1139,7 +991,6 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	emotes = {}
 	_emote_until = {}
 	npc_pairs = {}
-	orient_at = -99.0
 	chat_lines.clear()
 	chat_at = -99.0
 	if ui.has("chat_log"):
@@ -1169,17 +1020,12 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	_learn_names(m["view"])
 	walk_place = m["view"].get("place")
 	_refresh_inhabit()
-	_update_thread(true)
 	if convo != null:
 		convo.reset()
 	# the backlog follows the welcome in chunks (_on_events catches up on the first); with none, this does
 	get_tree().create_timer(1.0).timeout.connect(_catch_up_for.bind(_welcome_n))
 	if game and ui.has("talk_line"):
 		ui["talk_line"].placeholder_text = talk_placeholder(typed_answers(), typed_hands())
-	if brief_on:
-		_brief_build()  # it opens with the backlog in (_brief_first): the promises and asks are in what follows
-	elif orient_at < 0.0:
-		orient_at = Time.get_ticks_msec() / 1000.0
 	if arc != null:
 		arc.reset(int(m["view"].get("tick", 0)))
 		arc.take_view(m["view"], int(m["world"]["me"]["id"]))
@@ -1201,9 +1047,8 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 			pockets._key = ""
 		_take_prices(m["view"])
 		arc.arrive(str(m["world"]["me"]["name"]))
-	if deck != null:
-		deck.reset()
 	_stall_walk = -99
+	_board_walk = -99
 	_source_walk = {}
 	tasks_by_day = {}
 	purse = {}
@@ -1212,7 +1057,6 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	_sign_ids = {}
 	_dawn_prices = {}
 	_intro_held = false
-	_market_nudged = false
 	if board != null:
 		board.close()
 		board.forget()  # another body or session: no reading of the board is this one's yet (the dawn card's "read yesterday")
@@ -1229,7 +1073,7 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	var wmap = get_parent().get("map") if get_parent() != null else null
 	if wmap != null and wmap.has_method("reset_fx"):
 		wmap.reset_fx()
-	_sync_deck_and_intro([])
+	_sync_intro()
 
 
 func _catch_up_for(n: int) -> void:
@@ -1245,15 +1089,13 @@ func _catch_up() -> void:
 	_feed(_unfed(_today(client.seen_events)))
 	if game:
 		_refresh_promises(false)
-	_update_thread(true)
-	_brief_first()
-	_sync_deck_and_intro([])
+	_sync_intro()
 
 
 func _on_events(_evs: Array) -> void:
 	## A chunk of the welcome's backlog (an "events" frame), however late it comes (a paused world sends no tick to
 	## carry it): the first catches up on today's; each later one feeds what of today's it brings that was not fed,
-	## and the story thread and the arrival card follow it then, open or not, not on the next tick.
+	## and the opening vignette follows it then, not on the next tick.
 	if client.view.is_empty():
 		return
 	if not _caught_up:
@@ -1262,9 +1104,7 @@ func _on_events(_evs: Array) -> void:
 	_feed(_unfed(_today(client.seen_events)))
 	if game:
 		_refresh_promises(false)
-	_update_thread(true)
-	_brief_first()
-	_sync_deck_and_intro([])
+	_sync_intro()
 
 
 func _today(evs: Array) -> Array:
@@ -1284,17 +1124,6 @@ func _unfed(evs: Array) -> Array:
 			_fed[int(id)] = true
 		out.append(e)
 	return out
-
-
-func _brief_first() -> void:
-	## The arrival card, built from the view and every event the welcome's backlog has carried so far (a promise
-	## made before the player arrived names this body, so it is there), and opened once a session unless the
-	## player put it away with H; open already, it is rebuilt in place as each chunk lands.
-	if not brief_on:
-		return
-	_brief_build()
-	if not brief_shown and not brief_dismissed:
-		_brief_set(true)
 
 
 func _feed(evs: Array) -> void:
@@ -1716,13 +1545,9 @@ func _spoken_to(who: int) -> void:
 	var on_them: bool = convo != null and convo.is_open() and int(convo.target_id) == who
 	var awaited := int(pending.get("say_to", -1)) == who or awaiting_reply.has(who)
 	awaiting_reply.erase(who)  # they answered
-	if talked_to.has(who) or on_them or awaited:
-		talked_to[who] = true
-		_update_thread()
 	if not on_them and not awaited:
 		unprompted_by = who
 		unprompted_at = Time.get_ticks_msec() / 1000.0
-		_sync_listener_ui()
 
 
 func _bubble(who: int, text: String, to_me: bool, delay: float) -> void:
@@ -1790,10 +1615,8 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 	_refresh_inhabit()
 	if game:
 		_progress_view(v)  # with the promises' book followed to this tick, for the dawn card's "Due today"
-	_update_thread(first_tick)
-	_brief_first()  # the first tick may beat the catch-up timer: it has the backlog too
 	_check_work_fx(v)
-	_sync_deck_and_intro(evs)
+	_sync_intro()
 
 
 func _on_early(m: Dictionary) -> void:
@@ -1815,12 +1638,9 @@ func _on_early(m: Dictionary) -> void:
 	_answers(m["events"])
 	_plan_run()
 	_refresh_inhabit()
-	_update_thread()
-	if brief_on:
-		_brief_build()
 	if m.has("view"):
 		_check_work_fx(m["view"])
-	_sync_deck_and_intro(m["events"])
+	_sync_intro()
 
 
 func on_ack(m: Dictionary) -> void:
@@ -2019,7 +1839,6 @@ func _say() -> void:
 		convo.note_sent(t, text, int(client.view["tick"]))
 	chip.select(0)  # one ask per line: the next line just talks unless a chip is picked again
 	last_said[t] = text
-	talked_to[t] = true
 	awaiting_reply[t] = Time.get_ticks_msec() / 1000.0
 	box.text = ""
 	box.select_all_on_focus = false
@@ -2090,12 +1909,8 @@ func _choose(action: String, target: int, place: String, label: String, thing: i
 		armed = {"action": action, "target": target, "thing": thing, "at": Time.get_ticks_msec()}
 		var price := int(client.view.get("food_price", 0))
 		var short: String = (Words.short_for(action, price) if Words.SHORT.has(action) else label) if thing < 0 else label
-		if game:
-			_chat_note(Words.confirm_line(action, short, str(names.get(target, "them")), price,
-					"Press E and pick it again to give it."), Look.WARM)
-		else:
-			_append(ui["feed"], "[color=#f0c060]%s[/color]\n" % Words.confirm_line(action, short,
-					str(names.get(target, "them")), price))
+		_append(ui["feed"], "[color=#f0c060]%s[/color]\n" % Words.confirm_line(action, short,  # the panels (the clean
+				str(names.get(target, "them")), price))  # view gives in words, and never arms a give)
 		_refresh_inhabit()
 		return
 	if planning:  # a thing is acted on now
@@ -2272,13 +2087,16 @@ func _walk_keys(delta: float) -> void:
 		if dir != Vector2i.ZERO:
 			nav.cancel()
 			_stall_walk = -99
+			_board_walk = -99
 			_source_walk = {}
 			if convo.visible:
 				convo.close()
-		elif nav.active() and not typing() and not v.get("asleep", true) and not client.paused and not _overlay_open():
+		elif nav.active() and not v.get("asleep", true) and not client.paused and not _overlay_open():
+			# (typing or not: a click on someone in earshot opens their line with the keys while you walk up to them)
 			var here := Keys.tile(walk_pos if walking else engine)
 			nav.follow(_spots(hearers() + v.get("seen", []).map(func(p): return int(p["id"]))))
-			var got: Dictionary = nav.arrived(here, hearers(), v.get("things", []), v.has("stall"))
+			var got: Dictionary = nav.arrived(here, hearers(), v.get("things", []), v.has("stall"),
+					not NoticeBoard.civic_of(v).is_empty())
 			if got.is_empty():
 				dir = nav.step_dir(here)
 			else:
@@ -2292,8 +2110,6 @@ func _walk_keys(delta: float) -> void:
 	var tiles_s := Keys.walk_speed(per_tick, client.tps, stride, game, Game.WALK_TILES_S)
 	var bounds: Array = client.welcome["verbs"]["act"]["to"]
 	if dir != Vector2i.ZERO:
-		if brief_open:
-			_brief_set(false)
 		_walk_stop = null
 		if not walking:
 			walking = true
@@ -2350,6 +2166,7 @@ func _walk_lines(evs: Array) -> void:
 			if nav != null:
 				nav.cancel()  # a click's walk stops where the engine stopped it
 			_stall_walk = -99
+			_board_walk = -99
 			_source_walk = {}
 			_walk_stop = null
 			walking = false  # asleep, or bedtime: the engine has the body
@@ -2382,150 +2199,24 @@ func rest_line() -> String:
 
 
 func _e_key() -> void:
-	## E: what can be done here, with whoever stands nearest and at this place, picked with 1 to 9.
-	if brief_open:
-		_brief_set(false)
-	e_head = ""
-	e_sofar = ""
-	deal = {}
+	## The panels' E (--panels 1): what can be done here, with whoever stands nearest, picked with 1 to 9. The clean
+	## view has no list: talk is typed, and the world is clicked.
 	if not e_items.is_empty():
 		e_items = []
-		return
-	if game:
-		if stall != null and stall.is_open():
-			stall.close()
-		# a deal goes to whoever a typed line would go to now: the nearest in earshot, or the one your line names
-		var to: int = int(aim_now.get("to", -1)) if str(aim_now.get("how", "")) == "say" else near_to
-		e_items = Game.items(client.view, near_to, names, to, roles, goods_tbl, not words_only, source_tbl,
-				client.supports_act_field("for"))
-		var nudge := market_nudge(client.view, goods_tbl, client.supports_act_field("count"), _market_nudged)
-		if nudge != "":  # Engine 157 (C-EI): once a market visit, the food you can spare leads; it opens the stall page
-			_market_nudged = true
-			e_items.push_front({"label": nudge, "action": "stall", "target": -1, "nudge": true})
-			e_items = e_items.slice(0, 9)
-		if not NoticeBoard.civic_of(client.view).is_empty():  # Aorangi Wave B (03 §2.2): the chest's reading, at the plaza
-			e_items = Game.with_board(e_items)
-		if not client.resting and Game.rest_ok(client.view, client.me, client.rest_offer, client.ticks_per_day()):
-			e_items = Game.with_rest(e_items)  # P2-A: at home by night, where the world offers it; last, out of the way
-		if e_items.is_empty():
-			_chat_note("Nothing to pick up or use here." if words_only else "Nothing to pick up, hand over or use here.")
 		return
 	e_items = Keys.items(client.view, reach, names, hearers().has(reach))
 
 
-static func market_nudge(v: Dictionary, tbl, takes_count: bool, nudged: bool) -> String:
-	## Engine 157 (P1-4, C-EI): what the E list leads with at the market while you hold food to spare
-	## (stall_ui.market_surplus_nudge: "Sell your spare food (5)"), once a visit (`nudged`: it led already). Only where
-	## the server takes sell_food's `count` and the stall page that sells it can open (view.stall, a goods table):
-	## picking it opens that page, and never sells by itself. "" otherwise.
-	if nudged or not takes_count or not v.get("stall") is Dictionary or tbl == null or tbl.is_empty():
-		return ""
-	return StallUI.market_surplus_nudge(v)
-
-
 func _e_pick(i: int) -> void:
+	## A pick on the panels' E list: the Talk box on whom it names, or its act.
 	if i < 0 or i >= e_items.size():
 		return
 	var it: Dictionary = e_items[i]
 	e_items = []
-	if game and (it["action"] == "offer" or it.has("set") or it.has("send")):
-		_deal_pick(it)
-	elif it["action"] == "talk":
+	if it["action"] == "talk":
 		_talk_with(int(it["target"]))
-	elif it["action"] == "stall":
-		stall.open()  # slice B: the goods stall's page
-	elif it["action"] == "notice_board":
-		_read_board()
-	elif it["action"] == "rest_night":
-		client.rest()  # P2-A: the server's status starts it (_on_rest), or its cant_rest says why not
-	elif it["action"] == "work_at":
-		_choose_work_at(int(it.get("source", -1)), str(it.get("label", "Work here")),
-				int(it["for"]) if typeof(it.get("for")) in [TYPE_INT, TYPE_FLOAT] else -1)
 	else:
 		_choose(it["action"], int(it["target"]), "", it["label"], int(it.get("thing", -1)), str(it.get("good", "")))
-
-
-func _deal_pick(it: Dictionary) -> void:
-	## A pick on the way to a deal: the E list's "Offer ... a deal", then one of its terms, then "Offer it".
-	if it.has("send"):
-		_deal_send(it["send"])
-		return
-	if it["action"] == "offer":
-		deal = {"to": int(it["target"])}
-	else:
-		deal.merge(it["set"], true)
-	_deal_show()
-
-
-func _deal_show() -> void:
-	## The E list becomes the deal's next pick; it closes with a line in the chat when the deal can't go on.
-	if stall != null and stall.is_open():
-		stall.close()
-	e_items = []
-	e_head = ""
-	e_sofar = ""
-	if deal.is_empty():
-		return
-	var to := int(deal["to"])
-	var who := str(names.get(to, "them"))
-	if not Offer.can(client.view, to):
-		deal = {}
-		_chat_note("%s isn't close enough to deal with now." % who, Look.BAD)
-		return
-	var held := Promises.held(client.welcome.get("verbs", {}).get("act", {}))
-	deal_tick = int(client.view["tick"])
-	if Game.deal_lapsed(deal, deal_tick, held):  # the dusk picked has come too near: the time is asked again
-		deal.erase("due")
-		_chat_note("That dusk is too near to promise now. Pick the time again.", Look.WARM)
-	var m := Game.deal_menu(deal, client.view, held, who, goods_tbl)
-	if m["items"].is_empty():
-		deal = {}
-		_chat_note(str(m["note"]), Look.BAD)
-		return
-	e_head = str(m["head"])
-	e_sofar = str(m.get("sofar", ""))
-	for x in m["items"]:
-		var item: Dictionary = x.duplicate()
-		item["action"] = "deal"
-		item["target"] = to
-		e_items.append(item)
-
-
-func _deal_back() -> void:
-	## Backspace: one pick back; from the deal's first pick, back to the E list.
-	if deal.is_empty() or e_items.is_empty():
-		return
-	if Game.deal_back(deal):
-		_deal_show()
-	else:
-		e_items = []
-		_e_key()
-
-
-func _deal_send(d: Dictionary) -> void:
-	## "Offer it": the engine's `offer` act, as the Trade panel sends it. The engine checks it, the villager's
-	## nature decides, and what they say comes back in the chat; a refusal comes back with its reason.
-	var to := int(d["to"])
-	var who := str(names.get(to, "them"))
-	if not pending.is_empty():
-		_chat_note("Your last act hasn't landed yet. Offer it again in a moment.")
-		_deal_show()
-		return
-	if not Offer.can(client.view, to):
-		deal = {}
-		_chat_note("%s isn't close enough to deal with now." % who, Look.BAD)
-		return
-	# judged again as it is sent (review of #172): the terms were picked at an earlier tick, and a dusk that has
-	# come too near since goes back to the time's pick and is not sent
-	if not Game.deal_ready(d, client.view, Promises.held(client.welcome.get("verbs", {}).get("act", {})), who, goods_tbl):
-		deal = d.duplicate()
-		_deal_show()
-		return
-	deal = {}
-	var act := Game.deal_act(d)
-	pending = {"id": client.act("offer", to, "", "", "", -1, -1, act[0], act[1], act[2]),
-			"label": Words.action_label("offer", str(names.get(to, "them"))), "tick": int(client.view["tick"])}
-	offer_out[to] = true  # they answer an offer that asks for something or promises
 
 
 func _talk_with(t: int) -> void:
@@ -2542,11 +2233,11 @@ func _talk_with(t: int) -> void:
 
 
 func _game_input(ev: InputEvent) -> void:
-	## The clean view's keys: Enter or T opens the chat line, E lists what can be done here and 1 to 9 pick from
-	## it, Y and N answer whoever asked you for something, the wheel zooms a little. Slice C: M the village map,
-	## J or Tab the journal, Esc puts away what is open (a deal's list, the journal or the map, the conversation,
-	## the arrival card) and else opens the menu; a click on someone walks up to them and talks, on a thing walks to
-	## it, on the ground walks there.
+	## The clean view's keys: Enter or T opens the chat line (on the stage, with whoever can hear you), WASD walks,
+	## the wheel zooms a little. Slice C: M the village map, J or Tab the journal, Esc puts away what is open (the
+	## journal or the map, a page, the conversation) and else opens the menu. Nothing else is a key: an ask is
+	## answered in words, typed (2026-12-19). The mouse does the rest (_click): on someone, walk up to them and talk;
+	## on work, a thing, the goods stall or the notice board, walk there and do what it is for; on the ground, walk.
 	if sfx != null and (ev is InputEventKey or ev is InputEventMouseButton) and ev.pressed:
 		sfx.unlock()
 	if client.resting and Game.rest_key(ev):
@@ -2554,11 +2245,10 @@ func _game_input(ev: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if ev is InputEventKey and ev.pressed and not ev.echo and not (ev.ctrl_pressed or ev.meta_pressed or ev.alt_pressed):
-		var ask := Game.ask_prompt(client.view)
 		var handled := true
-		if board != null and board.is_open() and e_items.is_empty() and not _modal() and not journal.visible and not vmap.visible and board.key(ev):
-			pass  # Aorangi Wave B: the notice board's page puts itself away on E or Esc, before E's list would open
-		elif stall != null and stall.is_open() and e_items.is_empty() and not _modal() and not journal.visible and not vmap.visible and stall.key(ev):
+		if board != null and board.is_open() and not _modal() and not journal.visible and not vmap.visible and board.key(ev):
+			pass  # Aorangi Wave B: the notice board's page has its keys (1 to 4 give, E or Esc puts it away)
+		elif stall != null and stall.is_open() and not _modal() and not journal.visible and not vmap.visible and stall.key(ev):
 			pass  # slice B: the goods stall's page has the keys it uses (1 to 9, Shift with them, E, Esc)
 		elif ev.keycode == KEY_ESCAPE:
 			_escape()
@@ -2581,23 +2271,8 @@ func _game_input(ev: InputEvent) -> void:
 			journal.toggle()
 		elif journal != null and (journal.visible or vmap.visible):
 			handled = false  # the map or the journal is over the world: its keys wait until it is put away
-		elif ev.physical_keycode == KEY_O and deck != null and deck.visible:
-			deck.toggle_collapsed()
 		elif ev.keycode in [KEY_ENTER, KEY_KP_ENTER] or ev.physical_keycode == KEY_T:
-			e_items = []
 			_chat_show()
-		elif ev.physical_keycode == KEY_E:
-			_e_key()
-		elif ev.keycode == KEY_BACKSPACE and not e_items.is_empty() and e_head != "":
-			_deal_back()
-		elif ev.keycode >= KEY_1 and ev.keycode <= KEY_9 and not e_items.is_empty():
-			_e_pick(ev.keycode - KEY_1)
-		elif convo != null and convo.starter_key(ev, str(ui["talk_line"].text)):
-			pass  # Lane 9 slice C: 1 to 3 say a starter on the stage (an E list's picks come first)
-		elif brief_on and (ev.physical_keycode == KEY_H or ev.unicode == 63):  # H or ?: the arrival card again, or away
-			brief_toggle()
-		elif not ask.is_empty() and ev.physical_keycode in [KEY_Y, KEY_N]:
-			_answer_ask(ev.physical_keycode == KEY_Y)
 		else:
 			handled = false
 		if handled:
@@ -2611,7 +2286,8 @@ func _game_input(ev: InputEvent) -> void:
 			var things: Array = client.view.get("things", [])
 			var srcs: Array = client.view.get("sources", [])
 			var work_ids: Array = WorkUI.work_at_ids(client.view)
-			var p := ClickNav.pick(ev.position, map.frame, int(client.me["id"]), hearers(), things, map.frame.get("goods_stall", Rect2()), srcs)
+			var p := ClickNav.pick(ev.position, map.frame, int(client.me["id"]), hearers(), things, map.frame.get("goods_stall", Rect2()), srcs,
+					map.frame.get("notice_board", Rect2()))
 			hover_id = int(p["id"]) if str(p["kind"]) in ["person", "self"] else -1
 			hover = {"kind": str(p["kind"]), "id": int(p["id"]), "pos": ev.position,
 					"label": ClickNav.hover_label(p, names, hearers(), hailable(), things, srcs, source_tbl, work_ids)}
@@ -2622,8 +2298,6 @@ func _game_input(ev: InputEvent) -> void:
 			zoom = clampf(zoom * (1.1 if ev.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.1), Game.ZOOM[0], Game.ZOOM[1])
 		elif ev.button_index == MOUSE_BUTTON_LEFT:
 			get_viewport().gui_release_focus()  # a click on the map gives the keys back to your feet
-			if brief_open:
-				_brief_set(false)
 			if nav != null and not _modal():
 				_click(ev.position)
 		get_viewport().set_input_as_handled()
@@ -2640,36 +2314,20 @@ func _overlay_open() -> bool:
 			or (intro != null and intro.is_open())
 
 
-func _sync_deck_and_intro(recent_evs: Array = []) -> void:
+func _sync_intro() -> void:
+	## The opening vignette, filled once the backlog is in (task_deck.make_snap: what the body holds and owes, its
+	## household, the hour) while it is still to open or open; never over the menu, the recap, the journal or the map.
 	if not game or client == null or client.me.is_empty() or client.view.is_empty():
 		return
 	var me_id := int(client.me.get("id", -1))
-	if me_id < 0:
+	if me_id < 0 or not _caught_up or intro == null or not intro_on or (intro._ever and not intro.is_open()):
 		return
-	var snap := TaskDeck.make_snap(client.me, client.view, client.seen_events, names,
-			client.ticks_per_day(), client.welcome.get("world", {}).get("family", []))
-	if _caught_up and deck != null:
-		deck.update_from_snap(snap, me_id, recent_evs)
-		deck.set_stakes(stakes_text())
-	if _caught_up and intro != null and intro_on and (not intro._ever or intro.is_open()):
-		if _modal() or (journal != null and journal.visible) or (vmap != null and vmap.visible):
-			_intro_held = true  # P0-2: never over the menu, recap, journal, or map; opens once they close
-		else:
-			_intro_held = false
-			intro.populate(snap, me_id)
-	_sync_deck_visibility()
-
-
-func _sync_deck_visibility() -> void:
-	if deck == null:
+	if _modal() or (journal != null and journal.visible) or (vmap != null and vmap.visible):
+		_intro_held = true  # P0-2: it opens once they close (_on_menu_closed, or the map's or journal's going)
 		return
-	deck.visible = game and _caught_up and client != null and not client.view.is_empty() \
-			and not brief_open and not _overlay_open() \
-			and not (stall != null and stall.is_open()) \
-			and not (board != null and board.is_open()) \
-			and (intro == null or not intro.is_open()) \
-			and (dawn == null or not dawn.is_open()) \
-			and not _e_list_over_deck()
+	_intro_held = false
+	intro.populate(TaskDeck.make_snap(client.me, client.view, client.seen_events, names, client.ticks_per_day(),
+			client.welcome.get("world", {}).get("family", [])), me_id)
 
 
 func _on_menu_closed() -> void:
@@ -2678,7 +2336,7 @@ func _on_menu_closed() -> void:
 	## ("Step out") has the recap up first, and the vignette waits on that instead.
 	if _intro_held:
 		_intro_held = false
-		_sync_deck_and_intro.call_deferred([])
+		_sync_intro.call_deferred()
 
 
 func _on_sent(what: String) -> void:
@@ -2741,21 +2399,6 @@ func tithe_text() -> String:
 	return Almanac.tithe_line(int(v["coin"]), str(client.me.get("role", "")), cfg, tick, pd)
 
 
-func stakes_text() -> String:
-	## The deck's stakes line (03 §2.5): from two days before winter until harvest day, the village's custom for the
-	## coming harvest (almanac.coming_order, custom_line) and the food you hold. "" with no year (E155), in winter,
-	## further from it, and for a child or an elder (no order).
-	var v: Dictionary = client.view
-	var year := _year()
-	if year.is_empty() or v.is_empty() or not typeof(v.get("food")) in [TYPE_INT, TYPE_FLOAT]:
-		return ""
-	var co := Almanac.coming_order(int(client.me.get("id", -1)), _family(), year,
-			Almanac.day_index(int(v.get("tick", 0)), client.ticks_per_day()), str(client.me.get("role", "")))
-	if co.is_empty() or int(co["to_winter"]) > 2:
-		return ""
-	return Almanac.custom_line(int(co["order"]), int(v["food"]), int(co["to_winter"]))
-
-
 func my_tithes() -> int:
 	## Your tithes this year, the client's own sum of your `tithe` events (notice_board.tithes_this_year).
 	return NoticeBoard.tithes_this_year(client.seen_events, int(client.me.get("id", -1)), int(client.view.get("tick", 0)),
@@ -2774,8 +2417,9 @@ func _progress_view(v: Dictionary) -> void:
 	var civic := NoticeBoard.civic_of(v)
 	if not civic.is_empty():
 		chest_read = NoticeBoard.reading_of(civic, tick)  # {chest, tick} as ever; Engine 157's granary, float, last_day too
-	if str(v.get("place", "")) != "market":
-		_market_nudged = false  # Engine 157 (C-EI): the next market visit leads with its spare food again
+		if tick - _board_walk <= 3 and board != null and not board.is_open():
+			_board_walk = -99
+			_read_board(v)  # a click's walk reached the board before the plaza's view did: its page opens with it
 	var st = v.get("standing")
 	if st is Dictionary and st.get("signs") is Array:
 		for s in st["signs"]:
@@ -2793,15 +2437,10 @@ func _progress_view(v: Dictionary) -> void:
 			_dawn_prices = (v["prices"] as Dictionary).duplicate()
 
 
-func _sync_right_column() -> void:
-	_sync_dawn_hold()
-	_sync_deck_visibility()
-
-
 func _sync_dawn_hold(v = null) -> void:
-	## The dawn card waits, unseen, while an ask banner is up (03 §2.5) or a page sits in the right-hand column over
-	## its slot (the goods stall's, the notice board's), and comes back with the time it had left when they go
-	## (dawn_card.set_ask_up). `v`: the view being taken, else the client's.
+	## The dawn card waits, unseen, while an ask waits on your answer (03 §2.5: the moment is the ask's, answered in
+	## words) or a page sits in the right-hand column over its slot (the goods stall's, the notice board's), and comes
+	## back with the time it had left when they go (dawn_card.set_ask_up). `v`: the view being taken, else the client's.
 	if dawn == null or client == null:
 		return
 	var view: Dictionary = v if v is Dictionary else client.view
@@ -2846,19 +2485,18 @@ func chronicle_now() -> Dictionary:
 			client.ticks_per_day(), tasks_by_day, ctx)
 
 
-func _read_board() -> void:
-	## The E list's "Read the notice board": its page in the stall page's slot, with your tithes this year. Wave E
-	## C-EI: one page at a time on the right, the conversation stage put away too (convo_stage.open puts the board
-	## away in turn), so the board's keys 1 to 4 never meet the stage's starters; the view goes along for its tick
-	## (last_read) and Engine 157's give chips.
+func _read_board(v = null) -> void:
+	## A click on the notice board at the plaza: its page in the stall page's slot, with your tithes this year. Wave E
+	## C-EI: one page at a time, the conversation stage put away too (convo_stage.open puts the board away in turn);
+	## the view (`v`, else the client's) goes along for its tick (last_read) and Engine 157's give chips.
 	if board == null:
 		return
+	var view: Dictionary = v if v is Dictionary else client.view
 	if stall != null and stall.is_open():
 		stall.close()
 	if convo != null and convo.visible:
 		convo.close()
-	board.open(NoticeBoard.civic_of(client.view), my_tithes(), "", board_view(client.view, _takes_gift()))
-	_sync_deck_visibility()
+	board.open(NoticeBoard.civic_of(view), my_tithes(), "", board_view(view, _takes_gift()))
 
 
 func _takes_gift() -> bool:
@@ -2878,60 +2516,19 @@ static func board_view(v: Dictionary, takes_gift: bool) -> Dictionary:
 	return out
 
 
-func _map_rect(key: String) -> Rect2:
-	## A plate the map drew last frame (map_view's _ask_rect or _e_rect) on the screen, or Rect2() with none.
-	var map = get_parent().get("map") if get_parent() != null else null
-	var r = map.get(key) if map != null else null
-	if not (r is Rect2) or (r as Rect2).size.x <= 0.0:
-		return Rect2()
-	return (map as CanvasItem).get_global_transform() * (r as Rect2)
-
-
-func _deck_dodge() -> void:
-	## §1.5 #7: the deck starts below the ask's plate wherever the two would meet across the screen. The ask wins:
-	## a yes or no waiting on you can't wait, and the deck can.
-	if deck != null:
-		deck.dodge(_map_rect("_ask_rect"))
-
-
-func _e_list_over_deck() -> bool:
-	## §1.5 #7: the E list at the lower right, open where the deck reaches down (a long list on a short screen,
-	## the deck below an ask): the deck gives way while it is open, and what it completes meanwhile waits to be seen.
-	if deck == null or e_items.is_empty():
-		return false
-	var er := _map_rect("_e_rect")
-	return er.size.x > 0.0 and er.intersects(deck.get_global_rect())
-
-
 func _on_intro_dismissed() -> void:
 	if nav != null:
 		nav.mark_web_focused()  # P0-1: the key or click that put the vignette away gave the page the keys already
 	if sfx != null:
 		sfx.unlock()
 		sfx.play("intro_begin")
-	if orient_at < 0.0:
-		orient_at = Time.get_ticks_msec() / 1000.0
-	_sync_deck_visibility()
-
-
-func _on_task_completed(_task_id: String, title: String) -> void:
-	_want_sound("task_done")  # P0-4b: with the tick's own sounds, of which it outranks the goods'
-	if client != null and not client.view.is_empty():  # the day's tasks done, for the next dawn and the chronicle
-		var day := Almanac.day_index(int(client.view.get("tick", 0)), client.ticks_per_day())
-		if not tasks_by_day.has(day):
-			tasks_by_day[day] = []
-		tasks_by_day[day].append(title)
-	var wmap = get_parent().get("map") if get_parent() != null else null
-	var me_id := int(client.me.get("id", -1)) if client != null and not client.me.is_empty() else -1
-	if wmap != null and wmap.has_method("spawn_celebrate") and me_id >= 0:
-		wmap.spawn_celebrate(me_id)
 
 
 func _want_sound(name: String) -> void:
-	## P0-4b: a sound a batch asks for (a tick's events, its view's counts, the deck's completion, a stroke of
-	## work). One plays a beat: the loudest of a frame's by Sfx.RANK, once the handler that asked is done. A
-	## direct answer to the player's input (the press's click, a step, a page, the talk's open and close, the
-	## vignette's step into the village) plays at once instead.
+	## P0-4b: a sound a batch asks for (a tick's events, its view's counts, a stroke of work). One plays a beat: the
+	## loudest of a frame's by Sfx.RANK, once the handler that asked is done. A direct answer to the player's input
+	## (the press's click, a step, a page, the talk's open and close, the vignette's step into the village) plays at
+	## once instead.
 	if sfx == null or name == "":
 		return
 	_wanted_sounds.append(name)
@@ -2946,47 +2543,6 @@ func _flush_sound() -> void:
 	_wanted_sounds.clear()
 	if pick != "" and sfx != null:
 		sfx.play(pick)
-
-
-func _on_task_focus(target: Dictionary) -> void:
-	if client == null or client.view.is_empty() or _overlay_open():
-		return
-	_source_walk = {}
-	var aid := int(target.get("agent_id", -1))
-	var place := str(target.get("place", ""))
-	if aid >= 0 and hearers().has(aid) and convo != null:
-		convo.open(aid, false)
-		return
-	if aid >= 0 and can_walk() and nav != null and client.view.get("asleep", true) == false:
-		var all_ids := hearers()
-		for p in client.view.get("seen", []):
-			if p is Dictionary and p.get("id") != null:
-				all_ids.append(int(p["id"]))
-		var spots := _spots(all_ids)
-		if spots.has(aid):
-			var pt: Vector2 = spots[aid]
-			nav.set_goal({"kind": "person", "id": aid, "tile": Vector2i(roundi(pt.x), roundi(pt.y))})
-			return
-	if aid < 0 and place != "" and client.view.get("place") != null and str(client.view["place"]) == place:
-		# §1.5 #3: your work is in sight, so the click walks you to it and starts it
-		var src := WorkUI.task_source(client.view, source_tbl, str(client.me.get("role", "")), place, me_tiles())
-		if not src.is_empty():
-			var sid := int(src["id"])
-			var at_it = client.view.get("work")
-			if at_it is Dictionary and at_it.get("source") != null and int(at_it["source"]) == sid:
-				return  # already working it: the bar on the deck is its progress
-			if WorkUI.work_at_ids(client.view).has(sid):
-				if nav != null:
-					nav.cancel()
-				_start_source(sid)
-				return
-			if can_walk() and nav != null and client.view.get("asleep", true) == false:
-				nav.set_goal({"kind": "source", "id": sid, "tile": Vector2i(int(src["pos"][0]), int(src["pos"][1]))})
-				return
-	if place != "" and vmap != null:
-		var lbl := "Find %s" % str(names.get(aid, place.replace("_", " "))).split(" ")[0] \
-				if aid >= 0 else place.replace("_", " ")
-		vmap.open_pin(place, lbl)
 
 
 func _check_work_fx(v: Dictionary) -> void:
@@ -3010,10 +2566,7 @@ func _check_work_fx(v: Dictionary) -> void:
 
 func _escape() -> void:
 	## Esc puts away one thing, the topmost visible overlay first; with nothing open, the menu.
-	if arc == null:  # (never: the clean view builds slice C) as before it
-		e_items = []
-		if brief_open:
-			_brief_set(false)
+	if arc == null:  # (never: the clean view builds slice C)
 		return
 	if arc.recap_open():
 		arc.hide_recap()
@@ -3026,29 +2579,26 @@ func _escape() -> void:
 		stall.close()
 	elif board != null and board.is_open():
 		board.close()
-	elif not e_items.is_empty():
-		e_items = []
-		e_head = ""
-		e_sofar = ""
-		deal = {}
 	elif convo.visible:
 		convo.close()
-	elif brief_open:
-		_brief_set(false)
 	else:
 		arc.toggle_menu()
 
 
 func _click(at: Vector2) -> void:
-	## A click on the map: on someone, walk up to them and talk (the line still waits for Enter); on a thing, walk
-	## to it and list what can be done with it; on the ground, walk there. Only where this world takes `walk`.
+	## A click on the map, the clean view's one way to act on the world (talk is typed): on someone in earshot, their
+	## conversation opens with its line ready to type, and you walk up to them; one walking by is called to (the
+	## server's `hail`) and walked up to; on a work source, walk up beside it and work it; on a thing, walk up to it
+	## and do what it is for (_act_on_thing); on the goods stall or the notice board, its page (at once where you stand
+	## at its place, else as the walk there arrives); on the ground, walk there. Walks only where this world takes `walk`.
 	_stall_walk = -99
+	_board_walk = -99
 	_source_walk = {}
 	var map = get_parent().get("map") if get_parent() != null else null
 	if map == null or client.view.get("asleep", true):
 		return
 	var p := ClickNav.pick(at, map.frame, int(client.me["id"]), hearers(), client.view.get("things", []),
-			map.frame.get("goods_stall", Rect2()), client.view.get("sources", []))
+			map.frame.get("goods_stall", Rect2()), client.view.get("sources", []), map.frame.get("notice_board", Rect2()))
 	match str(p["kind"]):
 		"self":
 			nav.cancel()
@@ -3060,12 +2610,22 @@ func _click(at: Vector2) -> void:
 				nav.set_goal(p)
 			else:
 				_chat_note("The goods stall is at the market.")
+		"notice_board":  # likewise at the plaza, where the view carries the chest's reading (notice_board.civic_of)
+			if not NoticeBoard.civic_of(client.view).is_empty():
+				nav.cancel()
+				_read_board()
+			elif can_walk():
+				nav.set_goal(p)
+			else:
+				_chat_note("The notice board is at the plaza.")
 		"source":
 			var sid := int(p["id"])
 			var work_ids: Array = WorkUI.work_at_ids(client.view)
 			var src := _source_by_id(client.view, sid)
 			var full_why := full_source_reason(src, source_tbl, str(client.me.get("role", "")))
-			if work_ids.has(sid):
+			if work_ids.has(sid) and works_at(client.view, sid):
+				nav.cancel()  # at work on it already (§1.5 #3): its bar is the progress, and nothing more goes out
+			elif work_ids.has(sid):
 				nav.cancel()
 				_start_source(sid)
 			elif full_why != "" and not works_at(client.view, sid):  # playtest §3.6: refused at the
@@ -3076,14 +2636,31 @@ func _click(at: Vector2) -> void:
 				nav.set_goal(p)
 			else:
 				_chat_note("Walk closer to work there.")
-		"person":
-			if can_walk():
+		"thing":
+			var tid := int(p["id"])
+			if bool(_thing_by_id(client.view, tid).get("reach", false)):
+				nav.cancel()
+				_act_on_thing(tid)
+			elif can_walk():
 				nav.set_goal(p)
-			if hearers().has(int(p["id"])):
+			else:
+				_chat_note("Walk closer to it.")
+		"person":
+			var id := int(p["id"])
+			var who := str(names.get(id, "them"))
+			if hearers().has(id):
+				if can_walk():
+					nav.set_goal(p)
 				hover = {}
-				convo.open(int(p["id"]), false)
-			elif not can_walk():
-				_chat_note("%s is too far off to talk to." % str(names.get(int(p["id"]), "They")))
+				convo.open(id)  # the line takes the keys at once; the walk up to them goes on under it
+			elif hailable().has(id):  # walking by, too far for a line: they stop and wait while you walk up
+				_choose("hail", id, "", Words.action_label("hail", who))
+				if can_walk():
+					nav.set_goal(p)
+			elif can_walk():
+				nav.set_goal(p)
+			else:
+				_chat_note("%s is too far off to talk to." % str(names.get(id, "They")))
 		_:
 			if can_walk():
 				nav.set_goal(p)
@@ -3094,9 +2671,9 @@ func _nav_arrived(got: Dictionary) -> void:
 		"person":
 			if hearers().has(int(got["id"])):
 				hover = {}
-				convo.open(int(got["id"]), false)  # keys stay with your feet: 1 to 3 start, Enter types, WASD walks away
+				convo.open(int(got["id"]))  # the line has the keys: type, Enter says it, Esc leaves
 		"thing":
-			_e_for_thing(int(got["id"]))
+			_act_on_thing(int(got["id"]))
 		"source":
 			var sid := int(got["id"])
 			if WorkUI.work_at_ids(client.view).has(sid):
@@ -3110,6 +2687,11 @@ func _nav_arrived(got: Dictionary) -> void:
 				stall.open()
 			else:
 				_stall_walk = int(client.view.get("tick", 0))  # the market's view is on its way
+		"notice_board":
+			if not NoticeBoard.civic_of(client.view).is_empty():
+				_read_board()
+			else:
+				_board_walk = int(client.view.get("tick", 0))  # the plaza's view is on its way
 		"lost":
 			_chat_note("You lost them on the way.")
 
@@ -3173,27 +2755,42 @@ func _start_source(sid: int) -> void:
 	_choose_work_at(sid, WorkUI.source_verb(src, source_tbl) if not src.is_empty() else "Work here")
 
 
-func _answer_ask(yes: bool, from := -1) -> void:
-	## Y or N, or a chip: yes or no to the ask waiting on you (from `from`, or the soonest).
-	var ask := Game.ask_prompt(client.view)
-	var who := int(ask.get("from", -1)) if from < 0 else from
-	if who < 0 or not client.view.get("asks", []).any(func(q): return int(q["from"]) == who):
-		return
-	var act := "agree" if yes else "decline"
-	_choose(act, who, "", Words.action_label(act, str(names.get(who, "them"))))
+static func _thing_by_id(v: Dictionary, id: int) -> Dictionary:
+	## The thing `id` as the view has it, on the ground (view.things) or in your hands (view.carried), or {}.
+	for t in v.get("things", []) + v.get("carried", []):
+		if t is Dictionary and t.get("id") != null and int(t["id"]) == id:
+			return t
+	return {}
 
 
-func _e_for_thing(id: int) -> void:
-	## The E list on one thing: what the server lets you do with it now (use, put down, hand to someone).
-	if stall != null and stall.is_open():
-		stall.close()
-	e_head = ""
-	e_sofar = ""
-	deal = {}
-	e_items = Words.thing_items(client.view, names).filter(func(x):
-		return int(x.get("thing", -1)) == id and not (words_only and str(x.get("action", "")) == "hand"))
-	if e_items.is_empty():
-		_chat_note("Nothing to do with that here.")
+static func thing_act(v: Dictionary, me: Dictionary, id: int, rest_offer: Dictionary, tpd: int) -> String:
+	## What a click on thing `id` does, from what the server offers now (2026-12-19: no list, and never a hand-over, which
+	## is said in words): "rest_night" for your bed at home by night where the world offers it (game_rules.rest_ok),
+	## else "take" where it offers to pick it up, else "use"; "" for nothing.
+	var kind := str(_thing_by_id(v, id).get("kind", ""))
+	if kind == "bed" and Game.rest_ok(v, me, rest_offer, tpd):
+		return "rest_night"
+	var offer = v.get("offer")
+	for act in ["take", "use"]:
+		if offer is Dictionary and WorkUI.has_id((offer as Dictionary).get(act, []), id):
+			return act
+	return ""
+
+
+func _act_on_thing(id: int) -> void:
+	## A click's thing, reached: what it is for, at once (thing_act). A bed by night rests until morning (the server's
+	## status starts it, _on_rest, or its cant_rest says why not); a thing picked up or used goes as any act does.
+	var v: Dictionary = client.view
+	var act := thing_act(v, client.me, id, client.rest_offer, client.ticks_per_day()) if not client.resting else ""
+	var kind := str(_thing_by_id(v, id).get("kind", ""))
+	match act:
+		"rest_night":
+			client.rest()
+		"take", "use":
+			var words: Dictionary = Words.THING_TAKE if act == "take" else Words.THING_USE
+			_choose(act, -1, "", str(words.get(kind, act.capitalize())), id)
+		_:
+			_chat_note("Nothing to do with that here.")
 
 
 func unhandled_input(ev: InputEvent) -> void:

@@ -1,7 +1,8 @@
 # Headless, no server:  godot --headless --path client/godot --script res://tests/test_work_ui.gd
-# Make-work-real client UI (work_ui.gd, click_nav.gd, game_rules.gd, pockets_bar.gd, goods_table.gd):
-# table-driven source parsing, hover labels, offer.work_at E-list items, timed work progress bar,
-# tool durability (`view.wear`), worn-tool spent event floater/sound, and click-nav source picking.
+# Make-work-real client UI (work_ui.gd, click_nav.gd, pockets_bar.gd, goods_table.gd): table-driven source
+# parsing, hover labels, offer.work_at items, timed work progress bar, tool durability (`view.wear`), worn-tool
+# spent event floater/sound, and click-nav source picking. (The clean view lists nothing, 2026-12-19: a click on a
+# source works it; the items are work_ui's own, and the server's person menu stays the panels'.)
 extends SceneTree
 
 const WorkUI := preload("res://scripts/work_ui.gd")
@@ -52,7 +53,7 @@ func _init() -> void:
 	check(WorkUI.hover_label(empty_tree, tbl, false) == "Timber tree · empty", "hover empty")
 	check(WorkUI.hover_label(full_plot, tbl, false) == "Field plot · full", "hover full")
 
-	# 3. E-list offer_items and Game.items integration (works in --words-only too!).
+	# 3. offer_items: work_at's items, in offer order.
 	var v := {"tick": 60, "place": "woods", "asleep": false, "present": [], "food": 2, "coin": 5,
 			"sources": [tree, full_plot],
 			"offer": {"work_at": [7], "work": []},
@@ -61,16 +62,6 @@ func _init() -> void:
 	var witems := WorkUI.offer_items(v, tbl)
 	check(witems.size() == 1 and witems[0]["action"] == "work_at" and int(witems[0]["source"]) == 7
 			and "Cut wood" in witems[0]["label"] and "3 left" in witems[0]["label"], "offer_items: " + str(witems))
-	var e_wo := Game.items(v, -1, {}, -1, {}, gt, false, tbl)
-	check(e_wo.any(func(x): return str(x["action"]) == "work_at" and int(x.get("source", -1)) == 7),
-			"words-only E list dropped work_at: " + str(e_wo))
-	check(not e_wo.any(func(x): return str(x["action"]) == "work"),
-			"E list duplicated generic work alongside work_at: " + str(e_wo))
-	var v_no_src := {"tick": 60, "place": "woods", "asleep": false, "present": [], "food": 2, "coin": 5,
-			"offer": {"work": []}}
-	var e_no_src := Game.items(v_no_src, -1, {}, -1, {}, gt, false, tbl)
-	check(e_no_src.any(func(x): return str(x["action"]) == "work"),
-			"E list dropped generic work when no work_at was offered: " + str(e_no_src))
 
 	# 4. Timed work progress bar data (`view.work`).
 	var prog := WorkUI.work_progress(v, tbl)
@@ -141,8 +132,7 @@ func _init() -> void:
 			"hover_label failed with normalized work_at_ids")
 
 	# 9. F2 regression: in a --goods-split world (hoe/axe), offer.buy_goods is a Dictionary {maker_id: [goods]}.
-	# LiveClient.menu() and Game.items() must NOT abort or drop give_food/give_coin, and JSON float buy_good IDs
-	# must still expose each good the maker produces.
+	# LiveClient.menu() (the panels' person menu) must NOT abort or drop give_food/give_coin.
 	var split_raw := """{
 		"tick": 60, "place": "workshop", "asleep": false, "food": 3, "coin": 12, "food_price": 4,
 		"present": [{"id": 4, "name": "Ari Kaor", "role": "crafter", "asleep": false}],
@@ -164,16 +154,7 @@ func _init() -> void:
 			"F2: LiveClient.menu dropped give_food/give_coin in split world: " + str(smenu_acts))
 	check(not smenu_acts.has("buy_goods") and not smenu_acts.has("work_at"),
 			"F2: LiveClient.menu leaked non-person offer keys: " + str(smenu_acts))
-	var se := Game.items(sv, 4, {4: "Ari Kaor"}, 4, {4: "crafter"}, gt, true, tbl)
-	var se_acts := se.map(func(x): return str(x["action"]))
-	check(se_acts.has("give_food") and se_acts.has("give_coin"),
-			"F2: Game.items dropped give_food/give_coin in split world: " + str(se))
-	var buys := se.filter(func(x): return str(x["action"]) == "buy_good")
-	check(buys.size() == 2 and buys[0].get("good") == "hoe" and buys[1].get("good") == "axe"
-			and "Buy 1 hoe from Ari Kaor · 4 coin" == buys[0]["label"]
-			and "Buy 1 axe from Ari Kaor · 4 coin" == buys[1]["label"],
-			"F2: split-world buy_goods items: " + str(buys))
-	check(se_acts.has("work_at"), "F2: Game.items dropped work_at in split world: " + str(se))
+	check(WorkUI.offer_items(sv, tbl).map(func(x): return int(x["source"])) == [7], "F2: work_at's items in a split world")
 
 	# 10. Client Track 1: sources drawn as their pictures (sources.png), by the words in their kind, name or place;
 	# stock as pixel pips; spent ones dim; a golden ring when they can be worked, lit under the pointer.
@@ -293,9 +274,9 @@ func _init() -> void:
 	_work_for(gt)
 
 	if bad.is_empty():
-		print("work ui: ok (sources, hover, work_at E-list, work progress, tool wear, worn floater, click nav, JSON floats, split goods, "
+		print("work ui: ok (sources, hover, work_at items, work progress, tool wear, worn floater, click nav, JSON floats, split goods, "
 				+ "source pictures, stock pips, spent and hovered sources, why a source can't be worked, the work row's source, "
-				+ "Engine 157's work for someone: its E-list items, their order and cap, the feed's lines)")
+				+ "Engine 157's work for someone: its items, their order and cap, the feed's lines)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
@@ -304,7 +285,7 @@ func _init() -> void:
 
 func _work_for(gt) -> void:
 	# 12. Engine 157 (P1-1): at a field plot (a source whose table row names no good) the view offers whom its work may
-	# be for (`offer.work_for`, sorted ids: family and those met face to face). The E list keeps its own work_at items,
+	# be for (`offer.work_for`, sorted ids: family and those met face to face). offer_items keeps its own work_at items,
 	# exactly as before and first, then up to 3 "Work the field for NAME" items on the first such source offered: kin
 	# in `view.kin`'s order, then those here nearest first; an id the view gives no name for is left out.
 	# The source table as the engine's welcome sends it (inhabitant.welcome): a tree's row names the good it gives.
@@ -346,7 +327,7 @@ func _work_for(gt) -> void:
 	check(WorkUI.offer_items(v, tbl) == main_items,
 			"default include_for=false keeps main's list even with offer.work_for: %s" % [WorkUI.offer_items(v, tbl)])
 	var items := WorkUI.offer_items(v, tbl, true)
-	check(items.size() == 6 and items.slice(0, 3) == main_items, "the E list's own items moved: %s" % [items])
+	check(items.size() == 6 and items.slice(0, 3) == main_items, "work_at's own items moved: %s" % [items])
 	var want := [{"label": "Work the field for Ana Kaor", "action": "work_at", "target": -1, "source": 3, "for": 9},
 			{"label": "Work the field for Rodelu Kaor", "action": "work_at", "target": -1, "source": 3, "for": 5},
 			{"label": "Work the field for Hemi Ora", "action": "work_at", "target": -1, "source": 3, "for": 6}]
@@ -395,15 +376,6 @@ func _work_for(gt) -> void:
 	var jitems := WorkUI.offer_items(jv, tbl, true)
 	check(jitems.slice(3) == want and jitems.slice(3).all(func(it): return typeof(it["for"]) == TYPE_INT and typeof(it["source"]) == TYPE_INT),
 			"work-for items from the engine's JSON: %s" % [jitems.slice(3)])
-
-	# the E list (Game.items): keeps work-for items off until C-EI routes `for` and opts in, and drops generic "work"
-	# beside work_at; the ids of work_for (and Engine 157's sell_food count) are never read as a person to act on
-	var e_list := Game.items(v.merged({"offer": {"work_at": [7, 3, 4], "work_for": [2, 5, 6, 9, 12, 30], "work": [], "sell_food": [5]}}, true),
-			6, {6: "Hemi Ora", 5: "Rodelu Kaor"}, -1, {}, gt, true, tbl)
-	var e_work := e_list.filter(func(x): return str(x["action"]) == "work_at")
-	check(e_work == main_items, "the E list showed work-for items before C-EI opted in: %s" % [e_work])
-	check(not e_list.any(func(x): return str(x["action"]) in ["work", "work_for", "sell_food"]),
-			"the E list kept generic work beside work_at, or made an act of work_for or sell_food: %s" % [e_list])
 
 	# the feed's words: the produce that names whom the field was worked for, and the receipt's start line; the food
 	# stays in your pack, so never "gave"

@@ -1,6 +1,8 @@
 # The map, drawn each frame under the panels: the whole village for playback and god mode, and for an inhabitant
 # only what the server sent that villager (its place, the people there and in sight, things, words over their
-# speakers, the E list). Interpolation between ticks is for drawing only. Nothing drawn here is sent to the engine.
+# speakers; in the panels, the E list). Interpolation between ticks is for drawing only. Nothing drawn here is sent to
+# the engine. The clean view draws no list, ask banner, card or story line over the world (2026-12-19): talk is typed,
+# and the world is clicked (what can be clicked is in `frame`, the notice board at the plaza too).
 # It reads the controllers' state and writes back two things as it draws: where each place is on screen
 # (map_rects, for clicks) and, for an inhabitant, whom E and T reach.
 extends Node2D
@@ -20,17 +22,16 @@ const VillageMap := preload("res://scripts/village_map.gd")
 const StallUI := preload("res://scripts/stall_ui.gd")
 const LedgerCue := preload("res://scripts/ledger_cue.gd")
 const WorkUI := preload("res://scripts/work_ui.gd")
+const NoticeBoard := preload("res://scripts/notice_board.gd")
 const COLORS := {"sleep": Color(0.35, 0.35, 0.5), "home": Color(0.6, 0.6, 0.7), "work": Color(0.85, 0.6, 0.2),
 		"shop": Color(0.3, 0.7, 0.4), "socialize": Color(0.8, 0.4, 0.7), "rest": Color(0.5, 0.7, 0.9),
 		"explore": Color(0.9, 0.9, 0.5)}  # sim.py ACTIVITIES plus sleep; anything newer is drawn white
-const BRIEF_FOOT := 120.0   # the arrival card ends this far above the screen's foot at least (the chat line and its keys)
 const CROWD_MAX := 12        # polish: at most this many people drawn at your place; the rest are "+N more here"
 const BUBBLE_S := 6.0       # a bubble shows this long, then fades; the line stays in "Said near you"
 const FACING_ROW := {"down": 0, "left": 1, "right": 2, "up": 3}  # face_toward's way -> Art.facing_of's row
 const FACING_WAY := ["down", "left", "right", "up"]
 const TURN_S := 10.0         # Lane 9: someone who spoke to you unprompted stays turned to you this long
 const CALL_S := 12.0         # ... and is marked as the one who called out to you this long
-const ORIENT_S := 3.5        # first-minute orientation pulse on the opening thread's compass/target
 const HUNGRY_MOOD := 700     # Lane 10A: a villager this hungry (the engine's 0-1000 meter, hunger_word's "hungry") looks worried
 const MOODS := {"happy": "happy", "glad": "happy", "warm": "happy", "grateful": "happy", "worried": "worried",
 		"anxious": "worried", "upset": "worried", "tense": "worried", "angry": "worried", "tired": "tired", "weary": "tired"}
@@ -49,24 +50,13 @@ var _glide := {}            # clean view: id -> where someone at your place is d
 var _me_last := Vector2.ZERO  # clean view: where your body was drawn last frame: it steps while it moves
 var _cam_pos := Vector2.ZERO  # clean view: smoothly damped camera focus in tiles
 var _cam_set := false
-var _e_at := -1.0           # clean view: when the E list opened, for its ease
-var _ask_from := -1         # clean view: whose ask is on the screen, and since when
-var _ask_at := 0.0
-var _ask_line := ""          # clean view: the ask's words as shaped in _ask_para
-var _ask_para: TextParagraph = null
-var _ask_bottom := -1.0  # clean view: where the ask's plate ends once eased in (the arrival card sits below)
-var _ask_rect := Rect2()  # §1.5 #7: the ask's plate once eased in, Rect2() with none (the task deck dodges it)
-var _e_rect := Rect2()    # §1.5 #7: the E list's plate once slid up, Rect2() with none (the task deck gives way)
-var _brief_key := ""         # clean view: the arrival card's lines and width as shaped in _brief_paras
-var _brief_paras := []
 var _facing := {}            # clean view: id -> the way someone last walked (Art.facing_of), for drawing only
 var _walk_phase := {}        # clean view: id -> how far along a stride they are, in strides; 0 standing
 var _last_tile := {}         # clean view: id -> where they were drawn last frame, in tiles
 var _wait_since := {}        # Lane 9: id -> since when you wait on their answer (a bubble born after it ends the wait)
-var _hud_bottom := 0.0       # Lane 9: where the top left plate ends this frame (the story line sits under it)
+var _hud_bottom := 0.0       # Lane 9: where the top left plate ends this frame (the cues keep under it)
 var _hints_rect := Rect2()   # Lane 9: the keys' plate at the bottom left (the call-out whisper sits beside it)
 var _tag_rects := []         # §3.7 (Wave E C-EI): [label, rect] of each place tag drawn last frame, kept off the plates
-var _hud_rect := Rect2()     # Lane 10A: the top left plate this frame (the edge compass keeps off it)
 var fx := WorldFX.new()      # Track 1+3: work bursts, flying transfers, celebrations
 var _meadow_key := ""        # cached meadow dressing key so static props don't regenerate every frame
 var _meadow_dressing: Array = []
@@ -406,6 +396,12 @@ func _draw_game() -> void:
 	var stall_rect := Rect2()  # slice B: the goods stall on screen, for a click and the pointer
 	if bool(player.get("has_goods_stall")):
 		stall_rect = StallUI.screen_rect(client.places, v.get("things", []), to_screen, k)
+	var board_r := Rect2()  # 2026-12-19: the notice board, while the view reads the chest (at the plaza): a click reads it
+	if not NoticeBoard.civic_of(v).is_empty():
+		board_r = notice_board_rect(client.places, to_screen, k)
+		if board_r.size.x > 0.0:
+			var br := board_r
+			stand.append({"y": br.end.y, "rect": br, "occludes": true, "draw": func(ci: CanvasItem, a: float): draw_board(ci, br, a)})
 	var over: Dictionary = player.get("hover") if player.get("hover") is Dictionary else {}
 	var hover_src := int(over.get("id", -1)) if str(over.get("kind", "")) == "source" else -1
 	var src_tbl: Dictionary = player.get("source_tbl") if player.get("source_tbl") is Dictionary else {}
@@ -480,8 +476,6 @@ func _draw_game() -> void:
 	# On the ground, under everyone: you (a steady pale ring), whom Enter's line would go to (a ring that
 	# breathes, in your colour) and whoever is speaking to you (a warm one). Three shapes of motion, not three hues.
 	var to: int = int(player.aim_now.get("to", -1)) if player.chat_open else player.near_to
-	if not player.e_items.is_empty() and player.e_head != "" and player.deal.has("to"):
-		to = int(player.deal["to"])  # while a deal's terms are picked, the ring stays on whom it is with
 	Look.ring(self, at, px * 0.36, Color(1, 1, 1, 0.75), 2.0, 0.22)
 	if feet.has(to):
 		var beat := 0.5 + 0.5 * sin(now * 3.2)
@@ -519,6 +513,9 @@ func _draw_game() -> void:
 			if stall_rect.size.x > 0.0:
 				Look.ring(self, Vector2(stall_rect.get_center().x, stall_rect.position.y + stall_rect.size.y * Art.STALL_FOOT),
 						stall_rect.size.x * 0.55, Color(1.0, 0.86, 0.55, 0.8), 1.5, 0.1)
+		"notice_board":
+			if board_r.size.x > 0.0:
+				Look.ring(self, Vector2(board_r.get_center().x, board_r.end.y), board_r.size.x * 0.6, Color(1.0, 0.86, 0.55, 0.8), 1.5, 0.1)
 	var nav = player.get("nav")
 	if nav != null and nav.active():  # where a click is walking you: a soft ring breathing on that tile
 		var goal: Vector2 = to_screen.call(Vector2(nav.goal["tile"]) + Vector2(0.5, 0.5))
@@ -564,6 +561,8 @@ func _draw_game() -> void:
 	frame = {"lo": lo, "k": k, "origin": origin, "feet": feet.merged({me_id: at}), "things": thing_at, "sources": source_at}
 	if stall_rect.size.x > 0.0:
 		frame["goods_stall"] = stall_rect
+	if board_r.size.x > 0.0:
+		frame["notice_board"] = board_r
 	var keep_out := _tag_keep_out()
 	_tag_rects = []
 	for t in tags:  # a place's name on its top edge, kept on the screen and off the plates at its foot (§3.7)
@@ -617,15 +616,12 @@ func _draw_game() -> void:
 		var kind := str(fl.get("kind", "good" if fl.get("good", true) else "bad"))
 		WorldFX.callout(self, Look.bold(), at + Vector2(px * 0.95, -px * 0.6 - i * 24.0), str(fl["text"]), kind, age, Look.FS)
 	player.floaters = player.floaters.filter(func(x): return now - float(x["born"]) < 1.8)
-	_draw_game_e_list(now, size)
 	for o in overlays:
 		if o.is_valid():
 			o.call(self)
 	_draw_game_hud(now, v, size)
-	_draw_story_thread(now, size, feet)
 	_draw_unprompted_cue(now, size, feet)
 	_draw_ledger_cue(now, size, feet)
-	_draw_game_brief(now, size, v)
 	_draw_hover_tip(over, size)
 
 
@@ -957,29 +953,6 @@ static func apart_line(speaker_name: String, words: String = "") -> String:
 	return "%s called after you: \u201c%s\u201d" % [who, clean]
 
 
-static func compass_point(target_screen: Vector2, view_size: Vector2, margin: float = 28.0) -> Dictionary:
-	## Where an edge mark for `target_screen` goes: on_screen if it is inside the view less 20px each side; else
-	## `pos` is where the line from the view's centre toward it crosses the view less `margin`, and `angle` is that
-	## line's angle (radians, 0 right, y down).
-	var centre := view_size / 2.0
-	var d := target_screen - centre
-	var on := Rect2(Vector2.ZERO, view_size).grow(-20.0).has_point(target_screen)
-	if on or d.length() < 0.001:
-		return {"on_screen": true, "pos": target_screen, "angle": d.angle()}
-	var half := (view_size / 2.0 - Vector2(margin, margin)).max(Vector2.ZERO)
-	var t := minf(half.x / absf(d.x) if absf(d.x) > 0.0001 else INF, half.y / absf(d.y) if absf(d.y) > 0.0001 else INF)
-	return {"on_screen": false, "pos": centre + d * minf(t, 1.0), "angle": d.angle()}
-
-
-static func clamp_compass(pt: Vector2, view_size: Vector2, hud_rect: Rect2, right_inset: float, margin: float = 28.0) -> Vector2:
-	## Lane 10A: an edge mark at `pt` kept clear of what covers the edges: short of the right side by `right_inset`
-	## (an open conversation stage), and below the top left plate `hud_rect` if it would sit on it.
-	var out := Vector2(clampf(pt.x, margin, maxf(margin, view_size.x - margin - right_inset)), pt.y)
-	if hud_rect.size.x > 0.0 and hud_rect.grow(10.0).has_point(out):
-		out.y = maxf(out.y, hud_rect.end.y + 18.0)
-	return out
-
-
 func _called_by(now: float, within: float) -> int:
 	## Whoever spoke to you unprompted in the last `within` seconds and can still hear you, or -1.
 	var who = player.get("unprompted_by")
@@ -1083,7 +1056,7 @@ func _draw_unprompted_cue(now: float, size: Vector2, feet: Dictionary) -> void:
 func _draw_ledger_cue(now: float, size: Vector2, feet: Dictionary) -> void:
 	## P2: quiet plate-less confirmation when words or acts create, update or settle a promise or gift on the ledger.
 	var cue = player.get("ledger_cue")
-	if not (cue is Dictionary) or str(cue.get("text", "")) == "" or player.brief_open:
+	if not (cue is Dictionary) or str(cue.get("text", "")) == "":
 		return
 	var a := LedgerCue.alpha_at(now - float(cue.get("born", -99.0)))
 	if a <= 0.01:
@@ -1100,30 +1073,6 @@ func _draw_ledger_cue(now: float, size: Vector2, feet: Dictionary) -> void:
 	draw_circle(dot, 3.0, col)
 	_shadowed(pos + Vector2(11.0, 0.0), _fit(str(cue["text"]), Look.FS_SMALL + 1, maxf(40.0, float(at["room"]) - 11.0)),
 			Look.FS_SMALL + 1, col)
-
-
-static func orient_pulse(now: float, since: float) -> float:
-	## Smooth 0..1 pulse over ORIENT_S seconds after arrival (or closing the arrival card), 0 outside.
-	if since < 0.0:
-		return 0.0
-	var age := now - since
-	if age < 0.0 or age >= ORIENT_S:
-		return 0.0
-	var env := clampf(age / 0.25, 0.0, 1.0) * clampf((ORIENT_S - age) / 1.0, 0.0, 1.0)
-	return env * (0.45 + 0.55 * (0.5 + 0.5 * sin(age * 5.0)))
-
-
-static func ask_cues(words_only: bool, typed_answers: bool, sayback := false) -> Array:
-	## Keys under the top-centre ask banner: teaches answering in words in typed-acts worlds, hides Y/N in words-only.
-	## C-E1b N1 (Wave E C-EI): a say-back asks whether it heard you right, not for something of yours, so its Y and N
-	## confirm or say not that ("[Y] confirm", "[N] not that"); every other ask's keys are as they were.
-	var yes := ["Y", "confirm"] if sayback else ["Y", "give"]
-	var no := ["N", "not that"] if sayback else ["N", "not now"]
-	if words_only and typed_answers:
-		return [["Enter", "answer in words"]]
-	if typed_answers:
-		return [["Enter", "say yes/no"], yes, no]
-	return [yes, no]
 
 
 static func tag_top(centre_x: float, natural_y: float, tw: float, th: float, size: Vector2, keep_out: Array) -> Vector2:
@@ -1165,108 +1114,10 @@ func _tag_keep_out() -> Array:
 	return out
 
 
-func _draw_story_thread(now: float, size: Vector2, feet: Dictionary) -> void:
-	## Lane 9: the story you are in, one line with no plate under the top left plate (its headline and where it
-	## stands), and, when whom or where it points at is off the screen, a small chevron on the screen's edge toward
-	## it with its name. A thread that is done reads in a muted gold green.
-	var th = player.get("thread_now")
-	if not th is Dictionary or str(th.get("headline", "")) == "" or player.brief_open:
-		return
-	var head := str(th["headline"])
-	var beat := str(th.get("beat_text", ""))
-	var line := "%s  \u00b7  %s" % [head, beat] if beat != "" else head
-	var done := bool(th.get("done", false))
-	var col := Color(0.82, 0.86, 0.6, 0.9) if done else Color(1, 1, 1, 0.95)
-	var arc = player.get("arc")
-	if not (arc != null and arc.has_method("beat_alpha") and arc.beat_alpha(now) > 0.05):  # no line under an arrival's title
-		_shadowed(Vector2(16.0, _hud_bottom + 10.0 + Look.FS_SMALL), _fit(line, Look.FS_SMALL + 1, minf(560.0, size.x - 32.0)), Look.FS_SMALL + 1, col)
-	if done:
-		return
-	var target := Vector2(INF, INF)
-	var label := ""
-	var tid := int(th.get("target_id", -1)) if th.get("target_id") != null else -1
-	var place := str(th.get("target_place", ""))
-	if tid >= 0 and feet.has(tid):
-		target = feet[tid]
-		label = str(player.names.get(tid, "")).split(" ")[0]
-	elif place != "" and client.places.has(place):
-		var r = client.places[place]["rect"]
-		target = (Vector2(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0) - frame["lo"]) * float(frame["k"]) + frame["origin"]
-		label = place.replace("_", " ")
-	if target.x == INF:
-		return
-	var orient := orient_pulse(now, float(player.get("orient_at")) if player.get("orient_at") != null else -99.0)
-	var cp := compass_point(target, size)
-	if cp["on_screen"]:
-		if orient > 0.01:
-			Look.ring(self, target, 18.0 + 10.0 * orient, Color(Look.WARM, 0.65 * orient), 2.0, 0.12 * orient)
-		return
-	var convo = player.get("convo")
-	var mark := clamp_compass(cp["pos"], size, _hud_rect, 0.0)  # never on the top left plate
-	var max_y := size.y - 6.0
-	if convo != null and convo.visible:
-		# Bottom-docked stage + 3B portrait popup: keep compass mark & label cleanly above the dock's portrait rail
-		var dock_top: float = convo.position.y - 46.0
-		if mark.y > dock_top - 16.0:
-			mark.y = maxf(_hud_rect.end.y + 18.0, dock_top - 16.0)
-		max_y = maxf(Look.FS_SMALL + 8.0, dock_top - 6.0)
-	var d := Vector2.from_angle(float(cp["angle"]))
-	var n := d.orthogonal()
-	var pos: Vector2 = mark + d * (1.5 * sin(now * 3.0))
-	if orient > 0.01:
-		draw_arc(pos, 11.0 + 7.0 * orient, 0.0, TAU, 24, Color(Look.WARM, 0.7 * orient), 2.0, true)
-	var pts := PackedVector2Array([pos - d * 5.0 + n * 7.0, pos + d * 4.0, pos - d * 5.0 - n * 7.0])
-	var under := PackedVector2Array()
-	for q in pts:
-		under.append(q + Vector2(1, 1.5))
-	draw_polyline(under, Color(0, 0, 0, 0.5), 3.5, true)
-	draw_polyline(pts, Color(1, 1, 1, 0.95), 2.5, true)
-	if label != "":
-		var w := Look.width(label, Look.FS_SMALL)
-		var at: Vector2 = mark - d * (16.0 + absf(d.x) * w / 2.0) - Vector2(w / 2.0, -Look.FS_SMALL / 2.0 + 2.0)  # inward of it
-		at.x = clampf(at.x, 6.0, maxf(6.0, size.x - w - 6.0))
-		at.y = clampf(at.y, Look.FS_SMALL + 4.0, max_y)
-		_shadowed(at, label, Look.FS_SMALL, Color(1, 1, 1, 0.92))
-
-func _draw_game_e_list(now: float, size: Vector2) -> void:
-	## The E list at the lower right (the chat has the lower left): what the server offers here, a key each. It
-	## slides up into place when E opens it.
-	if player.e_items.is_empty():
-		_e_at = -1.0
-		_e_rect = Rect2()
-		return
-	var convo = player.get("convo")
-	if convo != null and convo.visible:
-		_e_at = -1.0
-		_e_rect = Rect2()
-		return  # the conversation stage shows the list itself (convo_stage._build_chips): none peeks out under it
-	if _e_at < 0.0:
-		_e_at = now
-	var a := Look.ease_out((now - _e_at) / 0.16)
-	var head := "With %s" % str(player.names.get(player.reach, "")) if player.reach >= 0 and int(player.e_items[0]["target"]) == player.reach else "Here"
-	if player.e_head != "":  # a deal's terms, a pick at a time: the heading asks what this pick is
-		head = player.e_head
-	var sofar: String = player.e_sofar if player.e_head != "" else ""  # what is picked already, over the question
-	var top := 20.0 if sofar != "" else 0.0
-	var w := maxf(Look.width(head, Look.FS_SMALL), Look.width(sofar, Look.FS_SMALL))
-	for it in player.e_items:
-		w = maxf(w, 30.0 + Look.width(str(it["label"]), Look.FS))
-	var box := Rect2(Vector2.ZERO, Vector2(w + 28.0, top + 34.0 + player.e_items.size() * 27.0 + 8.0))
-	box.position = size - box.size - Vector2(14, 50 - 12.0 * (1.0 - a))
-	_e_rect = Rect2(size - box.size - Vector2(14, 50), box.size)
-	Look.plate(self, box, Look.EDGE, a)
-	if sofar != "":
-		Look.text(self, box.position + Vector2(14, 22), sofar, Look.FS_SMALL, Color(Look.YOU, a))
-	Look.text(self, box.position + Vector2(14, 22 + top), head, Look.FS_SMALL, Color(Look.MUTED if player.e_head == "" else Look.TEXT, a))
-	for i in player.e_items.size():
-		var y := box.position.y + top + 34.0 + i * 27.0
-		Look.keycap(self, Vector2(box.position.x + 14, y), str(i + 1), a)
-		Look.text(self, Vector2(box.position.x + 44, y + 15), str(player.e_items[i]["label"]), Look.FS, Color(Look.TEXT, a))
-
-
 func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
-	## What stays on the screen's edges, each on a plate: who you are, the hour and what you carry (top left),
-	## whoever waits on your yes or no (top centre), and the keys that work right now (bottom left).
+	## What stays on the screen's edges, each on a plate: who you are, the hour and what you carry (top left), and the
+	## keys that work right now (bottom left). An ask has no banner and no keys (2026-12-19): it is in the chat and in
+	## the conversation as it was said, and it is answered in words.
 	var st := Game.status_parts(v, client.me, client.ticks_per_day())
 	var need := Words.needs(v, player.goods_tbl)
 	var due := VillageMap.due_line(player.promises, int(client.me.get("id", -1)), player.names, int(v.get("tick", 0)))
@@ -1289,7 +1140,6 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	var box := Rect2(Vector2(12, 12.0 if str(ui["status"].text) == "" else 38.0), Vector2(w + 28.0, 14.0 + rows * 24.0 + 6.0))
 	Look.plate(self, box)
 	_hud_bottom = box.end.y
-	_hud_rect = box
 	var x := box.position.x + 14.0
 	var y := box.position.y + 28.0
 	Look.text(self, Vector2(x, y), st["name"], Look.FS + 1, Look.TEXT, Look.bold())
@@ -1319,158 +1169,70 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	for r in alm:
 		y += 24.0
 		Look.text(self, Vector2(x, y - 1.0), str(r[0]), Look.FS_SMALL, r[1])
-	# Whoever asked you for something: their ask and the two keys that answer it, top centre, its edge breathing.
-	var ask := Game.ask_prompt(v)
-	if ask.is_empty():
-		_ask_from = -1
-		_ask_bottom = -1.0
-		_ask_rect = Rect2()
-	else:
-		if int(ask["from"]) != _ask_from:
-			_ask_from = int(ask["from"])
-			_ask_at = now
-		var a := Look.ease_out((now - _ask_at) / 0.2)
-		var wide := minf(520.0, size.x - 80.0)
-		if _ask_para == null or _ask_line != str(ask["line"]) or _ask_para.width != wide:  # shaped once a line, not each frame
-			_ask_line = str(ask["line"])
-			_ask_para = TextParagraph.new()
-			_ask_para.width = wide
-			_ask_para.max_lines_visible = 3
-			_ask_para.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-			_ask_para.add_string(_ask_line, ThemeDB.fallback_font, Look.FS)
-		var tp := _ask_para
-		var ts := tp.get_size()
-		_ask_bottom = 14.0 + ts.y + 52.0
-		var pairs := ask_cues(bool(player.get("words_only")), player.has_method("typed_answers") and player.typed_answers(),
-				str(ask.get("action", "")) == "sayback")
-		var aw := maxf(ts.x, Look.keys_width(pairs)) + 28.0
-		var abox := Rect2(Vector2((size.x - aw) / 2.0, 14.0 - 14.0 * (1.0 - a)), Vector2(aw, ts.y + 52.0))
-		_ask_rect = Rect2(Vector2(abox.position.x, 14.0), abox.size)
-		Look.plate(self, abox, Color(Look.WARM, 0.6 + 0.4 * (0.5 + 0.5 * sin(now * 3.2))), a)
-		tp.draw(get_canvas_item(), abox.position + Vector2(14, 10), Color(Look.TEXT, a))
-		Look.keys(self, abox.position + Vector2(14, ts.y + 20.0), pairs, a)
 	# The keys that do something now, bottom left under the chat (hidden while the bottom-docked convo stage is open).
 	var convo = player.get("convo")
 	if convo != null and convo.visible:
 		_hints_rect = Rect2()
 		return
 	var kept := str(ui["talk_line"].text).strip_edges() != ""
-	var hints := [["Enter", "talk"], ["WASD", "walk"], ["E", Game.e_label(v)], ["M", "map"], ["J", "journal"]]  # §1.5 #4
-	if player.chat_open:
-		hints = [["Enter", "say it"], ["Esc", "back"]]
-	elif not player.e_items.is_empty():
-		hints = [["1-%d" % player.e_items.size() if player.e_items.size() > 1 else "1", "pick"], ["E", "close"]]
-		if player.e_head != "":
-			hints.insert(1, ["Backspace", "back"])
-	elif kept:
-		hints[0][1] = "say your kept line"
+	var hints := game_hints(player.chat_open, kept)
 	var hbox := Rect2(Vector2(12, size.y - 42.0), Vector2(Look.keys_width(hints) + 24.0, 32.0))
 	Look.plate(self, hbox, Look.EDGE, 0.9)
 	Look.keys(self, hbox.position + Vector2(12, 5), hints)
-	if bool(player.get("journal_unread")) and hints.size() >= 5 and str(hints[-1][0]) == "J":
+	if bool(player.get("journal_unread")) and hints.size() >= 4 and str(hints[-1][0]) == "J":
 		var jx := hbox.end.x - 12.0 - Look.keys_width([hints[-1]]) + 18.0
 		draw_circle(Vector2(jx, hbox.position.y + 7.0), 3.5, Look.WARM)
 	_hints_rect = hbox
 
 
-func _draw_game_brief(now: float, size: Vector2, _v: Dictionary) -> void:
-	## The arrival card (onboard_card.gd), top right on a plate edged in your colour: it eases down as it opens and
-	## fades as it goes. Only drawn, never a Control, so a click on it lands on the map.
-	if player == null or not player.brief_on or player.brief_lines.is_empty():
-		return
-	var el := now - player.brief_at
-	var a := Look.ease_out(el / 0.25)
-	if not player.brief_open:
-		if el >= 0.15:
-			return
-		a = 1.0 - el / 0.15
-	var w := minf(440.0, size.x * 0.42)
-	var inner := w - 28.0
-	var key := "%d|%d" % [int(inner), player.brief_ver]
-	if key != _brief_key:  # shaped once a change, not each frame
-		_brief_key = key
-		_brief_paras = []
-		for l in player.brief_lines:
-			var tp := TextParagraph.new()
-			tp.width = inner
-			# a word longer than the card (a name with no space) breaks between letters, never past the plate
-			tp.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
-			tp.add_string(str(l[0]), Look.bold() if l[2] else ThemeDB.fallback_font, Look.FS)
-			_brief_paras.append(tp)
-	var top := _ask_bottom + 12.0 if _ask_bottom >= 0.0 else 16.0
-	var tall := []
-	for tp in _brief_paras:
-		tall.append(tp.get_size().y + 4.0)
-	var room := size.y - top - BRIEF_FOOT
-	var rows := brief_rows(player.brief_cues, inner, float(tall[0]) if not tall.is_empty() else 0.0, room)
-	var cue_h := (8.0 + rows.size() * 28.0) if not rows.is_empty() else 0.0
-	# a short screen: the lines that fit above the chat's foot, the first (who you are, what waits) kept first
-	var n := brief_fit(tall, 14.0 + cue_h + 6.0, room)
-	var h := 14.0
-	for i in n:
-		h += float(tall[i])
-	h += cue_h + 6.0
-	var box := Rect2(Vector2(size.x - w - 16.0, top - 10.0 * (1.0 - a)), Vector2(w, h))
-	Look.plate(self, box, Color(Look.YOU, 0.55), a)
-	var y := box.position.y + 14.0
-	for i in n:
-		var tp: TextParagraph = _brief_paras[i]
-		var col: Color = player.brief_lines[i][1]
-		tp.draw(get_canvas_item(), Vector2(box.position.x + 14.0, y), Color(col, col.a * a))
-		y += tp.get_size().y + 4.0
-	if not rows.is_empty():
-		y += 8.0
-		for r in rows:
-			Look.keys(self, Vector2(box.position.x + 14.0, y), r, a)
-			y += 28.0
+static func game_hints(chat_open: bool, kept: bool) -> Array:
+	## The clean view's keys at the bottom left (2026-12-19): Enter talks, WASD walks, M the map, J the journal; the
+	## mouse does the rest. While the chat line is open, Enter says it and Esc leaves; a line kept unsaid, Enter says it.
+	if chat_open:
+		return [["Enter", "say it"], ["Esc", "back"]]
+	return [["Enter", "say your kept line" if kept else "talk"], ["WASD", "walk"], ["M", "map"], ["J", "journal"]]
 
 
-static func fit_cue(c: Array, inner: float) -> Array:
-	## Keep one [key, label] cue inside `inner` px on narrow screens: try first name before clipping with an ellipsis.
-	if c.size() < 2 or Look.keys_width([c]) <= inner:
-		return c
-	var key := str(c[0])
-	var lbl := str(c[1])
-	if lbl.begins_with("talk to "):
-		var first := lbl.trim_prefix("talk to ").strip_edges().split(" ")[0]
-		if first != "":
-			var short := "talk to " + first
-			if Look.keys_width([[key, short]]) <= inner:
-				return [key, short]
-			lbl = short
-	var cut := lbl
-	while cut.length() > 0:
-		var cand := cut + ("…" if cut.length() < lbl.length() else "")
-		if Look.keys_width([[key, cand]]) <= inner:
-			return [key, cand]
-		cut = cut.substr(0, cut.length() - 1).strip_edges()
-	return [key, ""]
+static func notice_board_rect(places: Dictionary, to_screen: Callable, k: float) -> Rect2:
+	## The notice board on screen (2026-12-19): at the top of the plaza, between its planters (art.gd place_sprites),
+	## a tile and a half wide and 1.6 tall, its foot two tiles in from the square's top edge. Rect2() with no plaza.
+	if not places.has("plaza") or not (places["plaza"].get("rect") is Array) or places["plaza"]["rect"].size() < 4:
+		return Rect2()
+	var r: Array = places["plaza"]["rect"]
+	var w := minf(1.5, float(r[2]) * 0.3)
+	var h := 1.6
+	var foot := Vector2(float(r[0]) + float(r[2]) / 2.0, float(r[1]) + minf(2.0, float(r[3]) * 0.25))
+	var top: Vector2 = to_screen.call(foot - Vector2(w / 2.0, h))
+	return Rect2(top, Vector2(w, h) * k)
 
 
-static func brief_rows(cues: Array, inner: float, first_h: float, room: float) -> Array:
-	## Wrap cues inside `inner` px, and drop trailing cue rows if a short viewport cannot fit them beneath line 1.
-	var rows := []
-	for raw in cues:
-		var c := fit_cue(raw, inner)
-		if rows.is_empty() or (not rows[-1].is_empty() and Look.keys_width(rows[-1] + [c]) > inner):
-			rows.append([])
-		rows[-1].append(c)
-	while not rows.is_empty() and 14.0 + first_h + 8.0 + rows.size() * 28.0 + 6.0 > room:
-		rows.pop_back()
-	return rows
-
-
-static func brief_fit(heights: Array, chrome: float, room: float) -> int:
-	## How many of the arrival card's lines (each `heights[i]` tall, top first: most pressing first) fit in `room`
-	## with the card's own `chrome` (its edges and its keys); at least one, the card's first line, always.
-	var used := chrome
-	var n := 0
-	for hh in heights:
-		if n > 0 and used + float(hh) > room:
-			break
-		used += float(hh)
-		n += 1
-	return n
+static func draw_board(ci: CanvasItem, box: Rect2, a: float) -> void:
+	## The notice board, drawn: two dark posts, a plank roof, a wooden face and three pinned sheets of paper.
+	var x := box.position.x
+	var y := box.position.y
+	var w := box.size.x
+	var h := box.size.y
+	var dark := Color(0.32, 0.2, 0.11, a)
+	var wood := Color(0.55, 0.36, 0.2, a)
+	var paper := Color(0.93, 0.89, 0.78, a)
+	var ink := Color(0.45, 0.4, 0.34, a)
+	var pin := Color(0.78, 0.2, 0.16, a)
+	Art.shadow(ci, Vector2(box.get_center().x, box.end.y), w * 0.5, maxf(2.0, h * 0.08), 0.24 * a)
+	var pw := maxf(2.0, w * 0.09)
+	ci.draw_rect(Rect2(x + w * 0.14, y + h * 0.12, pw, h * 0.88), dark)
+	ci.draw_rect(Rect2(x + w * 0.86 - pw, y + h * 0.12, pw, h * 0.88), dark)
+	var face := Rect2(x + w * 0.04, y + h * 0.17, w * 0.92, h * 0.46)
+	ci.draw_rect(face, wood)
+	ci.draw_rect(face, dark, false, maxf(1.0, w * 0.03))
+	ci.draw_colored_polygon(PackedVector2Array([Vector2(x - w * 0.04, y + h * 0.14), Vector2(x + w * 0.5, y),
+			Vector2(x + w * 1.04, y + h * 0.14), Vector2(x + w * 1.04, y + h * 0.19), Vector2(x - w * 0.04, y + h * 0.19)]), dark)
+	for i in 3:
+		var sheet := Rect2(x + w * (0.1 + 0.29 * float(i)), y + h * (0.23 + 0.03 * float(i % 2)), w * 0.22, h * 0.3)
+		ci.draw_rect(sheet, paper)
+		for j in 3:
+			var ly := sheet.position.y + sheet.size.y * (0.35 + 0.2 * float(j))
+			ci.draw_line(Vector2(sheet.position.x + sheet.size.x * 0.15, ly), Vector2(sheet.end.x - sheet.size.x * 0.15, ly), ink, maxf(1.0, h * 0.012))
+		ci.draw_circle(Vector2(sheet.get_center().x, sheet.position.y + sheet.size.y * 0.12), maxf(1.5, w * 0.025), pin)
 
 
 static func fog_alpha(night: float) -> float:

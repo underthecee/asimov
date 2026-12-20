@@ -1,12 +1,12 @@
 # Headless, no server (the frames are handed to the real client by hand):
-#   godot --headless --path client/godot --script res://tests/test_arrival_backlog.gd -- --url ws://127.0.0.1:9/ --inhabit 0 --brief 1
-# The arrival card and the story thread in the real client (main.tscn, ctl_inhabitant.gd, live_client.gd) as the
-# welcome's backlog comes in: a paused world sends no tick, so each "events" chunk, however late (past the 1 s
-# catch-up timer), feeds what it brings and the card and thread follow it then, open or not. Put away with H, the
-# card stays away whatever chunk or catch-up comes after; a second welcome starts it all over. The card's hello,
-# the story thread's "Say hello to" and the Enter key name the same villager (ctl_inhabitant.listener). The welcome
-# is the engine's own (tests/fixtures/arrival-welcome.json, make_arrival_fixture.py): villager 0 at the plaza with
-# 3, 6 and 7 awake, 3 the nearest. Exits 1 on any failure.
+#   godot --headless --path client/godot --script res://tests/test_arrival_backlog.gd -- --url ws://127.0.0.1:9/ --inhabit 0
+# The welcome's backlog in the real client (main.tscn, ctl_inhabitant.gd, live_client.gd) as it comes in: a paused world
+# sends no tick, so each "events" chunk, however late (past the 1 s catch-up timer), feeds what it brings then, and the
+# promises follow it (the list the journal and the conversation's strip read), each event taken in once. Nothing pops
+# up over the world as it lands: the clean view has no arrival card or story line (2026-12-19), and H is no key. A
+# second welcome starts it all over. Enter names one villager (ctl_inhabitant.listener): whoever just spoke to you
+# unprompted, else the nearest who can hear you. The welcome is the engine's own (tests/fixtures/arrival-welcome.json,
+# make_arrival_fixture.py): villager 0 at the plaza with 3, 6 and 7 awake, 3 the nearest. Exits 1 on any failure.
 extends SceneTree
 
 const FIXTURE := "res://tests/fixtures/arrival-welcome.json"
@@ -25,8 +25,8 @@ func check(ok: bool, what: String) -> void:
 
 func _init() -> void:
 	var a := OS.get_cmdline_user_args()
-	if not ("--inhabit" in a and "--brief" in a):
-		printerr("usage: ... --script res://tests/test_arrival_backlog.gd -- --url ws://127.0.0.1:9/ --inhabit 0 --brief 1")
+	if not "--inhabit" in a:
+		printerr("usage: ... --script res://tests/test_arrival_backlog.gd -- --url ws://127.0.0.1:9/ --inhabit 0")
 		quit(1)
 		return
 	welcome = JSON.parse_string(FileAccess.get_file_as_string(FIXTURE))
@@ -46,126 +46,111 @@ func _chunk(evs: Array) -> void:
 	_frame({"type": "events", "events": evs})
 
 
-func _warm() -> Array:
-	var out := []
-	for l in ctl.brief_lines:
-		out.append(str(l[0]))
-	return out
+func _said() -> String:
+	## The promises as the controller lists them (promise_list.lines, with the place and the hour named).
+	return str(ctl.ui["promises"].text)
 
 
-func _press_h() -> void:
+func _key(code: Key) -> void:
 	var ev := InputEventKey.new()
-	ev.keycode = KEY_H
-	ev.physical_keycode = KEY_H
+	ev.keycode = code
+	ev.physical_keycode = code
 	ev.pressed = true
 	ctl._game_input(ev)
+
+
+func _nothing_up() -> bool:
+	## Nothing over the world that the player didn't open: no conversation, page, journal, map, menu or recap.
+	return not ctl.convo.visible and not ctl._modal() and not ctl.journal.visible and not ctl.vmap.visible \
+			and (ctl.board == null or not ctl.board.is_open()) and (ctl.stall == null or not ctl.stall.is_open())
 
 
 func _run() -> void:
 	await process_frame
 	await process_frame
 	ctl = main.get("ctl")
-	if ctl == null or ctl.client == null or not ctl.brief_on:
-		printerr("FAIL: no inhabitant controller with the arrival card on")
+	if ctl == null or ctl.client == null or not ctl.game:
+		printerr("FAIL: no clean-view inhabitant controller")
 		quit(1)
 		return
 	var me := int(welcome["world"]["me"]["id"])
 	var tick := int(welcome["view"]["tick"])
 
-	# 1. The welcome alone: the card waits for the backlog.
+	# 1. The welcome alone: nothing fed yet, nothing over the world, and no card or story line to wait on it.
 	_frame(welcome)
-	check(not ctl.brief_open and not ctl.brief_shown, "the card opened before any backlog")
+	check(not ctl._caught_up and ctl._fed.is_empty(), "the welcome alone fed something")
+	for gone in ["brief_on", "brief_open", "brief_lines", "brief_cues", "thread_now", "card", "deck"]:
+		check(ctl.get(gone) == null, "the controller still keeps the arrival card's or story's " + gone)
+	check(_nothing_up(), "something opened over the world on the welcome")
 
-	# 2. The first chunk: it catches up and opens the card with what it brought (3 owes you 5 coin by dusk).
+	# 2. The first chunk: it catches up and feeds what it brought (3 owes you 5 coin by dusk), and nothing pops up.
 	_chunk([{"id": 500, "kind": "contract", "tick": tick - 10, "origin": "rule", "actor": 3, "data": {"parties": [3, me],
 		"with": me, "clauses": [{"by": 3, "to": me, "kind": "hand", "what": {"coin": 5}, "due": 108, "state": "open"}]}}])
-	check(ctl.brief_open and ctl.brief_shown, "the first chunk didn't open the card")
-	check(_warm().has("Roellen Kaorri owes you 5 coin by dusk today."), "the first chunk's promise: " + str(_warm()))
-	check(str(ctl.thread_now.get("headline", "")).begins_with("Roellen owes you 5 coin"), "thread: " + str(ctl.thread_now))
+	check(ctl._caught_up and ctl._fed.has(500), "the first chunk wasn't fed")
+	check(_said().contains("Roellen Kaorri owes you 5 coin by dusk today."), "the first chunk's promise: " + _said())
+	check(_nothing_up(), "the first chunk opened something over the world")
 
-	# 3. A chunk well past the catch-up timer, the world still paused (no tick): fed then, the card rebuilt in
-	# place, the thread with it. 2 of the 5 coin paid (receipt toward the clause): 3 left.
+	# 3. A chunk well past the catch-up timer, the world still paused (no tick): fed then, the list with it. 2 of the
+	# 5 coin paid (receipt toward the clause): 3 left.
 	await create_timer(1.4).timeout
-	var ver: int = ctl.brief_ver
 	_chunk([{"id": 501, "kind": "receipt", "tick": tick - 5, "origin": "rule", "actor": 3, "data": {"action": "give_coin",
 		"ok": true, "why": "paid", "to": me, "coin": 2, "toward": [500, 0], "pays": 2}}])
-	check(ctl.brief_ver > ver and ctl.brief_open, "a late chunk didn't rebuild the open card")
-	check(_warm().has("Roellen Kaorri owes you 3 coin by dusk today.") and not _warm().has("Roellen Kaorri owes you 5 coin by dusk today."),
-			"a partial payment in a late chunk: " + str(_warm()))
-	check(str(ctl.thread_now.get("headline", "")).begins_with("Roellen owes you 3 coin"), "late thread: " + str(ctl.thread_now))
 	check(ctl._fed.has(500) and ctl._fed.has(501), "a chunk's events weren't fed")
+	check(_said().contains("Roellen Kaorri owes you 3 coin by dusk today.") and not _said().contains("owes you 5 coin"),
+			"a partial payment in a late chunk: " + _said())
 
-	# 3b. Replaying receipt 501 never subtracts 2 coin twice across card, thread or promises.
+	# 3b. Replaying receipt 501 never subtracts 2 coin twice, in the list or the promises.
 	_chunk([{"id": 501, "kind": "receipt", "tick": tick - 5, "origin": "rule", "actor": 3, "data": {"action": "give_coin",
 		"ok": true, "why": "paid", "to": me, "coin": 2, "toward": [500, 0], "pays": 2}}])
-	check(_warm().has("Roellen Kaorri owes you 3 coin by dusk today."), "duplicate receipt on card: " + str(_warm()))
-	check(str(ctl.thread_now.get("headline", "")).begins_with("Roellen owes you 3 coin"), "duplicate receipt on thread: " + str(ctl.thread_now))
+	check(_said().contains("Roellen Kaorri owes you 3 coin by dusk today."), "duplicate receipt in the list: " + _said())
 	check(ctl.promises.get(500, [{}])[0].get("what", {}) == {"coin": 3}, "duplicate receipt in promises: " + str(ctl.promises))
 
-	# 4. H puts it away: no later chunk, catch-up or tick opens it again; the lines still follow.
-	ctl.brief_toggle()
-	check(not ctl.brief_open and ctl.brief_dismissed, "H didn't put the card away")
+	# 4. H is no key, and a later chunk or catch-up opens nothing: the list still follows.
+	_key(KEY_H)
+	check(_nothing_up(), "H opened something over the world")
 	await create_timer(1.2).timeout
 	_chunk([{"id": 502, "kind": "contract", "tick": tick - 2, "origin": "rule", "actor": me, "data": {"parties": [me, 6],
 		"with": 6, "clauses": [{"by": me, "to": 6, "kind": "hand", "what": {"food": 1}, "due": 108, "state": "open"}]}}])
 	ctl._catch_up()
-	ctl._brief_first()
-	check(not ctl.brief_open, "a late chunk reopened a card the player put away")
-	check(_warm().has("You owe Saro Talenba 1 food by dusk today."), "the put-away card stopped following: " + str(_warm()))
-	ctl.brief_toggle()
-	check(ctl.brief_open, "H didn't bring the card back")
-	ctl.brief_toggle()
+	check(_nothing_up(), "a late chunk opened something over the world")
+	check(_said().contains("You owe Saro Talenba 1 food by dusk today."), "the list stopped following: " + _said())
 
-	# 5. A second welcome on this controller starts over: fed anew, the card may open once again.
+	# 5. A second welcome on this controller starts over: fed anew, the list empty until its backlog comes.
 	_frame(welcome)
-	check(not ctl._caught_up and not ctl.brief_shown and not ctl.brief_dismissed and ctl._fed.is_empty(),
+	check(not ctl._caught_up and ctl._fed.is_empty() and ctl.promises.is_empty() and _said() == "",
 			"a second welcome kept the last session's state")
 	_chunk([{"id": 600, "kind": "talk", "tick": tick - 30, "origin": "rule", "actor": 6, "data": {"with": 7, "place": "plaza"}}])
-	check(ctl.brief_open and ctl._fed.has(600), "the second welcome's backlog didn't open the card")
+	check(ctl._caught_up and ctl._fed.has(600), "the second welcome's backlog wasn't fed")
 
-	# 6. One listener: Enter's (the nearest who can hear: 3), the card's hello and the thread's greeting.
+	# 6. One listener: Enter opens the conversation on the nearest who can hear you (3), its line ready to type.
 	var who: int = ctl.listener()
 	check(who == 3, "the nearest hearer isn't 3: %d" % who)
-	ctl._brief_build()
-	ctl._update_thread()
-	check(_warm().has("Roellen Kaorri is right here. Say hello."), "the card's hello: " + str(_warm()))
-	check(int(ctl.thread_now.get("target_id", -1)) == 3 and ctl.thread_now.get("beat_text") == "Say hello to Roellen",
-			"the thread's hello: " + str(ctl.thread_now))
-	check(ctl.brief_cues.has(["Enter", "talk to Roellen Kaorri"]), "Enter's cue: " + str(ctl.brief_cues))
-	# someone who just spoke to you unprompted comes first, on all three at once
+	_key(KEY_ENTER)
+	check(ctl.convo.visible and int(ctl.convo.target_id) == 3 and ctl.chat_open, "Enter didn't open the conversation on 3")
+	_key(KEY_ESCAPE)
+	check(not ctl.convo.visible, "Esc didn't put the conversation away")
+	# someone who just spoke to you unprompted comes first
 	ctl.unprompted_by = 7
 	ctl.unprompted_at = Time.get_ticks_msec() / 1000.0
-	ctl._brief_build()
-	ctl._update_thread()
 	check(ctl.listener() == 7, "Enter doesn't go to whoever just spoke to you")
-	check(_warm().has("Tariel Talenba is right here. Say hello."), "the card's hello after 7 spoke: " + str(_warm()))
-	check(int(ctl.thread_now.get("target_id", -1)) == 7 and ctl.thread_now.get("beat_text") == "Say hello to Tariel",
-			"the thread's hello after 7 spoke: " + str(ctl.thread_now))
-	check(ctl.brief_cues.has(["Enter", "talk to Tariel Talenba"]), "Enter's cue after 7 spoke: " + str(ctl.brief_cues))
-	# a stale aim is never used: near_to set wrong is worked out afresh before the card is built
+	_key(KEY_ENTER)
+	check(ctl.convo.visible and int(ctl.convo.target_id) == 7, "Enter didn't open on 7, who just spoke to you")
+	_key(KEY_ESCAPE)
+	# a stale aim is never used: near_to set wrong is worked out afresh
 	ctl.unprompted_by = -1
 	ctl.near_to = 6
-	ctl._brief_build()
-	ctl._update_thread()
-	check(_warm().has("Roellen Kaorri is right here. Say hello.") and ctl.near_to == 3, "a stale near_to named: " + str(_warm()))
+	check(ctl.listener() == 3 and ctl.near_to == 3, "a stale near_to named: %d" % ctl.near_to)
 
-	# 6b. Live `heard` frame from villager 7 while paused immediately syncs card, cue and thread without manual calls;
-	# expiring unprompted_at and calling process() immediately reverts all three back to Roellen (3).
+	# 6b. A live `heard` frame from villager 7 while paused turns Enter to them at once; once it is old (process()
+	# past UNPROMPTED_S), Enter is the nearest's (3) again.
 	_frame({"type": "heard", "tick": tick, "lines": [{"who": 7, "name": "Tariel Talenba", "to": me, "text": "Hey there."}]})
 	check(ctl.listener() == 7, "heard frame didn't switch Enter to 7")
-	check(_warm().has("Tariel Talenba is right here. Say hello."), "heard frame left card stale: " + str(_warm()))
-	check(int(ctl.thread_now.get("target_id", -1)) == 7 and ctl.thread_now.get("beat_text") == "Say hello to Tariel",
-			"heard frame left thread stale: " + str(ctl.thread_now))
-	check(ctl.brief_cues.has(["Enter", "talk to Tariel Talenba"]), "heard frame left Enter cue stale: " + str(ctl.brief_cues))
 	ctl.unprompted_at = Time.get_ticks_msec() / 1000.0 - ctl.UNPROMPTED_S - 1.0
 	ctl.process(0.016)
-	check(ctl.listener() == 3, "expiry didn't revert Enter to 3")
-	check(_warm().has("Roellen Kaorri is right here. Say hello."), "expiry left card stale: " + str(_warm()))
-	check(int(ctl.thread_now.get("target_id", -1)) == 3 and ctl.thread_now.get("beat_text") == "Say hello to Roellen",
-			"expiry left thread stale: " + str(ctl.thread_now))
-	check(ctl.brief_cues.has(["Enter", "talk to Roellen Kaorri"]), "expiry left Enter cue stale: " + str(ctl.brief_cues))
+	check(ctl.listener() == 3 and ctl.unprompted_by == -1, "expiry didn't revert Enter to 3")
+	check(_nothing_up(), "a heard line opened something over the world")
 
-	# 6c. Id-less present entry causes zero script errors across view/tick/2 rendered frames + say_once.
+	# 6c. An id-less present entry causes no script error across view, tick, 2 rendered frames and say_once.
 	var ghost_view: Dictionary = welcome["view"].duplicate(true)
 	ghost_view["tick"] = tick + 1
 	ghost_view["present"].insert(0, {"name": "Ghost"})
@@ -179,8 +164,7 @@ func _run() -> void:
 	check(ctl.listener() == 3, "id-less present entry changed listener")
 	check(not ctl.journal.people.values().any(func(p): return str(p.get("name", "")) == "Ghost"),
 			"Ghost entered journal people: " + str(ctl.journal.people))
-	check(not _warm().any(func(l): return str(l).contains("Ghost")),
-			"Ghost appeared in arrival card: " + str(_warm()))
+	check(not _said().contains("Ghost"), "Ghost appeared in the promises: " + _said())
 
 	# 7. Chunk-boundary invariance, zero false debt reminders & clean second welcome:
 	# Repro at tick 60: player-owed 5-coin due 72 + kept at 55 + 9-coin due 108 in 3 chunks vs 1 chunk.
@@ -200,33 +184,31 @@ func _run() -> void:
 	_chunk([k711])
 	_chunk([c712])
 	_frame({"type": "tick", "tick": 60, "events": [], "view": t60_welcome["view"]})
-	var three_chunk_thread: Dictionary = ctl.thread_now.duplicate(true)
-	check(str(three_chunk_thread.get("headline", "")).begins_with("You owe Roellen 9 coin")
-			and not three_chunk_thread.get("done", false),
-			"3-chunk backlog got stuck on settled or wrong debt: " + str(three_chunk_thread))
+	var three_said := _said()
+	var three_book: Dictionary = ctl.promises.duplicate(true)
+	check(three_said.contains("You owe Roellen Kaorri 9 coin") and not three_said.contains("You owe Roellen Kaorri 5 coin"),
+			"3-chunk backlog listed a settled or wrong debt: " + three_said)
 	check(not ctl.chat_lines.any(func(l): return str(l).contains("Due soon:")),
 			"3-chunk backlog emitted false Due soon chat reminder: " + str(ctl.chat_lines))
 	check(not ctl.ui["feed"].get_parsed_text().contains("Due soon:"),
 			"3-chunk backlog emitted false Due soon feed reminder")
 
-	# Second welcome wipes previous card, promises, feed, and chat clean; 1-chunk matches 3-chunk.
+	# Second welcome wipes previous promises, feed, and chat clean; 1-chunk matches 3-chunk.
 	ctl._chat_add("Due soon: stale test line.")
 	ctl._chat_draw()
-	check(ctl.brief_open, "card wasn't open before second welcome")
 	_frame(t60_welcome)
-	check(not ctl.brief_open, "second welcome left previous card open")
 	check(ctl.chat_lines.is_empty() and ctl.ui["chat_log"].text == "" and ctl.ui["feed"].get_parsed_text() == "",
 			"second welcome kept chat or feed: %s / %s / %s" % [ctl.chat_lines, ctl.ui["chat_log"].text, ctl.ui["feed"].get_parsed_text()])
-	check(not ctl.thread_now.get("done", false) and ctl.promises.is_empty(),
-			"second welcome kept old thread or promises: %s / %s" % [ctl.thread_now, ctl.promises])
+	check(ctl.promises.is_empty() and _said() == "", "second welcome kept old promises: %s / %s" % [ctl.promises, _said()])
 	_chunk([c710, k711, c712])
 	_frame({"type": "tick", "tick": 60, "events": [], "view": t60_welcome["view"]})
-	check(ctl.thread_now == three_chunk_thread,
-			"1-chunk vs 3-chunk mismatch: %s vs %s" % [ctl.thread_now, three_chunk_thread])
+	check(ctl.promises == three_book and _said() == three_said,
+			"1-chunk vs 3-chunk mismatch: %s vs %s" % [_said(), three_said])
 	check(not ctl.chat_lines.any(func(l): return str(l).contains("Due soon:")),
 			"1-chunk backlog emitted false Due soon chat reminder: " + str(ctl.chat_lines))
 
-	# 8. Home appointment headline preserves place and 10:00 tomorrow (both home_3 and shared home_0 with owner=3).
+	# 8. A meeting at a home keeps its place and 10:00 tomorrow (home_3, and the shared home_0 with owner=3), in the
+	# list and on the conversation's strip.
 	for appt in [{"id": 800, "place": "home_3", "extras": {}}, {"id": 801, "place": "home_0", "extras": {"owner": 3}}]:
 		_frame(t60_welcome)
 		var clause := {"by": 3, "to": me, "kind": "come", "what": {}, "due": 210, "state": "open",
@@ -235,8 +217,14 @@ func _run() -> void:
 			clause[ek] = appt["extras"][ek]
 		_chunk([{"id": int(appt["id"]), "kind": "contract", "tick": 58, "origin": "rule", "actor": 3,
 				"data": {"parties": [3, me], "with": me, "clauses": [clause]}}])
-		check(ctl.thread_now.get("headline", "") == "Meet Roellen at Roellen's home at 10:00 tomorrow",
-				"home appointment headline (%s): %s" % [appt["place"], str(ctl.thread_now)])
+		check(_said().contains("Roellen Kaorri owes you a visit at Roellen Kaorri's home at 10:00 tomorrow."),
+				"home appointment (%s): %s" % [appt["place"], _said()])
+		ctl.convo.open(3, false)
+		await process_frame
+		await process_frame
+		check(ctl.convo._strip_box.visible and ctl.convo._strip.text.contains("a visit") and ctl.convo._strip.text.contains("10:00 tomorrow"),
+				"home appointment on the strip (%s): %s" % [appt["place"], ctl.convo._strip.text])
+		ctl.convo.close()
 
 	# 9. Open conversation, HUD ledger_cue, journal_unread and recap reset across a second welcome (Astra tick-59/60 repro).
 	var c712_fresh := c712.duplicate(true)
@@ -266,9 +254,6 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	await create_timer(1.2).timeout
-	check(ctl.brief_open, "card wasn't open before H dismiss")
-	_press_h()
-	check(not ctl.brief_open, "real H press did not dismiss arrival card")
 	check(ctl.convo.visible, "open convo closed on second welcome")
 	check(ctl.convo._strip.text.contains("2 coin") and not ctl.convo._strip.text.contains("9 coin"),
 			"open convo kept stale 9 coin strip: %s" % ctl.convo._strip.text)
@@ -289,26 +274,27 @@ func _run() -> void:
 
 	_frame(t60_welcome)
 	ctl.convo.close()
-	ctl.convo.open(3, false)
 	await process_frame
 	await process_frame
 	await create_timer(1.2).timeout
 	check(not ctl.arc._recap.visible and not ctl.arc._menu.visible and ctl.arc._recap_text.text == "",
 			"empty second welcome left recap or menu visible: %s / %s / %s" % [
 				ctl.arc._recap.visible, ctl.arc._menu.visible, ctl.arc._recap_text.text])
-	check(ctl.brief_open, "empty second welcome didn't reopen arrival card after 1.2s")
-	_press_h()
-	check(not ctl.brief_open, "stale modal intercepted H after second welcome")
+	_key(KEY_ENTER)  # no stale recap or menu holds the keys: Enter opens on the nearest
+	check(ctl.convo.visible and int(ctl.convo.target_id) == 3, "a stale modal held Enter after the second welcome")
+	await process_frame
+	await process_frame
 	check(not ctl.convo._thread.text.contains("Previous session only."),
 			"reopened convo after empty welcome kept stale dialogue: %s" % ctl.convo._thread.text)
-	check(ctl.convo._strip.text == "", "reopened convo after empty welcome kept strip: %s" % ctl.convo._strip.text)
+	check(ctl.convo._strip.text == "" and not ctl.convo._strip_box.visible,
+			"reopened convo after empty welcome kept strip: %s" % ctl.convo._strip.text)
 	check(int(ctl.arc.stats.get("promises_made", -1)) == 0 and ctl.ledger_cue.is_empty()
 			and not ctl.journal_unread and ctl.floaters.is_empty(),
 			"empty second welcome leaked recap/cue/unread/floaters: %s / %s / %s / %s" % [
 				ctl.arc.stats, ctl.ledger_cue, ctl.journal_unread, ctl.floaters])
 
 	if bad.is_empty():
-		print("arrival backlog: ok (late chunks feed the card and thread, H keeps it away, a second welcome starts over, one listener)")
+		print("arrival backlog: ok (late chunks feed the promises with nothing popping up, H is no key, a second welcome starts over, one listener)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
