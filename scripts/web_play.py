@@ -3062,13 +3062,12 @@ button.spot canvas{width:56px;height:56px}.premise{font-size:14px;padding:13px 2
 #enter,.gate button{transition:opacity .14s ease}}
 </style></head><body class="{{VISTA}}"><div class="hero" aria-hidden="true"></div>
 <details class="controls-drawer"><summary>Controls</summary><div class="keys"><h2>Controls</h2><table>
-<tr><td>click</td><td>a villager to <strong>talk</strong>: type freely, <kbd>Enter</kbd> to send, <kbd>Esc</kbd> to close</td></tr>
-<tr><td>click</td><td>a field, tree, thing, stall or notice board to work or use it</td></tr>
-<tr><td><kbd>Enter</kbd></td><td>talk to whoever is nearest</td></tr>
-<tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows / click</td><td>walk</td></tr>
-<tr><td><kbd>M</kbd></td><td>village map</td></tr>
+<tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Click</td><td>move</td></tr>
+<tr><td>Click / <kbd>Space</kbd></td><td>act &amp; talk: a villager, a field, a tree, a thing, a stall, the notice board or your bed</td></tr>
+<tr><td><kbd>Enter</kbd></td><td><strong>talk</strong> to whoever is nearest: type freely, <kbd>Enter</kbd> to send, <kbd>Esc</kbd> to close</td></tr>
+<tr><td><kbd>M</kbd></td><td>map</td></tr>
 <tr><td><kbd>J</kbd></td><td>journal</td></tr>
-<tr><td><kbd>Esc</kbd></td><td>menu / close</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>close / menu</td></tr>
 </table>
 <p class="more"><kbd>R</kbd> rejoin · wheel zooms · <kbd>F11</kbd> full screen</p>
 </div></details>

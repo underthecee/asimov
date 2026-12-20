@@ -1,33 +1,34 @@
 # Aorangi Wave B (03-client-ux-spec.md §2.2): the notice board at the plaza. A click on the board standing there
 # (map_view.notice_board_rect, 2026-12-19; before, the E item "Read the notice board") opens a parchment page in
-# the stall page's slot (top right, from y = TOP, the conversation stage's width), and Esc or its × chip put it away
-# (E still does, unsaid: the clean view teaches no E, playtest P2-2). It posts only what is true: the chest's coin as
-# the engine holds it (the view's reading, sent only at the plaza, so the page closes the moment a view comes without
-# it), last night's tithes when the protocol sends them, the granary when an E156 world keeps one, and your own
-# tithes this year, the client's sum of your `tithe` events. No civic meter, no progress bar: the overflow above the
-# reserve has no use in the world yet (D7), and when it gets one the board takes a `spent_line`. Nothing in it takes
-# the keyboard's focus.
+# the stall page's slot (top right, from y = TOP, the conversation stage's width), and Esc, its × chip or a click on
+# the map (ctl_inhabitant._click) put it away, as a Stardew shop's page goes (2026-12-20): Esc is its only key. It
+# posts only what is true: the chest's coin as the engine holds it (the view's reading, sent only at the plaza, so the
+# page closes the moment a view comes without it), last night's tithes when the protocol sends them, the granary when
+# an E156 world keeps one, and your own tithes this year, the client's sum of your `tithe` events. No civic meter, no
+# progress bar: the overflow above the reserve has no use in the world yet (D7), and when it gets one the board takes
+# a `spent_line`. Nothing in it takes the keyboard's focus.
 # Wave E C-E3 (Engine 157, blueprint §2.5), each only when the view carries its field, so that against Engine 156 the
 # page is PR #299's: view.chest's `float` ("Float kept: 60 coin"); its `last_day` as the spend line ("Yesterday the
 # chest: took 41 in tithes · paid the watch 30 · …", spent_line_for: the parts above zero, and never a time of day:
 # the watch is paid through the day, not at 23:50); and, with view.offer.give_chest, chips that give the village coin
-# ("Give 1 coin", 5 or 10, each while you hold that much: keys 1 to 3) or one food to the granary (key 4, where
-# view.chest keeps one). A chip only says what you chose, as `give(what, count)`: the board holds no ctl and sends
-# nothing. The foot says how it went, from the engine's receipt (take_receipt, receipt_line), never from the press.
+# ("Give 1 coin", 5 or 10, each while you hold that much) or one food to the granary (where view.chest keeps one),
+# each clicked: no number is a key, and no label names one (2026-12-20). A chip only says what you chose, as
+# `give(what, count)`: the board holds no ctl and sends nothing. The foot says how it went, from the engine's receipt
+# (take_receipt, receipt_line), never from the press.
 # The page keeps the last reading it showed (last_read, the dawn card's "read yesterday"); reading_line says a kept
 # reading's granary, and reading_of keeps one as the Journal keeps it.
 # Wiring (ctl_inhabitant, C-E2/C-EI): open(civic, my_tithes, "", client.view), so the chips and the reading's tick
-# come with the first view; keep board and convo one-at-a-time (like stall) before setting board.digit_keys = true,
-# so keys 1-4 never steal the chat line's digits; give -> live_client.act_args("give_chest", {"what": what,
-# "count": count}); your give_chest receipts -> take_receipt(e); chest_read = reading_of(civic, tick) and the
-# Journal's reading_line(..., chest_read.granary); dawn_card's ctx.board_read = last_read(); forget() for another body.
+# come with the first view; board and convo one at a time (like stall); give -> live_client.act_args("give_chest",
+# {"what": what, "count": count}); your give_chest receipts -> take_receipt(e); chest_read = reading_of(civic, tick)
+# and the Journal's reading_line(..., chest_read.granary); dawn_card's ctx.board_read = last_read(); forget() for
+# another body.
 # lines_for() is pure, so tests/test_notice_board.gd reads it headless; tithes_this_year() sums the engine's own
 # tithes in the test (fixtures/days.json).
 extends PanelContainer
 
 signal opened
 signal closed
-signal give(what: String, count: int)   # Engine 157: a give chip or its key: {"action": "give_chest", what, count}
+signal give(what: String, count: int)   # Engine 157: a give chip clicked: {"action": "give_chest", what, count}
 
 const Look := preload("res://scripts/game_look.gd")
 const Almanac := preload("res://scripts/almanac.gd")
@@ -38,12 +39,11 @@ const TOP := 96.0        # stall_ui.TOP: the page's top edge, under the status p
 const RIGHT := 14.0      # stall_ui.RIGHT: its gap to the right edge
 const DAY := 144         # asiimov.sim_base.TICKS_PER_DAY, where a caller says none
 const TITLE := "Notice Board"
-const HINT := "Esc close"  # P2-2: E closes the page too, but no hint names it (the clean view teaches no E)
-const GIVE_COIN := [1, 5, 10]   # Engine 157: the coin chips, keys 1 to 3
-const FOOD_KEY := 4             # the food chip's key: one food to the granary
+const HINT := "Esc to close"  # the page's keys line: Esc is its only key (2026-12-20)
+const GIVE_HINT := "Click to give · Esc to close"  # ... while give chips are up: they are clicked
+const GIVE_COIN := [1, 5, 10]   # Engine 157: the coin chips
 
 var sfx = null           # an Sfx with play(name): "page" as it opens, as the stall page's
-var digit_keys := false  # opt-in: enable only once ctl_inhabitant keeps board and convo one-at-a-time, so 1–4 never steal typed digits
 
 var _built := false
 var _lines: Array = []
@@ -208,44 +208,30 @@ static func offered(v: Dictionary) -> bool:
 
 
 static func give_chips(v: Dictionary) -> Array:
-	## The give chips a view offers, each {label, what, count, key}: "Give 1 coin", "Give 5 coin" and "Give 10 coin"
-	## (keys 1 to 3), each while you hold that much coin (view.coin), and "Give 1 food to the granary" (key 4) where the
-	## chest keeps a granary (view.chest.granary) and you hold food (view.food). [] without view.offer.give_chest.
+	## The give chips a view offers, each {label, what, count}: "Give 1 coin", "Give 5 coin" and "Give 10 coin", each
+	## while you hold that much coin (view.coin), and "Give 1 food to the granary" where the chest keeps a granary
+	## (view.chest.granary) and you hold food (view.food). [] without view.offer.give_chest.
 	if not offered(v):
 		return []
 	var out := []
 	var coin := _count(v.get("coin"))
-	for i in GIVE_COIN.size():
-		var k: int = GIVE_COIN[i]
-		if coin >= k:
-			out.append({"label": "Give %d coin" % k, "what": "coin", "count": k, "key": i + 1})
+	for k in GIVE_COIN:
+		if coin >= int(k):
+			out.append({"label": "Give %d coin" % k, "what": "coin", "count": k})
 	var c = v.get("chest")
 	if c is Dictionary and (c as Dictionary).get("granary") is Dictionary and _count(v.get("food")) >= 1:
-		out.append({"label": "Give 1 food to the granary", "what": "food", "count": 1, "key": FOOD_KEY})
+		out.append({"label": "Give 1 food to the granary", "what": "food", "count": 1})
 	return out
 
 
-static func hint_for(chips: Array, with_digits: bool = true) -> String:
-	## The page's keys: "Esc close", and with give chips up, theirs first: "1-3 give coin · 4 give food · Esc close"
-	## (the coin chips shown are always keys 1 up: each needs the coin the one before it does, and more).
-	if not with_digits:
-		return HINT
-	var coin := []
-	var food := false
-	for c in chips:
-		if not c is Dictionary:
-			continue
-		if str(c.get("what", "")) == "coin":
-			coin.append(int(c.get("key", 0)))
-		elif str(c.get("what", "")) == "food":
-			food = true
-	var parts := []
-	if not coin.is_empty():
-		parts.append(("%d give coin" % coin[0]) if coin.size() == 1 else "%d-%d give coin" % [coin[0], coin[-1]])
-	if food:
-		parts.append("%d give food" % FOOD_KEY)
-	parts.append(HINT)
-	return " · ".join(parts)
+static func chip_name(c: Dictionary) -> String:
+	## A give chip's node name, from what it gives: "GiveCoin1", "GiveCoin5", "GiveCoin10", "GiveFood1".
+	return "Give%s%d" % [str(c.get("what", "")).capitalize(), int(c.get("count", 0))]
+
+
+static func hint_for(chips: Array) -> String:
+	## The page's keys line: "Esc to close", or with give chips up "Click to give · Esc to close". No number is a key.
+	return GIVE_HINT if chips.any(func(c): return c is Dictionary) else HINT
 
 
 static func receipt_line(e: Dictionary) -> String:
@@ -437,26 +423,14 @@ func foot_text() -> String:
 
 
 func key(ev: InputEventKey) -> bool:
-	## A key while the page is open: Esc puts it away (true: the page took it), and so does E, which no hint names
-	## (P2-2). Digit keys 1 to 4 are only active when digit_keys is true (default false so open conversations keep 1
-	## to 3); with give chips up and digit_keys on, 1 to 3 give that coin chip's coin and 4 the food chip's food, and
-	## one of those keys with its chip not shown gives nothing and still isn't the map's. Any other key is the map's,
-	## as every key but E and Esc is with no chips (Engine 156).
+	## A key while the page is open: Esc puts it away (true: the page took it). Every other key is the map's: a gift is
+	## a click on its chip, and no number or E does anything here.
 	if not visible or not ev.pressed or ev.echo:
 		return false
-	if ev.keycode in [KEY_ESCAPE, KEY_E] or ev.physical_keycode == KEY_E:
+	if ev.keycode == KEY_ESCAPE:
 		close()
 		return true
-	if not digit_keys or _chips.is_empty():
-		return false
-	var n: int = ev.physical_keycode if ev.physical_keycode >= KEY_1 and ev.physical_keycode <= KEY_9 else ev.keycode
-	if n < KEY_1 or n > KEY_1 + FOOD_KEY - 1:
-		return false
-	for c in _chips:
-		if int(c["key"]) == n - KEY_1 + 1:
-			_give(str(c["what"]), int(c["count"]))
-			break
-	return true
+	return false
 
 
 func close() -> void:
@@ -529,8 +503,8 @@ func _render(lines: Array) -> void:
 
 func _render_gives(inner: float) -> void:
 	## The give chips under the lines and the keys line to match. The chips are rebuilt only when they change, so a
-	## press isn't lost to a view's redraw; with none (Engine 156) the row is hidden and the keys line is PR #299's.
-	var sig := str(digit_keys) + "|" + JSON.stringify(_chips)
+	## press isn't lost to a view's redraw; with none (Engine 156) the row is hidden and the keys line is HINT.
+	var sig := JSON.stringify(_chips)
 	if sig != _chips_key:
 		_chips_key = sig
 		for c in _gives.get_children():
@@ -538,26 +512,20 @@ func _render_gives(inner: float) -> void:
 			c.queue_free()
 		for c in _chips:
 			var b := Look.chip(str(c["label"]))
-			b.name = "Give%d" % int(c["key"])
+			b.name = chip_name(c)
 			b.focus_mode = Control.FOCUS_NONE
-			var key_tag := (" (%d)" % int(c["key"])) if digit_keys else ""
-			b.tooltip_text = ("Give %d coin to the village chest%s" % [int(c["count"]), key_tag]) if str(c["what"]) == "coin" \
-					else "Give %d food to the village granary%s" % [int(c["count"]), key_tag]
+			b.tooltip_text = ("Give %d coin to the village chest" % int(c["count"])) if str(c["what"]) == "coin" \
+					else "Give %d food to the village granary" % int(c["count"])
 			b.pressed.connect(_give.bind(str(c["what"]), int(c["count"])))
 			_gives.add_child(b)
 	_gives.visible = not _chips.is_empty()
-	_hint.text = hint_for(_chips, digit_keys)
-	if _chips.is_empty() or not digit_keys:
-		_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
-	else:
-		_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART  # the longer keys line wraps on a narrow page
-		_hint.size = Vector2(inner, 0)
+	_hint.text = hint_for(_chips)
 	if _foot.visible:
 		_foot.size = Vector2(inner, 0)
 
 
 func _give(what: String, count: int) -> void:
-	## A chip pressed, or its key: what you chose goes to whoever listens (ctl_inhabitant sends it); nothing here.
+	## A chip clicked: what you chose goes to whoever listens (ctl_inhabitant sends it); nothing here.
 	give.emit(what, count)
 
 

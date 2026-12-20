@@ -4,15 +4,16 @@
 # nothing posted without a chest; JSON's float numbers; your tithes this year summed from your own tithe events,
 # against the tithes the engine took over four days (tests/fixtures/days.json) and across a year's turn; the
 # Journal's reading line. Then the page: the stall page's slot (top right from y = 96, the stage's width), nothing
-# that takes the keys, the × chip, E and Esc putting it away and no other key taken, one "page" sound, following the
-# reading and closing when a view comes without one, and every word in the font's glyphs.
+# that takes the keys, the × chip (clicked for real), Esc putting it away and no other key taken (E neither: Esc is its
+# only key, 2026-12-20), one "page" sound, following the reading and closing when a view comes without one, and every
+# word in the font's glyphs.
 # Wave E C-E3 (Engine 157): the spend line from view.chest.last_day (its parts above zero, in order, gifts naming their
 # good, never a time of day), the float kept, the granary in the reading line, the kept reading (reading_of); the give
 # chips gated on view.offer.give_chest, the purse and the granary; the keys line; a give_chest receipt in plain words,
-# each refusal too. Then the page with chips: 1 to 4 and a chip's press saying (what, count) on `give` and sending
-# nothing (it holds no ctl), a key whose chip isn't shown giving nothing, the foot from the receipt, E and Esc still
-# putting it away, the last reading kept with its tick; and against Engine 156 (no offer, no last_day, no float, no
-# granary) the page exactly as before: no chips, 1 to 4 the map's, the keys line PR #299's.
+# each refusal too. Then the page with chips: a real click on a chip saying (what, count) on `give` and sending nothing
+# (it holds no ctl), no number a key (2026-12-20, a Stardew shop: 1 to 4 are the map's, with chips or without, and no
+# label or tooltip names one), the foot from the receipt, Esc putting it away, the last reading kept with its tick;
+# and against Engine 156 (no offer, no last_day, no float, no granary) the page as before: no chips, the keys line Esc's.
 extends SceneTree
 
 const Board := preload("res://scripts/notice_board.gd")
@@ -61,6 +62,26 @@ func key_ev(code: int, physical := false, echo := false) -> InputEventKey:
 	return k
 
 
+func click(c) -> bool:
+	## A real left click at the middle of `c` as drawn (a pointer move, a press, a release through the window's input):
+	## false where `c` isn't a drawn control.
+	if not (c is Control) or (c as Control).get_global_rect().size.x <= 0.0:
+		return false
+	var at := (c as Control).get_global_rect().get_center()
+	var mv := InputEventMouseMotion.new()
+	mv.position = at
+	mv.global_position = at
+	root.push_input(mv)
+	for down in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = down
+		ev.position = at
+		ev.global_position = at
+		root.push_input(ev)
+	return true
+
+
 func shown_lines(board) -> Array:
 	return (board.find_child("Lines", true, false) as Control).get_children().map(func(l): return (l as Label).text)
 
@@ -70,6 +91,7 @@ func chip_texts(board) -> Array:
 
 
 func _init() -> void:
+	root.size = Vector2i(1024, 768)  # the hosts' size: a real click lands on a page drawn inside the window
 	_test_lines()
 	_test_tithes()
 	_test_spent()
@@ -87,10 +109,10 @@ func _finish() -> void:
 	if bad.is_empty():
 		print("notice_board: ok (both readings, last night, the granary, a spent line, nothing without a chest, floats; your " +
 				"tithes this year against the engine's over four days and across a year's turn; the reading line; the slot, " +
-				"no focus, ×, E, Esc, one page sound, the view's reading, glyphs; E157: the spend line's parts above zero in " +
-				"order, gifts, never a time; the float; the granary's reading line; the kept reading; the give chips by offer, " +
-				"purse and granary; the receipt's words; 1 to 4 and the chips saying (what, count), no ctl, the foot, E and Esc; " +
-				"E156's page unchanged; P2-2: no word on the page or in its source names E, which still puts it away)")
+				"no focus, × clicked, Esc alone its key, one page sound, the view's reading, glyphs; E157: the spend line's parts " +
+				"above zero in order, gifts, never a time; the float; the granary's reading line; the kept reading; the give chips " +
+				"by offer, purse and granary; the receipt's words; the chips clicked for real saying (what, count), no number a key, " +
+				"no ctl, the foot, Esc; E156's page unchanged; P2-2: no word on the page or in its source names E or a number key)")
 	else:
 		for x in bad.slice(0, 40):
 			printerr("FAIL: ", x)
@@ -235,9 +257,9 @@ func _test_chips() -> void:
 	var v := {"tick": 700, "place": "plaza", "coin": 12, "food": 2, "chest": {"coin": 312, "granary": {"food": 54, "target": 66}},
 			"offer": {"give_chest": [], "hail": []}}
 	var chips := Board.give_chips(v)
-	check(chips.map(func(c): return [c["label"], c["what"], c["count"], c["key"]]) == [["Give 1 coin", "coin", 1, 1],
-			["Give 5 coin", "coin", 5, 2], ["Give 10 coin", "coin", 10, 3], ["Give 1 food to the granary", "food", 1, 4]],
-			"the chips: %s" % [chips])
+	check(chips.map(func(c): return [c["label"], c["what"], c["count"], Board.chip_name(c)]) == [["Give 1 coin", "coin", 1, "GiveCoin1"],
+			["Give 5 coin", "coin", 5, "GiveCoin5"], ["Give 10 coin", "coin", 10, "GiveCoin10"], ["Give 1 food to the granary", "food", 1, "GiveFood1"]]
+			and chips.all(func(c): return not (c as Dictionary).has("key")), "the chips: %s" % [chips])
 	said(chips.map(func(c): return c["label"]))
 	var by_coin := {0: [], 1: [1], 4: [1], 5: [1, 5], 9: [1, 5], 10: [1, 5, 10], 250: [1, 5, 10]}
 	for coin in by_coin:
@@ -268,15 +290,16 @@ func _test_chips() -> void:
 	broke["coin"] = 0
 	broke["food"] = 0
 	check(Board.offered(broke) and Board.give_chips(broke).is_empty(), "the offer and nothing to give: %s" % [Board.give_chips(broke)])
-	# the keys line: PR #299's with no chips; the chips' keys first
+	# the keys line: Esc's alone with no chips; with chips up, that they are clicked (no number is a key, 2026-12-20)
 	var ff := v.duplicate(true)
 	ff["coin"] = 0
-	var hints := [[[], "Esc close"], [chips, "1-3 give coin · 4 give food · Esc close"],
-			[chips.slice(0, 2), "1-2 give coin · Esc close"], [chips.slice(0, 1), "1 give coin · Esc close"],
-			[Board.give_chips(ff), "4 give food · Esc close"]]
+	var hints := [[[], "Esc to close"], [chips, "Click to give · Esc to close"],
+			[chips.slice(0, 2), "Click to give · Esc to close"], [chips.slice(0, 1), "Click to give · Esc to close"],
+			[Board.give_chips(ff), "Click to give · Esc to close"]]
 	for h in hints:
 		check(said([Board.hint_for(h[0])]) == [h[1]], "the keys line: %s" % Board.hint_for(h[0]))
-	check(Board.hint_for(chips, false) == Board.HINT, "hint_for without digits: %s" % Board.hint_for(chips, false))
+	check(Board.hint_for([]) == Board.HINT and Board.hint_for(chips) == Board.GIVE_HINT and not "1" in Board.GIVE_HINT,
+			"hint_for: '%s' / '%s'" % [Board.hint_for([]), Board.hint_for(chips)])
 
 
 func _test_receipts() -> void:
@@ -346,7 +369,7 @@ func _test_page() -> void:
 			and sfx.played == ["page"] and opens.size() == 1, "the new reading: %s" % [board.lines_now()])
 	board.take_view({"tick": 501, "chest": {"coin": 321}})
 	check(board.lines_now() == ["Village chest: 321 coin", "Your tithes this year: 30 coin"], "your sum kept: %s" % [board.lines_now()])
-	# keys: another key is the map's; E and Esc put it away
+	# keys: another key is the map's (E too: 2026-12-20, Esc is the page's only key); Esc puts it away
 	var w_key := InputEventKey.new()
 	w_key.pressed = true
 	w_key.keycode = KEY_W
@@ -365,10 +388,14 @@ func _test_page() -> void:
 	echo.echo = true
 	echo.keycode = KEY_E
 	check(not board.key(echo) and board.is_open(), "a held E's echo")
-	check(board.key(e_key) and not board.is_open(), "E")
+	check(not board.key(e_key) and board.is_open(), "E put the page away")
+	check(board.key(esc) and not board.is_open(), "Esc after E")
 	board.open({"coin": 5}, 0)
-	(board.find_child("Close", true, false) as Button).pressed.emit()
-	check(not board.is_open(), "the × chip")
+	await process_frame
+	await process_frame
+	check(click(board.find_child("Close", true, false)), "the × chip isn't drawn")
+	await process_frame
+	check(not board.is_open(), "a real click on the × chip")
 	# a view without the reading: the body left the plaza, the page closes
 	board.open({"coin": 5}, 0)
 	board.take_view({"tick": 600, "place": "market"})
@@ -419,28 +446,28 @@ func _test_gives() -> void:
 	await process_frame
 	await process_frame
 	check(chip_texts(board) == ["Give 1 coin", "Give 5 coin", "Give 10 coin", "Give 1 food to the granary"] and gives.visible
-			and gives.get_children().map(func(b): return str(b.name)) == ["Give1", "Give2", "Give3", "Give4"],
+			and gives.get_children().map(func(b): return str(b.name)) == ["GiveCoin1", "GiveCoin5", "GiveCoin10", "GiveFood1"],
 			"the chips: %s, named %s, shown %s" % [chip_texts(board), gives.get_children().map(func(b): return str(b.name)), gives.visible])
-	# default digit_keys == false: chips work by click, keys 1-4 pass through (never steal convo starters), tooltips/hint honest
-	check(not board.digit_keys and hint.text == Board.HINT and hint.autowrap_mode == TextServer.AUTOWRAP_OFF,
-			"default digit_keys off: %s, '%s'" % [board.digit_keys, hint.text])
+	# no number is a key (2026-12-20, a Stardew shop): the chips are clicked, 1 to 4 pass through to the map (never a
+	# typed line's digits), and no tooltip or keys line names a key but Esc
+	check(board.get("digit_keys") == null and hint.text == Board.GIVE_HINT and hint.autowrap_mode == TextServer.AUTOWRAP_OFF,
+			"the board's keys: digit_keys %s, '%s'" % [board.get("digit_keys"), hint.text])
 	for b in gives.get_children():
-		for tag in ["(1)", "(2)", "(3)", "(4)"]:
-			check(not (b as Button).tooltip_text.contains(tag), "tooltip leaks key with digit_keys off: %s" % (b as Button).tooltip_text)
+		for tag in ["(1)", "(2)", "(3)", "(4)", "Shift", "key"]:
+			check(not (b as Button).tooltip_text.contains(tag), "a chip's tooltip names a key: %s" % (b as Button).tooltip_text)
 	for k in [KEY_1, KEY_2, KEY_3, KEY_4]:
 		check(not board.key(key_ev(k)) and not board.key(key_ev(k, true)) and board.is_open(),
-				"digit_keys off: key %d taken by the board" % (k - KEY_0))
-	check(gave.is_empty(), "digit_keys off: a key gave %s" % [gave])
-	(board.find_child("Give2", true, false) as Button).pressed.emit()
-	check(gave == [["coin", 5]] and board.is_open(), "digit_keys off: chip click gave %s" % [gave])
+				"key %d taken by the board" % (k - KEY_0))
+	check(gave.is_empty(), "a key gave %s" % [gave])
+	check(click(board.find_child("GiveCoin5", true, false)), "the 5 coin chip isn't drawn")
+	await process_frame
+	check(gave == [["coin", 5]] and board.is_open(), "a real click on the 5 coin chip gave %s" % [gave])
 	gave.clear()
-	# opt in (once ctl keeps board and convo one-at-a-time): keys 1-4 show in hint/tooltips and fire the chips
-	board.digit_keys = true
 	board.take_view(v, 23)
 	await process_frame
 	check(shown_lines(board) == ["Village chest: 312 coin", "Float kept: 60 coin", "Tithes last night: 41 coin", "Granary: 54 of 66 food",
 			"Your tithes this year: 23 coin", SPENT], "E157's lines: %s" % [shown_lines(board)])
-	check(hint.text == "1-3 give coin · 4 give food · Esc close", "the keys line: %s" % hint.text)
+	check(hint.text == "Click to give · Esc to close", "the keys line: %s" % hint.text)
 	words.append_array(chip_texts(board) + [hint.text] + gives.get_children().map(func(b): return (b as Button).tooltip_text))
 	for c in [board] + board.find_children("*", "Control", true, false):
 		check(c.focus_mode == Control.FOCUS_NONE, "%s takes the keys" % c.name)
@@ -449,10 +476,10 @@ func _test_gives() -> void:
 	var r := board.get_rect()
 	check(is_equal_approx(r.size.x, ConvoStage.width_for(1024.0)) and is_equal_approx(r.end.x, 1024.0 - Board.RIGHT)
 			and r.size.y > e156_h and r.end.y < 768.0 - 60.0, "the page with its chips: %s (E156's height %s)" % [r, e156_h])
-	# 1 to 3 the coin chips, 4 the food chip, by key or physical key; a chip's press
-	check(board.key(key_ev(KEY_1)) and board.key(key_ev(KEY_2, true)) and board.key(key_ev(KEY_3)) and board.key(key_ev(KEY_4, true)),
-			"a give key not taken")
-	(board.find_child("Give2", true, false) as Button).pressed.emit()
+	# each chip, clicked for real: the coin chips and the food chip, then the 5 coin chip again
+	for n in ["GiveCoin1", "GiveCoin5", "GiveCoin10", "GiveFood1", "GiveCoin5"]:
+		check(click(board.find_child(n, true, false)), "%s isn't drawn" % n)
+		await process_frame
 	check(gave == [["coin", 1], ["coin", 5], ["coin", 10], ["food", 1], ["coin", 5]] and board.is_open(), "what was given: %s" % [gave])
 	check(not board.key(key_ev(KEY_1, false, true)) and gave.size() == 5, "a held key's echo gave again")
 	# the same chips again: the same buttons (a press is never lost to a view's redraw)
@@ -472,9 +499,9 @@ func _test_gives() -> void:
 	less["coin"] = 7
 	less["food"] = 0
 	board.take_view(less)
-	check(chip_texts(board) == ["Give 1 coin", "Give 5 coin"] and hint.text == "1-2 give coin · Esc close", "7 coin, no food: %s, '%s'"
+	check(chip_texts(board) == ["Give 1 coin", "Give 5 coin"] and hint.text == "Click to give · Esc to close", "7 coin, no food: %s, '%s'"
 			% [chip_texts(board), hint.text])
-	check(board.key(key_ev(KEY_3)) and board.key(key_ev(KEY_4)) and gave.size() == 5, "a key with no chip gave: %s" % [gave])
+	check(not board.key(key_ev(KEY_3)) and not board.key(key_ev(KEY_4)) and gave.size() == 5, "a key gave: %s" % [gave])
 	check(not board.key(key_ev(KEY_5)) and not board.key(key_ev(KEY_9)) and not board.key(key_ev(KEY_W)) and board.is_open(), "5, 9 or W taken")
 	check(board.foot_text() == "You gave 5 coin to the village chest.", "a view put the foot away")
 	board.take_receipt({"data": {"action": "give_chest", "ok": false, "why": "no coin to give"}})
@@ -482,11 +509,12 @@ func _test_gives() -> void:
 	# the last reading shown, with the tick of its view: what the dawn card says the next morning
 	check(board.last_read() == {"chest": 312, "tick": 702, "granary": {"food": 54, "target": 66}, "float": 60, "last_day": LAST},
 			"the reading kept: %s" % [board.last_read()])
-	# E puts it away, the chips and the foot with it; shut, 1 is the map's
-	check(board.key(key_ev(KEY_E, true)) and not board.is_open() and board.chips_now().is_empty() and board.foot_text() == "", "E with chips up")
+	# Esc puts it away, the chips and the foot with it (E is no key of the page's); shut, 1 is the map's
+	check(not board.key(key_ev(KEY_E, true)) and board.is_open(), "E put the page away")
+	check(board.key(key_ev(KEY_ESCAPE)) and not board.is_open() and board.chips_now().is_empty() and board.foot_text() == "", "Esc with chips up")
 	check(not board.key(key_ev(KEY_1)) and gave.size() == 5, "1 taken while shut")
 	check(board.last_read()["tick"] == 702, "putting the page away forgot what was read")
-	# opened again from the E list's view: no old foot; Esc puts it away
+	# opened again with the view: no old foot; Esc puts it away
 	check(board.open(Board.civic_of(v), 23, "", v) and board.foot_text() == "" and chip_texts(board).size() == 4, "opened again")
 	check(board.key(key_ev(KEY_ESCAPE)) and not board.is_open(), "Esc with chips up")
 	# opened with no view (Engine 156's call): no chips until a view comes, and no tick for the reading yet
@@ -500,7 +528,7 @@ func _test_gives() -> void:
 	board.take_view(none)
 	check(board.chips_now().is_empty() and not gives.visible and hint.text == Board.HINT, "no offer, chips up")
 	for k in [KEY_1, KEY_2, KEY_3, KEY_4]:
-		check(not board.key(key_ev(k)) and not board.key(key_ev(k, true)), "no offer with digit_keys on: key %d taken" % (k - KEY_0))
+		check(not board.key(key_ev(k)) and not board.key(key_ev(k, true)), "no offer: key %d taken" % (k - KEY_0))
 	# walking off the plaza: the page closes; forget() for another body
 	board.take_view({"tick": 703, "place": "market", "coin": 12, "offer": {"give_chest": []}})
 	check(not board.is_open() and not board.last_read().is_empty(), "left the plaza")
@@ -530,8 +558,8 @@ func _page_words(board) -> Array:
 
 
 func _test_no_e_hint() -> void:
-	# Playtest P2-2: the clean view teaches no E, so nothing on the page says it (the keys line, the × chip's tooltip,
-	# a chip's), with no chips, with chips and digit_keys off, and with digit_keys on; E still puts the page away.
+	# Playtest P2-2, and 2026-12-20's Stardew shop: the clean view teaches no E and no number key, so nothing on the page
+	# says one (the keys line, the × chip's tooltip, a chip's), with no chips and with chips; E is no key of the page's.
 	var host := Control.new()
 	host.size = Vector2(1024, 768)
 	root.add_child(host)
@@ -542,27 +570,28 @@ func _test_no_e_hint() -> void:
 	var v := {"tick": 700, "place": "plaza", "coin": 12, "food": 2, "offer": {"give_chest": []},
 			"chest": {"coin": 312, "tithe_last": 41, "float": 60, "granary": {"food": 54, "target": 66}, "last_day": LAST}}
 	var seen := []
-	for step in ["no chips", "chips, keys off", "chips, keys on"]:
-		board.digit_keys = step == "chips, keys on"
+	var keyish := RegEx.create_from_string("\\(\\d\\)|\\b\\d-\\d\\b|Shift|^\\d give")
+	for step in ["no chips", "chips"]:
 		var shown := board.open({"coin": 312, "tithe_last": 41}, 23) if step == "no chips" else board.open(Board.civic_of(v), 23, "", v)
 		await process_frame
 		await process_frame
 		var said_now := _page_words(board)
 		check(shown and board.is_open() and said_now.size() >= 5, "%s: the page with %s" % [step, said_now])
-		check(said_now.has(Board.HINT if step != "chips, keys on" else "1-3 give coin · 4 give food · Esc close")
+		check(said_now.has(Board.HINT if step == "no chips" else Board.GIVE_HINT)
 				and said_now.has("Put the notice board away (Esc)"), "%s: the keys line and the × chip's tooltip in %s" % [step, said_now])
 		if step != "no chips":
-			check(said_now.has("Give 1 coin to the village chest" + (" (1)" if board.digit_keys else "")), "%s: a chip's tooltip in %s" % [step, said_now])
+			check(said_now.has("Give 1 coin to the village chest"), "%s: a chip's tooltip in %s" % [step, said_now])
 		for w in said_now:
 			for e in ["E / ", "E or ", "(E)", "E close", "E to "]:
 				check(not str(w).contains(e), "%s: '%s' says '%s'" % [step, w, e])
+			check(keyish.search(str(w)) == null, "%s: '%s' names a number key" % [step, w])
 		seen.append_array(said_now)
-		# E still puts it away, though nothing says so
-		check(board.key(key_ev(KEY_E, step == "chips, keys off")) and not board.is_open(), "%s: E no longer puts the page away" % step)
+		# E is no key of the page's: Esc alone puts it away
+		check(not board.key(key_ev(KEY_E, step == "chips")) and board.is_open(), "%s: E put the page away" % step)
+		check(board.key(key_ev(KEY_ESCAPE)) and not board.is_open(), "%s: Esc didn't put the page away" % step)
 	for w in seen:
 		if str(w) != "" and not words.has(str(w)):
 			words.append(str(w))
-	board.digit_keys = false
 	host.free()
 	# and no string in the board's source names E as a way to close it: no hint can come back unsaid by these tests
 	var src := FileAccess.get_file_as_string("res://scripts/notice_board.gd")

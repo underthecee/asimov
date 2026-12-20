@@ -1,19 +1,20 @@
 # Lane 7 slice B: the goods stall, a page of warm paper at the right of the clean view while your body stands at the
 # market of a --goods --goods-stall world (economy-1 step 3a). A row a good, from goods_table.stall_rows: its
 # picture, what the stall holds, what you hold, and two chips, buy at today's price and sell for what the stall pays.
-# 1 to 9 buy the row's good, Shift and 1 to 9 sell it, Esc puts the page away (E too, unsaid: the clean view teaches
-# no E, playtest P2-2). Each press goes through the controller's _choose_good, as the E list's would. The stall's
-# stock is the view's `stall`, which the server sends only at the market: the page closes the moment a view comes
-# without it, and never keeps a count of its own.
+# A Stardew shop (2026-12-20): the chips are clicked, and Esc, the × chip or a click anywhere on the map
+# (ctl_inhabitant._click) puts the page away; no number or letter is a key of its own, and no label says one. Each
+# click goes through the controller's _choose_good, as the panels' E list's would. The stall's stock is the view's
+# `stall`, which the server sends only at the market: the page closes the moment a view comes without it, and never
+# keeps a count of its own.
 # Over the map, crates of wares stand beside the goods stall (props): filled from the view's stock at the market,
 # covered everywhere else, so the map never shows stock the body can't see.
 # P0-3: a foot line under the rows says how the last buy or sale went, from the engine's receipt and never from the
 # press ("Sold 1 axe · +3 coin", "Bought 1 hoe · -4 coin", "The stall has no hoes left."); the next receipt
 # replaces it, and putting the page away clears it.
 # Engine 157 (P1-4, HELD_NO_AUTOSELL): no rule sells the food of a body you hold, so while the view offers `sell_food`
-# with food to spare, a food row stands above the goods: what you hold and keep, a chip that sells 1 (0) and one that
-# sells all you can spare (Shift+0). A press emits `sell_food(count)`, which the controller sends: the page itself
-# sends nothing. Without the offer (E156, or nothing to spare) there is no row, and 0 and Shift+0 are not the page's.
+# with food to spare, a food row stands above the goods: what you hold and keep, a chip that sells 1 and one that
+# sells all you can spare. A click emits `sell_food(count)`, which the controller sends: the page itself sends nothing.
+# Without the offer (E156, or nothing to spare) there is no row.
 extends PanelContainer
 
 signal sell_food(count: int)  # a press on the food row: the controller sends sell_food naming this `count`
@@ -31,7 +32,7 @@ const ICON := 24.0
 const CRATE := 0.5       # a crate of wares, in tiles across
 const CHROME := 138.0    # the page's height besides its rows: the title, the receipt's and the keys' lines, the margins
 const SELL_FOOD := "sell_food"  # Engine 157 (P1-4): the act the food row asks for, whose receipt the foot words too
-const HINT := "1-9 buy · Shift+1-9 sell · Esc close"  # P2-2: E puts the page away too, but no hint names it
+const HINT := "Click to buy or sell · Esc to close"  # the page's only keys line: clicks, and Esc (2026-12-20)
 const CLOSE_TIP := "Put the stall away (Esc)"
 
 var ctl = null           # ctl_inhabitant
@@ -356,7 +357,7 @@ static func food_sell_of(v: Dictionary) -> Dictionary:
 
 static func food_texts(f: Dictionary) -> Dictionary:
 	## The food row's words: {name, held, one, all, one_tip, all_tip}, `all` and its tip "" with only 1 to spare (one
-	## chip sells it, and Shift+0 sells the same 1). Without a price, the chips say no coin.
+	## chip sells it). Without a price, the chips say no coin. No word names a key: the chips are clicked.
 	var surplus := int(f.get("surplus", 0))
 	var price := int(f.get("price", -1))
 	var have := int(f.get("have", -1))
@@ -365,11 +366,11 @@ static func food_texts(f: Dictionary) -> Dictionary:
 	if have >= 0:
 		held = ("You hold %d food" % have) + ((" · keep %d" % keep) if keep >= 0 else "")
 	var out := {"name": "Food", "held": held, "one": "Sell 1" + ((" · +%d" % price) if price >= 0 else ""),
-			"one_tip": "Sell 1 food to the market%s (0)" % ((" for %d coin" % price) if price >= 0 else ""),
+			"one_tip": "Sell 1 food to the market%s" % ((" for %d coin" % price) if price >= 0 else ""),
 			"all": "", "all_tip": ""}
 	if surplus > 1:
 		out["all"] = ("Sell %d" % surplus) + ((" · +%d" % (surplus * price)) if price >= 0 else "")
-		out["all_tip"] = "Sell the %d food you can spare%s (Shift+0)" % [surplus,
+		out["all_tip"] = "Sell the %d food you can spare%s" % [surplus,
 				(" for %d coin" % (surplus * price)) if price >= 0 else ""]
 	return out
 
@@ -423,30 +424,14 @@ func take_view(v: Dictionary) -> Array:
 
 
 func key(ev: InputEventKey) -> bool:
-	## A key while the page is open: Esc puts it away (E too, which no hint names: P2-2); 1 to 9 buy that row's good,
-	## Shift with them sells it; with a food row (Engine 157), 0 sells 1 food and Shift+0 all you can spare. True for
-	## a key the page took.
+	## A key while the page is open: Esc puts it away (true: the page took it). Every other key is the map's, as in a
+	## Stardew shop: a buy or a sale is a click on its chip, and no number, Shift or E does anything here.
 	if not is_open() or not ev.pressed or ev.echo:
 		return false
-	if ev.keycode in [KEY_ESCAPE, KEY_E] or ev.physical_keycode == KEY_E:
+	if ev.keycode == KEY_ESCAPE:
 		close()
 		return true
-	if not food.is_empty() and (ev.physical_keycode == KEY_0 or ev.keycode == KEY_0):
-		_sell_food_press(int(food["surplus"]) if ev.shift_pressed else 1)
-		return true
-	var n: int = ev.physical_keycode if ev.physical_keycode >= KEY_1 and ev.physical_keycode <= KEY_9 else ev.keycode
-	if n < KEY_1 or n > KEY_9:
-		return false
-	var i: int = n - KEY_1
-	if i >= rows.size():
-		return true  # a number with no row: nothing to do, and it walks nowhere either
-	var row: Dictionary = rows[i]
-	if ev.shift_pressed:
-		if bool(row["can_sell"]):
-			_sell(row)
-	elif bool(row["can_buy"]):
-		_buy(row)
-	return true
+	return false
 
 
 func _buy(row: Dictionary) -> void:
@@ -466,18 +451,25 @@ func _press(row: Dictionary) -> void:
 
 
 func _sell_food_press(n: int) -> void:
-	## A press on the food row (a chip, 0 or Shift+0): emitted for the controller to send, which says why not while
-	## an act is pending, as for a good (_choose_good). The page sends nothing itself.
+	## A click on a food row chip: emitted for the controller to send, which says why not while an act is pending, as
+	## for a good (_choose_good). The page sends nothing itself.
 	if n > 0:
 		sell_food.emit(n)
 
 
-static func row_texts(row: Dictionary, i: int) -> Dictionary:
-	## A row's words: {name, stock, held, buy, sell}.
+static func chip_name(act: String, good: String) -> String:
+	## A row's chip's node name: "BuyWood", "SellTools" (the food row's are SellFood1 and SellFoodAll).
+	return act.capitalize() + good.capitalize().replace(" ", "")
+
+
+static func row_texts(row: Dictionary) -> Dictionary:
+	## A row's words: {name, stock, held, buy, sell}, and its chips' tooltips {buy_tip, sell_tip}. No word names a key
+	## or a row's number: the chips are clicked.
 	var label := str(row["label"])
 	return {"name": label.left(1).to_upper() + label.substr(1), "stock": "Stall: %d" % int(row["stock"]),
-			"held": "You: %d" % int(row["held"]), "buy": "%d Buy · %d coin" % [i + 1, int(row["price"])],
-			"sell": ("Sell · %d coin" if bool(row["pays_exact"]) else "Sell · %d coin now") % int(row["pays"])}
+			"held": "You: %d" % int(row["held"]), "buy": "Buy · %d coin" % int(row["price"]),
+			"sell": ("Sell · %d coin" if bool(row["pays_exact"]) else "Sell · %d coin now") % int(row["pays"]),
+			"buy_tip": "Buy 1 %s for %d coin" % [label, int(row["price"])], "sell_tip": "Sell 1 %s to the stall" % label}
 
 
 func _refresh(v: Dictionary) -> void:
@@ -492,15 +484,15 @@ func _refresh(v: Dictionary) -> void:
 		_list.remove_child(c)
 		c.queue_free()
 	if not food.is_empty():
-		_list.add_child(_food_row(food, busy))  # Engine 157: above the goods, whose keys stay 1 to 9
-	for i in rows.size():
-		_list.add_child(_row(rows[i], i, busy))
+		_list.add_child(_food_row(food, busy))  # Engine 157: above the goods
+	for row in rows:
+		_list.add_child(_row(row, busy))
 	relayout()
 
 
 func _food_row(f: Dictionary, busy: bool) -> Control:
 	## Engine 157 (P1-4): the food to spare, as a goods row is drawn: its picture, what you hold and keep, a chip that
-	## sells 1 (0) and one that sells all you can spare (Shift+0), left off with only 1 to spare.
+	## sells 1 and one that sells all you can spare, left off with only 1 to spare.
 	var words := food_texts(f)
 	var box := PanelContainer.new()
 	box.name = "FoodRow"
@@ -525,11 +517,12 @@ func _food_row(f: Dictionary, busy: bool) -> Control:
 	lbl.custom_minimum_size.x = 64.0
 	flow.add_child(lbl)
 	flow.add_child(_label(str(words["held"]), Look.PARCHMENT_MUTED))
-	var sell_chips := [[str(words["one"]), str(words["one_tip"]), 1]]
+	var sell_chips := [[str(words["one"]), str(words["one_tip"]), 1, "SellFood1"]]
 	if str(words["all"]) != "":
-		sell_chips.append([str(words["all"]), str(words["all_tip"]), int(f["surplus"])])
+		sell_chips.append([str(words["all"]), str(words["all_tip"]), int(f["surplus"]), "SellFoodAll"])
 	for c in sell_chips:
 		var b := Look.chip(str(c[0]))
+		b.name = str(c[3])
 		b.focus_mode = Control.FOCUS_NONE
 		b.disabled = busy
 		b.tooltip_text = str(c[1])
@@ -538,8 +531,8 @@ func _food_row(f: Dictionary, busy: bool) -> Control:
 	return box
 
 
-func _row(row: Dictionary, i: int, busy: bool) -> Control:
-	var words := row_texts(row, i)
+func _row(row: Dictionary, busy: bool) -> Control:
+	var words := row_texts(row)
 	var box := PanelContainer.new()
 	var sb := Look.box(Color(Look.PARCHMENT.darkened(0.06)), Color(Look.PARCHMENT_EDGE, 0.4), 6, 1, 0)
 	sb.set_content_margin_all(6)
@@ -564,15 +557,17 @@ func _row(row: Dictionary, i: int, busy: bool) -> Control:
 	flow.add_child(_label(str(words["stock"]), Look.PARCHMENT_MUTED))
 	flow.add_child(_label(str(words["held"]), Look.PARCHMENT_MUTED))
 	var buy := Look.chip(str(words["buy"]))
+	buy.name = chip_name("buy", str(row["id"]))
 	buy.focus_mode = Control.FOCUS_NONE
 	buy.disabled = busy or not bool(row["can_buy"])
-	buy.tooltip_text = "Buy 1 %s for %d coin (%d)" % [str(row["label"]), int(row["price"]), i + 1]
+	buy.tooltip_text = str(words["buy_tip"])
 	buy.pressed.connect(_buy.bind(row))
 	flow.add_child(buy)
 	var sell := Look.chip(str(words["sell"]))
+	sell.name = chip_name("sell", str(row["id"]))
 	sell.focus_mode = Control.FOCUS_NONE
 	sell.disabled = busy or not bool(row["can_sell"])
-	sell.tooltip_text = "Sell 1 %s to the stall (Shift+%d)" % [str(row["label"]), i + 1]
+	sell.tooltip_text = str(words["sell_tip"])
 	sell.pressed.connect(_sell.bind(row))
 	flow.add_child(sell)
 	return box

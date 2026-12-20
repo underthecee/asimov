@@ -141,16 +141,16 @@ func _init() -> void:
 		check(dp["pos"].y < deal_dock.position.y - 8.0 and dp["pos"].x > 183.0 and float(dp["room"]) >= 200.0,
 				"whisper at 640x480 deal (hud_bottom=%.0f) collided with portrait or dock: %s" % [hb, dp])
 
-	# 10. The keys at the bottom left (map_view.game_hints): Enter talks, WASD walks, M the map, J the journal; no E
-	# and no ask keys (2026-12-19). While the line is open, Enter says it and Esc leaves; a kept line, Enter says it.
-	var keys := MapView.game_hints(false, false)
-	check(keys == [["Enter", "talk"], ["WASD", "walk"], ["M", "map"], ["J", "journal"]], "the clean view's keys: %s" % [keys])
-	check(MapView.game_hints(false, true)[0] == ["Enter", "say your kept line"] and MapView.game_hints(false, true).size() == 4,
-			"a kept line's keys: %s" % [MapView.game_hints(false, true)])
-	check(MapView.game_hints(true, false) == [["Enter", "say it"], ["Esc", "back"]], "the open line's keys: %s" % [MapView.game_hints(true, false)])
-	for set in [MapView.game_hints(false, false), MapView.game_hints(false, true), MapView.game_hints(true, false)]:
+	# 10. The keys at the bottom left (map_view.game_hints), Stardew's grammar (2026-12-20): WASD walks, Space acts on
+	# what is in reach, Enter talks, M the map, J the journal; no E, no ask keys, no number. While the line is open,
+	# Enter says it and Esc leaves. A line kept unsaid is in the box Enter opens ("press Enter twice to say it again").
+	var keys := MapView.game_hints(false)
+	check(keys == [["WASD", "walk"], ["Space", "act"], ["Enter", "talk"], ["M", "map"], ["J", "journal"]], "the clean view's keys: %s" % [keys])
+	check(MapView.game_hints(true) == [["Enter", "say it"], ["Esc", "back"]], "the open line's keys: %s" % [MapView.game_hints(true)])
+	for set in [MapView.game_hints(false), MapView.game_hints(true)]:
 		for k in set:
-			check(not str(k[0]) in ["E", "Y", "N", "H", "1", "1-3"], "a key the clean view no longer has: %s" % [k])
+			check(not str(k[0]) in ["E", "Y", "N", "H", "O", "0", "1", "1-3", "1-9"] and not str(k[0]).contains("Shift"),
+					"a key the clean view no longer has: %s" % [k])
 	check(_has_static(MapView, "game_hints") and _has_static(MapView, "tag_top"), "the method list can't see map_view's own")
 	for gone in ["ask_cues", "orient_pulse", "compass_point", "clamp_compass", "fit_cue", "brief_rows", "brief_fit"]:
 		check(not _has_static(MapView, gone), "map_view still has %s" % gone)

@@ -53,6 +53,8 @@ const PORTRAIT_BG := Color(0.796, 0.714, 0.565)  # #cbb690 warm stone portrait w
 
 const FS := 15        # body text: chat, bubbles, status (in the client's units: times --ui-scale and the screen's own)
 const FS_SMALL := 13  # names, hints, keycaps
+const KEYS_WRAP := 900.0  # 2026-12-20: a screen narrower than this has the keys' plate in two rows (key_rows)
+const KEY_ROW := 26.0     # a row of keys in the plate: a keycap's 22 and 4 between
 
 static var _bold: Font = null
 
@@ -261,6 +263,23 @@ static func keys_width(pairs: Array) -> float:
 	for p in pairs:
 		w += maxf(width(str(p[0]), FS_SMALL - 1, bold()) + 12.0, 22.0) + 7.0 + width(str(p[1]), FS_SMALL) + 18.0
 	return w - 18.0
+
+
+static func key_rows(pairs: Array, view_w: float) -> Array:
+	## The keys' plate's rows (2026-12-20): one, or on a screen narrower than KEYS_WRAP, five keys or more in two (walk,
+	## act and talk over the map and the journal), the plate two thirds as wide, so the pockets strip beside it at the
+	## foot keeps its whole width and never lies over it.
+	if view_w >= KEYS_WRAP or pairs.size() < 5:
+		return [pairs]
+	return [pairs.slice(0, 3), pairs.slice(3)]
+
+
+static func keys_plate(rows: Array) -> Vector2:
+	## The keys' plate holding these rows: the widest and 12 pixels a side; 32 tall, and KEY_ROW more a row past the first.
+	var w := 0.0
+	for r in rows:
+		w = maxf(w, keys_width(r))
+	return Vector2(w + 24.0, 32.0 + KEY_ROW * float(maxi(rows.size() - 1, 0)))
 
 
 static func keys(ci: CanvasItem, at: Vector2, pairs: Array, alpha := 1.0) -> void:

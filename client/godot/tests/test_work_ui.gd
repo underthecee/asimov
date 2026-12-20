@@ -44,14 +44,25 @@ func _init() -> void:
 	check(WorkUI.source_doing("plot", tbl) == "Working the plot", "source_doing")
 	check(WorkUI.source_name({"kind": "quarry_rock"}, tbl) == "Quarry rock", "unknown kind fallback")
 
-	# 2. Hover labels (in reach, out of reach, empty, full).
+	# 2. Hover labels: the act a click does, in reach or out of it alike (the click walks up and starts, 2026-12-20:
+	# never "Click to walk"); empty; full only where the click refuses it (someone else's trade's, not your own work's).
 	var tree := {"id": 7, "kind": "tree", "pos": [12, 8], "room": 2, "working": 0, "stock": 3}
 	var empty_tree := {"id": 8, "kind": "tree", "pos": [14, 8], "room": 2, "working": 0, "stock": 0}
 	var full_plot := {"id": 9, "kind": "plot", "pos": [5, 5], "room": 2, "working": 2}
 	check(WorkUI.hover_label(tree, tbl, true) == "Click to cut wood · 3 left", "hover ready: " + WorkUI.hover_label(tree, tbl, true))
-	check(WorkUI.hover_label(tree, tbl, false) == "Click to walk · Timber tree · 3 left", "hover walk: " + WorkUI.hover_label(tree, tbl, false))
-	check(WorkUI.hover_label(empty_tree, tbl, false) == "Timber tree · empty", "hover empty")
-	check(WorkUI.hover_label(full_plot, tbl, false) == "Field plot · full", "hover full")
+	check(WorkUI.hover_label(tree, tbl, false) == "Click to cut wood · 3 left", "hover from afar: " + WorkUI.hover_label(tree, tbl, false))
+	check(WorkUI.hover_label(empty_tree, tbl, false) == "Timber tree · empty" and WorkUI.hover_label(empty_tree, tbl, true) == "Timber tree · empty",
+			"hover empty")
+	var jtbl := tbl.duplicate(true)
+	jtbl["plot"]["job"] = "farmer"
+	check(WorkUI.hover_label(full_plot, jtbl, false, "crafter") == "Field plot · full", "hover full: " + WorkUI.hover_label(full_plot, jtbl, false, "crafter"))
+	check(WorkUI.hover_label(full_plot, jtbl, false, "farmer") == "Click to work the plot"
+			and WorkUI.hover_label(full_plot, jtbl, false, "crafter", true) == "Click to work the plot",
+			"hover full, as its click: your own trade's '%s', your own work's '%s'" % [WorkUI.hover_label(full_plot, jtbl, false, "farmer"),
+				WorkUI.hover_label(full_plot, jtbl, false, "crafter", true)])
+	for s in [tree, empty_tree, full_plot]:
+		for can in [true, false]:
+			check(not WorkUI.hover_label(s, jtbl, can, "crafter").contains("walk"), "a source's pill says walk: " + WorkUI.hover_label(s, jtbl, can, "crafter"))
 
 	# 3. offer_items: work_at's items, in offer order.
 	var v := {"tick": 60, "place": "woods", "asleep": false, "present": [], "food": 2, "coin": 5,
