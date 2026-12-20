@@ -48,9 +48,11 @@ class Sickness:
             if t == tick:
                 self._make_sick(ag[who], [])
         d = tick // TICKS_PER_DAY
-        if tick % TICKS_PER_DAY == 36 and self.rng.at("sick-chance", d, 0, 999) < cfg["chance_pm"]:  # 06:00
+        if tick % TICKS_PER_DAY == 36 and self.rng.at("sick-chance", d, 0, 999) < self._sick_chance(d, cfg):  # 06:00
             adults = [a for a in ag if a["role"] not in ("child", "elder")]
             self._make_sick(adults[self.rng.at("sick-pick", d, 0, len(adults) - 1)], [])
+        if goods and tick % TICKS_PER_DAY == 36:
+            self._shelf_dose(goods)  # Engine 158 (F-C): the village shelf's remedies (hearth only)
         midnight = tick % TICKS_PER_DAY == 0
         if tick % 6 or not sk["ill"]:
             return
@@ -66,13 +68,58 @@ class Sickness:
                 continue
             if not home:
                 self._seen_sick(here, sick)
-            p = cfg["catch_home_pm"] if home else cfg["catch_work_pm"]
+            p = cfg["catch_home_pm"] * self._cold_catch(place, d) if home else cfg["catch_work_pm"]
             src = min(a["id"] for a in sick)
             for b in here:
                 if str(b["id"]) in sk["ill"] or str(b["id"]) in sk["immune"]:
                     continue
                 if self.rng.at(f"catch:{b['id']}", tick, 0, 999) < p * len(sick):
                     self._make_sick(b, [sk["src"][str(src)]], place, src)
+
+    def _sick_chance(self, day: int, cfg: dict) -> int:
+        """The 06:00 chance case's per mille: the sick stake's, or on a winter day the hearth stake's `winter_pm` where
+        it sets one (Engine 158, F-C: winter is the healer's season)."""
+        h = self._hearth_stake()
+        return h["winter_pm"] if h is not None and h["winter_pm"] and self._winter(day) else cfg["chance_pm"]
+
+    def _cold_catch(self, place: str, day: int) -> int:
+        """What a home's midnight catch is multiplied by: the hearth stake's `cold_home_pm` for the home of a family
+        whose hearth went cold last night (Economy._hearth), else 1 (Engine 158, F-C: Wave D PC-6)."""
+        h = self._hearth_stake()
+        if h is None:
+            return 1
+        cold = self.state.get("hearth", {}).get("cold", {})
+        f = next((fam["id"] for fam in self.state["families"] if fam["home"] == place), None)
+        return h["cold_home_pm"] if f is not None and cold.get(str(f)) == day - 1 else 1
+
+    def _shelf_dose(self, goods: dict):
+        """Engine 158 (F-C, Wave D blueprint §3.3.4): at 06:00, after the household's doses (_dose) and the day's chance
+        case, each sick villager in id order that isn't dosed and isn't held by a player, whose household (its members
+        not held) holds no remedy and can't buy one (the goods stall has none, or it is short of the price and no
+        household purse pays it: Economy._purse_of), takes a remedy from the village shelf while it holds one: a
+        `store_out` (sick) to it, citing its sickness, then the dose (_take_dose), which cites that."""
+        h, store = self._hearth_stake(), self.state.get("store", {})
+        if h is None:
+            return
+        sk, ag = self.state["sick"], self.state["agents"]
+        for aid in sorted(sk["ill"], key=int):
+            if store.get("remedy", 0) < 1:
+                return
+            a = ag[int(aid)]
+            if aid in sk.get("dosed", {}) or self._possessed(a):
+                continue
+            house = [m for m in self.state["families"][a["family"]]["members"] if not self._possessed(ag[m])]
+            if any(ag[m]["inv"][g] > 0 for g, row in goods["items"].items() if row["use"] == "sick" for m in house):
+                continue
+            price = self._good_price("remedy")
+            if self.state["goods_stall"]["remedy"]["stock"] > 0 and (
+                    a["inv"]["coin"] >= price or self._purse_of(a, price) is not None):
+                continue
+            store["remedy"] -= 1
+            a["inv"]["remedy"] += 1
+            oid = self._emit("store_out", "rule", a["id"], {"remedy": 1, "why": "sick", "to": a["id"],
+                                                           "store": store["remedy"]}, [sk["src"][aid]])
+            self._take_dose(a, a, "remedy", [oid], note="took a remedy from the village shelf")
 
     def _dose(self, goods: dict):
         """economy-1: a sick villager takes a remedy (a good whose use is "sick") its household holds, its own first
@@ -146,9 +193,9 @@ class Sickness:
             elif not o["asleep"] and self._near(a, o):
                 self._note(o["id"], f"saw {a['name']} take {source} ({status})")
 
-    def _take_dose(self, a: dict, m: dict, good: str, parents=()) -> int:
+    def _take_dose(self, a: dict, m: dict, good: str, parents=(), note: str | None = None) -> int:
         """Sick `a` takes one `good` that `m` (itself, or one of its household) holds: the `spent`, the day sooner,
-        and both remember it."""
+        and both remember it (`note`: what `a` remembers of it, where it isn't the household's or its own)."""
         sk, tick, aid = self.state["sick"], self.state["tick"], str(a["id"])
         m["inv"][good] -= 1
         sk.setdefault("dosed", {})[aid] = tick
@@ -156,8 +203,8 @@ class Sickness:
         sid = self._emit("spent", "rule", a["id"],
                          {"goods": {good: 1}, "on": "sick", **({} if m is a else {"from": m["id"]})},
                          [sk["src"][aid]] + list(parents))
-        self._note(a["id"], "took a remedy for the sickness" if m is a
-                   else f"took a remedy {m['name']} had for the sickness")
+        self._note(a["id"], note or ("took a remedy for the sickness" if m is a
+                                     else f"took a remedy {m['name']} had for the sickness"))
         if m is not a:
             self._note(m["id"], self._dose_giver_note(a))
         self._note_dose_care(a, m, good)

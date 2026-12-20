@@ -120,7 +120,8 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
           plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None,
           free: bool = False, stride: int = 0, living: dict | None = None, cause: bool = False,
           memory_days: bool = False, memory_today: bool = False, memory_records: bool = False,
-          civic: dict | None = None, standing: dict | None = None, market: dict | None = None) -> Run:
+          civic: dict | None = None, standing: dict | None = None, market: dict | None = None,
+          hearth: dict | None = None) -> Run:
     """Start a new world in `out`. Refuses a directory that already holds a log. `talk`: talk-1's parameters
     (sim.TALK_DEFAULTS) where they differ, recorded in genesis; a world without them is a default world.
     `things`: things-1's parameters (things.DEFAULTS), recorded in genesis; a world without them has no things.
@@ -161,7 +162,9 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     without it has none.
     Engine 157's keys, each recorded in genesis only when given (a world without them is as before): `civic` (K1,
     sim.CIVIC; its `endow` resolved here on the generated population, civic_stake), `standing` (K2, sim.STANDING) and
-    `market` (K3, sim.MARKET); and `living`'s `aim_trade` (F3b), with its aim_on."""
+    `market` (K3, sim.MARKET); and `living`'s `aim_trade` (F3b), with its aim_on. Engine 158 (F-C): `hearth`
+    (sim.HEARTH), recorded in genesis only when given, and only with `civic` (the chest buys its shelf) and goods with
+    a stall that sells wood and remedies: a winter night's hearth, the village shelf and the healers' stipend."""
     if free and not hold:
         raise ValueError("free is a part of the hold stake: start the world with hold too")
     if stride and not hold:
@@ -169,6 +172,11 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     if type(stride) is not int or stride < 0:
         raise ValueError(f"stride is a whole number of tiles a real second ({stride!r})")
     hstake = {**HOLD, **({"free": 1} if free else {}), **({"stride": stride} if stride else {})}
+    if hearth is not None and civic is None:
+        raise ValueError("hearth needs civic: the village chest buys its shelf; start the world with civic too")
+    if hearth is not None and not (goods and "stall" in goods and {"wood", "remedy"} <= set(goods.get("items", {}))):
+        raise ValueError("hearth needs goods with a stall that sells wood and remedies: start the world with goods "
+                         "and its stall too")
     if plans_mine and not plans:
         raise ValueError("plans_mine needs plans")
     if plans_bring and not plans:  # plans-2b's part: a reply that promises to bring food or coin later is held
@@ -209,10 +217,10 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
            **({"meet": MEET} if meet else {}), **({"goods": goods} if goods else {}),
            **({"living": living} if living is not None else {}), **({"memory": mstake} if mstake else {}),
            **({"civic": civic} if civic is not None else {}), **({"standing": standing} if standing is not None else {}),
-           **({"market": market} if market is not None else {})}
+           **({"market": market} if market is not None else {}), **({"hearth": hearth} if hearth is not None else {})}
     _atomic_write(os.path.join(out, "run.json"), json.dumps(cfg, indent=1))
     pop = None
-    keyed = civic is not None or standing is not None or market is not None  # Engine 157
+    keyed = civic is not None or standing is not None or market is not None  # Engine 157 (and 158's hearth, with civic)
     if talk or things or hold or relay or contracts or meet or goods or living is not None or mstake or keyed:
         pop = generate_population(seed, agents)
         pop["stakes"] = {**json.loads(json.dumps(DEFAULT_STAKES)), **({"talk": dict(talk)} if talk else {}),
@@ -231,7 +239,8 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
                          **({"memory": dict(mstake)} if mstake else {}),
                          **({"civic": civic_stake(pop, civic)} if civic is not None else {}),
                          **({"standing": dict(standing)} if standing is not None else {}),
-                         **({"market": dict(market)} if market is not None else {})}
+                         **({"market": dict(market)} if market is not None else {}),
+                         **({"hearth": json.loads(json.dumps(hearth))} if hearth is not None else {})}
     run = Run(out, Sim(seed, agents, mind, genesis=pop, order=order, workers=workers), player, 0, 0, snapshot_every,
               days)
     run._append()

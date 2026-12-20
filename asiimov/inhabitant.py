@@ -334,6 +334,8 @@ def view(sim, aid: int, cache: dict | None = None) -> dict:
         if civic.get("gift") and a["place"] == "plaza" and (a["inv"]["coin"] > 0
                                                             or "store" in st and a["inv"]["food"] > 0):
             out["offer"]["give_chest"] = []
+        if sim._hearth_offer(a):  # Engine 158 (F-C): at home on a winter day from 17:00 until the night's burn, with a
+            out["offer"]["light_hearth"] = []  # wood in hand and the family's hearth not lit: "Light the hearth?"
     if _economy.HELD_NO_AUTOSELL and a["place"] == "market" and sim._possessed(a):
         # Engine 157 (Wave D G4, C13): the numbers a sale needs, at the market while held: what the farmer's rule would
         # keep back (Economy._food_keep), the food over it, and what the stall pays a unit (_sell_price, the buy price
@@ -413,6 +415,9 @@ def progress(sim, aid: int, cache: dict | None = None) -> dict:
         out["household"] = {"food": sum(st["agents"][m]["inv"]["food"] for m in members),
                             "winter_need": 3 * sum(1 for v in y["yields"] if v == 0) * len(members),
                             "sick": sorted(m for m in members if str(m) in ill)}
+        if "hearth" in stakes:  # Engine 158 (F-C): the family's wood, and on a winter day whether its hearth is lit
+            out["household"]["wood"] = sum(st["agents"][m]["inv"]["wood"] for m in members)  # tonight (None outside)
+            out["household"]["warm_tonight"] = sim._hearth_lit(a["family"]) if winter[0] else None
     kept, broken, mended, signs = _standing(sim, aid, cache)
     out["standing"] = {"kept": kept, "broken": broken, "mended": mended, "signs": signs[-SIGNS_SHOWN:]}
     return out

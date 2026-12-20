@@ -30,7 +30,8 @@ const ACTION := {
 		"sell_at_stall": "Sell to the goods stall",
 		"work_at": "Work here",
 		"sell_food": "Sell food at the market",
-		"give_chest": "Give to the village chest"}
+		"give_chest": "Give to the village chest",
+		"light_hearth": "Light the hearth (1 wood)"}
 const SHORT := {
 		"ask_kin": "ask family for food",
 		"ask_food": "ask for food",
@@ -80,7 +81,8 @@ const DOING := {
 		"sell_at_stall": "sell to the goods stall",
 		"work_at": "work here",
 		"sell_food": "sell food",
-		"give_chest": "give to the village chest"}
+		"give_chest": "give to the village chest",
+		"light_hearth": "light the hearth"}
 const DOING_WHOM := {
 		"ask_kin": "ask %s for food",
 		"ask_food": "ask %s for food",
@@ -256,7 +258,11 @@ const WHY := {
 		"not that much": "you don't hold that much food",
 		"gave to the village": "the village has it now",
 		"not at plaza": "you aren't at the plaza",
-		"chest short": "the village chest couldn't pay all of your wage"}
+		"chest short": "the village chest couldn't pay all of your wage",
+		"lit the hearth": "the hearth is lit for the night",
+		"not at home": "you aren't at home",
+		"already lit": "your hearth is already lit tonight",
+		"no wood": "you have no wood"}
 const TO_YOU := {
 		"supplied": "you sold them what they came for",
 		"target not here": "you weren't there any more",
@@ -292,7 +298,7 @@ const BY_THEM := {
 		"caught": "%s caught you stealing."}
 const HERE_ONLY := ["ask_kin", "ask_food", "buy_from", "steal"]
 const RATED := ["ask_kin", "ask_food", "buy_from", "steal", "buy_food"]
-const PLAYER_ACTIONS := ["buy_food", "go_market", "ask_kin", "ask_food", "buy_from", "steal", "give_food", "give_coin", "seek", "avoid", "work", "socialize", "home", "rest", "explore", "wait", "agree", "decline", "go_to", "say", "walk", "hail", "take", "drop", "use", "hand", "offer", "settle", "buy_good", "take_remedy", "buy_at_stall", "sell_at_stall", "work_at", "sell_food", "give_chest"]
+const PLAYER_ACTIONS := ["buy_food", "go_market", "ask_kin", "ask_food", "buy_from", "steal", "give_food", "give_coin", "seek", "avoid", "work", "socialize", "home", "rest", "explore", "wait", "agree", "decline", "go_to", "say", "walk", "hail", "take", "drop", "use", "hand", "offer", "settle", "buy_good", "take_remedy", "buy_at_stall", "sell_at_stall", "work_at", "sell_food", "give_chest", "light_hearth"]
 const THING_ACTS := ["take", "drop", "use", "hand"]
 const OFFER_ACTS := ["offer"]
 const THING_NAME := {

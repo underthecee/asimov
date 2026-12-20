@@ -15,7 +15,7 @@ from .memory import render_files
 from .metrics import summarize
 from .llm import LLMMind, validate_server_body
 from .minds import NoisyMind, StubMind
-from .sim import ORDERS, TICKS_PER_DAY
+from .sim import HEARTH, ORDERS, TICKS_PER_DAY
 from .world import WorldSpec, add_flags
 
 
@@ -98,6 +98,11 @@ def parser():
     add_flags(ap)
     ap.add_argument("--goods-coin-pct", type=int, default=None, help="choose-1: villagers start with this %% of coin")
     ap.add_argument("--goods-price", default=None, help="choose-1: posted prices, e.g. wood=3,tools=3,remedy=5")
+    ap.add_argument("--hearth", action="store_true",
+                    help="Engine 158 (F-C), a new world only, with --civic and the goods stall: on a winter night each "
+                         "family burns a wood at 18:00 or its hearth goes cold (its home's midnight catch doubles); the "
+                         "chest stocks a village shelf of wood and remedies before and through winter; one adult a "
+                         "household lays in the winter's wood on the harvest day. Not part of --sandbox or --core-v2")
     ap.add_argument("--out", default="runs/demo")
     ap.add_argument("--resume", action="store_true", help="continue the run in --out (crashed or finished)")
     ap.add_argument("--pod", help="pod id from scripts/runpod_pod.py (url, model and key)")
@@ -125,6 +130,15 @@ def main(argv=None):
     if args.mind is None:
         args.mind = (persist.config(args.out).get("mind") if args.resume else None) or "stub"
     options = spec.start_kwargs()
+    if args.hearth:  # Engine 158 (F-C): no WorldSpec field yet (world.world_options), so the stake is added here
+        if args.resume:
+            if "hearth" not in persist.config(args.out):
+                raise SystemExit(f"{args.out} was started without --hearth; it applies to a new world")
+        elif not (spec.civic and spec.goods and spec.goods_stall):
+            raise SystemExit("--hearth goes with --civic and --goods --goods-stall: the chest buys its shelf off the "
+                             "goods stall")
+        else:
+            options["hearth"] = json.loads(json.dumps(HEARTH))
     goods = options["goods"]
     if goods is not None:
         if args.goods_coin_pct is not None:
