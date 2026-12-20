@@ -162,7 +162,7 @@ def test_later_names_work_only_with_the_key_and_strictly():
                     {**ok, "work": {**ok["work"], "units": "2"}}, {**ok, "work": {"source": PLOT, "units": 2}},
                     {**ok, "work": {**ok["work"], "for": -1}}, {**ok, "work": {**ok["work"], "extra": 1}},
                     {**ok, "want": {"food": 1}}, {**ok, "give": {"food": 1}}, {**ok, "due": DUSK + 1},
-                    {**ok, "pay_after": 0}, {**ok, "pay_after": True}, {**ok, "pay_after": 2},
+                    {**ok, "pay_after": 0}, {**ok, "pay_after": None}, {**ok, "pay_after": True}, {**ok, "pay_after": 2},
                     {**ok, "give": {}, "pay_after": 1}, {**ok, "work": [PLOT, 2, RODELU]}):
             assert not later_ok(bad, TICKS_PER_DAY, work=route), bad
     for off in (0, None, 2, "x", True, "1"):  # off, or a value the key doesn't name: Engine 157's rule

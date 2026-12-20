@@ -1301,6 +1301,7 @@ def _work_ok(sim: Sim, r: dict, i: int, ev: Event, route, seen: dict) -> bool:
             or any(c.get(k) != m.get(k) for k in ("by", "to", "kind", "for", "source", "place", "units")) \
             or m.get("done") != [] or c["by"] != ev.data.get("with") or c["to"] != ev.actor \
             or not (type(units) is int and 1 <= units <= WORK_UNITS_MAX and type(done) is list and len(done) <= units
+                    and (c["state"] != "done" or len(done) == units)
                     and type(fr) is int and 0 <= fr < len(agents) and fr != c["by"]
                     and fr in sim.state["families"][agents[c["to"]]["family"]]["members"]):
         return False
@@ -1327,7 +1328,8 @@ def _after_ok(r: dict, c: dict, route, next_slot) -> bool:
     w = r["clauses"][j] if type(j) is int and 0 <= j < len(r["clauses"]) else None
     return route is not None and w is not None and w["kind"] == "work" and c["kind"] == "hand" \
         and (c["by"], c["to"]) == (w["to"], w["by"]) and set(c["what"]) <= {"coin"} \
-        and ("open" not in (c["state"], w["state"]) or c["state"] != w["state"] or c["due"] == next_slot(w["due"], TICKS_PER_DAY))
+        and ("open" not in (c["state"], w["state"]) or c["state"] != w["state"] or c["due"] == next_slot(w["due"], TICKS_PER_DAY)) \
+        and (w["state"] != "broken" or (c["state"] == "void" and c["event"] == w["event"]))
 
 
 def _follows_ok(sim: Sim, r: dict, ev: Event, route, cfg: dict) -> bool:

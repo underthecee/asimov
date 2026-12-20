@@ -262,7 +262,7 @@ def later_ok(later, ticks_per_day: int, goods=COUNTS, work=0) -> bool:
     w, pay = later["work"], later.get("pay_after")
     return isinstance(w, dict) and set(w) == {"source", "units", "for"} and all(_is_int(v) and v >= 0 for v in w.values()) \
         and 1 <= w["units"] <= WORK_UNITS_MAX and later["want"] == {} and set(later["give"]) <= {"coin"} \
-        and (pay is None or (_is_int(pay) and pay == 1 and later["give"].get("coin", 0) >= 1))
+        and ("pay_after" not in later or (_is_int(pay) and pay == 1 and later["give"].get("coin", 0) >= 1))
 
 
 def due_words(due: int, ticks_per_day: int) -> str:
@@ -1376,7 +1376,7 @@ class Contracts:
             return c["will"]
         if self._contract_params().get("cause"):
             return self._keep_decide(a, b, rec, i)
-        work = c["kind"] == "work"  # Engine 158 (F-B): a worker's roll, on its own stream
+        work = c.get("kind") == "work"  # Engine 158 (F-B): a worker's roll, on its own stream
         stream = f"{'work' if work else 'keep'}:{a['id']}:{rec['id']}:{i}"
         roll, limit = self.rng.at(stream, c["due"], 0, 999), self._keep_limit(a, b)
         c["will"] = 1 if roll < limit else 0
@@ -1411,7 +1411,7 @@ class Contracts:
         is still decided by its rule from then on. Its want wakes the villager only before it (Living._want)."""
         if "ask" in c:
             return self.events[c["ask"]].data["until"]
-        return self._work_start(c) if c["kind"] == "work" else c.get("at", c["due"]) - LAST_HOUR  # Engine 158: set out
+        return self._work_start(c) if c.get("kind") == "work" else c.get("at", c["due"]) - LAST_HOUR  # Engine 158: set out
 
     def _resolved(self, a: dict, rec: dict, i: int, will: int, cause: str, cites: list, detail: dict) -> int:
         """Phase 4 step 1: the clause's will and the `resolved` event that gives its cause."""
@@ -2959,7 +2959,7 @@ class Contracts:
             return True
         if holder.get("as") == "recipient":  # Engine 157 (P1-5): the one owed waits out its hour there; the meeting
             return False                      # is the one who owes it's (_contracts_due), and the clause's end ends this
-        if c["kind"] == "work":  # Engine 158 (F-B): it works there until the clause is kept or broken (_errand_over)
+        if c.get("kind") == "work":  # Engine 158 (F-B): it works there until the clause is kept or broken (_errand_over)
             return False
         b = self.state["agents"][c["to"]]
         if a["place"] != c["place"] or b["asleep"] or not self._near(a, b):
@@ -3004,7 +3004,7 @@ class Contracts:
             return                            # who owes it
         if holder.get("vow") is not None:
             rec = self._contract(holder["vow"][0])
-            if rec is not None and rec["clauses"][holder["vow"][1]]["kind"] != "work":  # (Engine 158: work's due judges it)
+            if rec is not None and rec["clauses"][holder["vow"][1]].get("kind") != "work":  # (Engine 158: work's due judges it)
                 rec["clauses"][holder["vow"][1]]["tried"] = self.state["tick"] // TICKS_PER_DAY
         elif holder.get("mend") is not None:
             held = self.state.get("contracts", {}).get("mending", [])
