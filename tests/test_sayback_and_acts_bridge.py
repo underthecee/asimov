@@ -64,7 +64,7 @@ def test_exact_terms_wait_for_a_typed_yes_across_resume_and_workers():
     assert reply.data["says"] == "Do you mean you'll bring me 2 coin at the market at 12:00 tomorrow?"
     assert ask.parents == [said.id, read.id, reply.id]
     assert not sim._between(0, 1) and not of(events, "contract")
-    assert "agree" not in inhabitant.view(sim, 0)["offer"]
+    assert inhabitant.view(sim, 0)["offer"].get("agree") == [1]  # Engine 157 (G1): the say-back ask is offered
     assert inhabitant.witnessed(vars(reply), 0, {1}, reply.tick)
     assert not inhabitant.witnessed(vars(ask), 0, {1}, ask.tick)
     resumed = Sim.restore(json.loads(json.dumps(sim.snapshot())), sim.events, Reader(CHAT), workers=3)
@@ -278,7 +278,7 @@ def test_sayback_off_log(before_139):
         step(sim, msg)
     # Engine 135 records trade terms and names the addressee in both answers even with sayback off.
     want = ("e2e4a198917e03af25c7a75a7bc6baedad9eaff1b0cf2ae227a285bfc5edb765" if before_139
-            else "91236b53f107cd11883ca6915289264f8239644899834a75ab4b21dac72d6ac1")
+            else "194351a8cbbd5b8826460f4dae0c71060a0c04995be3930de94aa4ec5138fdfd")
     assert log_digest_as(complete(sim), "135") == want
 
 

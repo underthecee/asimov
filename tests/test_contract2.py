@@ -21,7 +21,7 @@ from asiimov.invariants import Checker, deal_violations, promise_violations, sta
 from asiimov.params import generate_population
 from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY, WORKPLACE, Sim, typed_choice, typed_told
-from test_contracts import pair, promise, put, stakes
+from test_contracts import own_food, pair, promise, put, stakes
 from test_relay import Rec, say
 
 ASK = "Could you spare me something to eat?"
@@ -191,14 +191,14 @@ def test_the_villager_keeps_it_by_buying_the_food_it_promised():
     due = rec["clauses"][0]["due"]
     t["override"] = None  # the test's hold let go: its day is its own
     t["sleep_tick"] = due + 40
-    food = me["inv"]["food"]
+    food, n0 = me["inv"]["food"], len(sim.events)
     ck = Checker(sim)
     while sim.state["tick"] <= due + 1 and rec in sim.state["contracts"]["open"]:
         assert not ck.step([])
     kinds = [e.kind for e in sim.events if e.data.get("contract") == rec["id"]]
     assert "weighed" in kinds
-    if "kept" in kinds:
-        assert me["inv"]["food"] == food + 1  # (bought on the errand's first leg, or got by its own day first)
+    if "kept" in kinds:  # (bought on the errand's first leg, or got by its own day first), besides the body's own day's
+        assert me["inv"]["food"] == food + 1 + own_food(sim, me, n0)
     else:  # its nature's roll said no: a breach, which it means to make good only on its draw
         b = next(e for e in sim.events if e.kind == "breach" and e.data["contract"] == rec["id"])
         assert b.data["why"] == "wouldn't" and "mend_roll" in b.data

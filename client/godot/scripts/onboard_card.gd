@@ -236,8 +236,8 @@ static func _waiting(v: Dictionary, events: Array, names: Dictionary, me_id: int
 	## What waits on you, most pressing first: an ask, words broken, promises open, a fire today, what is on your mind.
 	var out := []
 	var ap := Game.ask_prompt(v)
-	if not ap.is_empty():
-		out.append(str(ap["line"]) + " Y gives, N doesn't.")
+	if not ap.is_empty():  # C-E1b N1: a say-back asks if it heard you right, so Y confirms it and N says not that
+		out.append(str(ap["line"]) + (" Y confirms, N says not that." if str(ap.get("action", "")) == "sayback" else " Y gives, N doesn't."))
 	var st := stakes(events, me_id, my_family)
 	for tid in st["broke_to"]:
 		out.append("You broke your word to %s." % _name(names, tid))

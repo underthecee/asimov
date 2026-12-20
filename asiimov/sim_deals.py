@@ -149,9 +149,10 @@ class Deals:
         price, so both keep the odds of the acts they settle like."""
         price = self._price()
         v_in, v_out = self._worth(give), self._worth(want)
-        credit = None
+        credit, vouch = None, {}
         if later is not None:  # contract-1: what `t` would owe counts in full, what `a` promises at `t`'s credit for it
             credit = self._credit(t, a)
+            vouch = {"vouch": 1} if self._vouched(t, a["id"]) else {}  # Engine 157 K2: the credit was vouched up
             v_in, v_out = v_in + self._worth(later["give"]) * credit // 100, v_out + self._worth(later["want"])
         low, fair = SHARE_BASE["ask_food"], SHARE_BASE["buy_from"]
         if v_in < v_out:
@@ -171,7 +172,7 @@ class Deals:
         if loss > price:
             limit = limit * price // loss
         return limit, {"terms": terms, "in": v_in, "out": v_out, "loss": loss, "kin": kin,
-                       **({} if credit is None else {"credit": credit})}
+                       **({} if credit is None else {"credit": credit}), **vouch}
 
     def _offer_book(self, t: dict, giver: int) -> dict:
         """The answers `t` holds today to `giver`'s offers, by exact terms: {key: {"answer", "event", "done"}},
@@ -312,6 +313,9 @@ class Deals:
                     return rid
         did = self._gift_deal(a, t, give, [eid])
         rid = self._receipt(a, eid, "offer", True, "gave", extra={"to": t["id"]}, parents=[did] + self._price_cause())
+        goods = (self._goods() or {}).get("items", {})
+        if give.get("food", 0) > 0 or any(give.get(g, 0) > 0 for g, row in goods.items() if row["use"] == "sick"):
+            self._aid(t, a["id"], rid)  # Engine 157 K2: food or a remedy to one in need moves its trust (standing only)
         self._gift_received(a, t, gw, rid)
         self._close_contact(a, t, rid)
         self._keep(a, t, eid)

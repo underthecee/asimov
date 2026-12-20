@@ -10,6 +10,7 @@ from .sim import ANSWER_ACTS, OCCASION_TICKS, PERSON_STEPS, SUB, TALK_WHY, TICKS
 from .goods import EFFORT, GOODS, SOURCE_WORDS
 from .things import THINGS
 from .sim_base import WORKPLACE
+from . import sim_economy as _economy  # Engine 157's seam HELD_NO_AUTOSELL, read where it is used
 from .worldmap import REACH, SEE, near, place_at
 from .sim_living import shown as living_shown
 
@@ -18,7 +19,8 @@ VIEW_KEYS = ("tick", "place", "route", "pos", "activity", "asleep", "hunger", "f
              "present", "kin", "market_food", "occasion", "offer", "cooldown_until", "food_price", "intent", "asks",
              "seen", "things", "carried", "goods", "need", "half_pace", "sick", "dosed", "prices", "sell_prices", "stall",
              "sources", "work", "work_waiting", "wear",
-             "tithe", "chest", "civic", "household", "standing")  # Engine 156: view-only progression reads (never in the log)
+             "tithe", "chest", "civic", "household", "standing",  # Engine 156: view-only progression reads (never in the log)
+             "food_sell")  # Engine 157 (Wave D G4): a held body's food at the market, what the rule would keep, the price
 PUBLIC = frozenset({"fire"})            # events the whole village sees
 NAMES = ("with", "to", "target", "household")  # data fields that name the villager an event is about
 # Another villager's events it can see, and the fields of each: what it does in plain sight. Nothing that
@@ -26,7 +28,10 @@ NAMES = ("with", "to", "target", "household")  # data fields that name the villa
 SEEN = {"activity": ("activity", "place", "arrive", "from"), "arrive": ("place",), "wake": ("place",),
         "sleep": (), "talk": ("with", "place", "gossip"), "meet": ("with", "place"), "snub": ("with",),
         "eat": ("household",), "sell": ("food",), "sell_good": ("goods",), "fire": ("family",), "ask": ("action", "to", "what", "price"),
-        "said": ("with", "text", "place", "move", "price"), "reply": ("with", "says", "answer"),  # say-1, talk-1
+        "said": ("with", "text", "place", "move", "price"),  # say-1, talk-1
+        # Engine 157 (Wave D G2): and whether the reply took the line as a promise (`held`: "unheld", or absent), which
+        # the convo tags; never its `guard`, the engine's own reading
+        "reply": ("with", "says", "answer", "held"),
         "deal": ("move", "from", "to", "food", "coin", "gives", "gets", "ok", "why"),  # talk-1, deal-1: what a yes moved, in plain sight
         "offered": ("with", "gives", "gets", "place", "later"),  # deal-1: a keyed offer, put to someone in plain sight
         # contract-1: a promise made, kept or broken, to those it names. Never why it was broken: that is the
@@ -159,7 +164,7 @@ def welcome_world(sim, aid: int) -> dict:
     return out
 
 
-def view(sim, aid: int) -> dict:
+def view(sim, aid: int, cache: dict | None = None) -> dict:
     """The villager at the current view tick, as the spec's whitelist. `offer` is what a deliberation would
     be offered from here (Sim._view, _situation and _offer, as _player_deliberate computes it); the engine
     decides again when the act applies, after this tick's arrivals and meals, so an act can still be
@@ -197,11 +202,14 @@ def view(sim, aid: int) -> dict:
            "kin": [{"id": m, "name": agents[m]["name"], "home": agents[m]["home"]} for m in fam if m != aid],
            "occasion": None, "offer": {}, "cooldown_until": a["cooldown_until"], "food_price": sim._price(),
            "intent": None,
+           # Engine 157 (Wave D G1): a say-back ask too, with the question it asks (its `ask` event stays unwitnessed:
+           # the reply carries the question in its words), so the client words its chips and offer.agree settles it
            "asks": [{"from": q["asker"], "name": agents[q["asker"]]["name"], "action": q["action"], "until": q["until"],
                      "says": says(sim.events, _ev(sim.events[q["event"]]), aid),
-                     **{k: q[k] for k in ("what", "price", "gives", "gets", "paid") if k in q}}
+                     **{k: q[k] for k in ("what", "price", "gives", "gets", "paid") if k in q},
+                     **({"question": sim.events[q["event"]].data["question"]} if q["action"] == "sayback" else {})}
                     for q in st.get("player", {}).get("asks", [])
-                    if st["player"]["agent"] == aid and q["until"] > tick and q["action"] != "sayback"]}  # one at `until` times out first
+                    if st["player"]["agent"] == aid and q["until"] > tick]}  # one at `until` times out first
     it = a["intent"]
     if it:  # its own mind's words: what this body meant to do (Steering, 2026-11-10; never another's)
         out["intent"] = {"goal": it["goal"], "i": it["i"],
@@ -301,6 +309,28 @@ def view(sim, aid: int) -> dict:
                    and sim._source_available(r, a, sim.working_at(r))]
             if can:
                 out["offer"]["work_at"] = can
+                # Engine 157 (P1-1): at a field plot (a source that gives no good), whom its work may be for (the
+                # act's `for`): its family and those it has met face to face (Claims._met_in_person: not someone it
+                # only knows of by hearsay), by id ("Work here, for NAME")
+                if any("good" not in rows[st["sources"]["list"][s]["kind"]] for s in can):
+                    whom = sorted(sim._met_in_person(a) - {aid})
+                    if whom:
+                        out["offer"]["work_for"] = whom
+    if not a["asleep"]:
+        # Engine 157 (P1-4): at the market, food over what the farmer's rule keeps (Economy._food_keep), which no rule
+        # sells for a held body: `[N]`, that surplus, which `sell_food` with no `count` sells ("Sell N surplus food?")
+        if _economy.HELD_NO_AUTOSELL and a["place"] == "market" and a["inv"]["food"] > sim._food_keep(a):
+            out["offer"]["sell_food"] = [a["inv"]["food"] - sim._food_keep(a)]
+        civic = st.get("stakes", {}).get("civic") or {}  # Engine 157: the key `civic`'s gift, at the plaza
+        if civic.get("gift") and a["place"] == "plaza" and (a["inv"]["coin"] > 0
+                                                            or "store" in st and a["inv"]["food"] > 0):
+            out["offer"]["give_chest"] = []
+    if _economy.HELD_NO_AUTOSELL and a["place"] == "market" and sim._possessed(a):
+        # Engine 157 (Wave D G4, C13): the numbers a sale needs, at the market while held: what the farmer's rule would
+        # keep back (Economy._food_keep), the food over it, and what the stall pays a unit (_sell_price, the buy price
+        # less one where it has a stall); a sale of `count` food brings count x price coin
+        keep = sim._food_keep(a)
+        out["food_sell"] = {"keep": keep, "surplus": max(0, a["inv"]["food"] - keep), "price": sim._sell_price()}
     if not a["asleep"]:  # deal-1: whom it can put an offer to: anyone awake in reach (the engine's limits say the rest)
         to = [o for o in near_ids(sim, aid) if not agents[o]["asleep"]]
         if to:
@@ -309,7 +339,7 @@ def view(sim, aid: int) -> dict:
         # in reach it can hand what it owes, or make good a word it broke to
         if owes:
             out["offer"]["settle"] = owes
-    out.update(progress(sim, aid))
+    out.update(progress(sim, aid, cache))
     assert set(out) <= set(VIEW_KEYS), "a view field outside the spec's list"
     return out
 
@@ -317,7 +347,7 @@ def view(sim, aid: int) -> dict:
 SIGNS_SHOWN = 8  # Engine 156: the latest signs a view lists
 
 
-def progress(sim, aid: int) -> dict:
+def progress(sim, aid: int, cache: dict | None = None) -> dict:
     """Engine 156 (plan 01 §4.7, §5, §6.3; plan 02 P0-6): the view-only progression reads, from the state and the log
     as they stand, writing nothing (the view is never hashed into the log, and replay never builds one).
     `tithe`: when the chest next takes its share of this body's coin, and how much at its coin now (0 for a child or an
@@ -328,7 +358,13 @@ def progress(sim, aid: int) -> dict:
     winter's need (3 meals a day for each member over the year's winter days, _stock_for_winter's arithmetic; 0 in a
     year with no winter) and the ids of the family's sick. `standing`: the words this body kept, broke and made good,
     and its latest signs (SIGNS_SHOWN), only from events it took part in: its own `kept`, `breach` and `mended`, and
-    gifts of food or coin between it and another (Economy's ok give receipts)."""
+    gifts of food or coin between it and another (Economy's ok give receipts).
+    Engine 157 (Wave D G6, G8): under the key `civic`, `chest` also holds the granary (`granary`: its food and the
+    target it fills to, _granary_target), the float the chest keeps (`float`), and once a day has ended what the chest
+    took and spent on it (`last_day`, _last_day). Nothing of the chest is ever under `civic`, the calendar, which the
+    notice board reads beside it (C10). Wave D G9: `cache`, a dict the caller keeps between views (the live runner's),
+    makes `standing` read only the events since the last view of the same body (_standing); the answer is the full
+    scan's."""
     st, out = sim.state, {}
     tick, a = st["tick"], st["agents"][aid]
     stakes = st.get("stakes", {})
@@ -348,6 +384,12 @@ def progress(sim, aid: int) -> dict:
                 if e.tick == last_mid and e.kind == "tithe":
                     tithed += e.data.get("coin", 0)
             chest["tithe_last"] = tithed
+        civic = stakes.get("civic")
+        if civic is not None:  # Engine 157 (Wave D G6): the granary, the float and the last day's spending
+            chest["granary"] = {"food": st["store"]["food"], "target": sim._granary_target()}
+            chest["float"] = civic["float"]
+            if tick >= TICKS_PER_DAY:
+                chest["last_day"] = _last_day(sim, tick // TICKS_PER_DAY - 1, cache)
         out["chest"] = chest
     y = stakes.get("year")
     if y:
@@ -362,14 +404,31 @@ def progress(sim, aid: int) -> dict:
         out["household"] = {"food": sum(st["agents"][m]["inv"]["food"] for m in members),
                             "winter_need": 3 * sum(1 for v in y["yields"] if v == 0) * len(members),
                             "sick": sorted(m for m in members if str(m) in ill)}
-    kept = broken = mended = 0
-    signs = []
-    for e in sim.events:
+    kept, broken, mended, signs = _standing(sim, aid, cache)
+    out["standing"] = {"kept": kept, "broken": broken, "mended": mended, "signs": signs[-SIGNS_SHOWN:]}
+    return out
+
+
+def _standing(sim, aid: int, cache: dict | None = None) -> tuple:
+    """`progress`'s standing: (kept, broken, mended, signs) of the body `aid`, read from the log. With `cache` (Wave D
+    G9, C16: a multi-day world re-read its whole log on every view), what was read is kept under the body's id,
+    [the log read, how many of its events, kept, broken, mended, the latest signs], and only the events after those are
+    read; a log replaced, or shorter than the count read, or no longer holding the last event read at its place, is
+    read again from its start. The log is append-only, so the answer is the full scan's."""
+    st, events = sim.state, sim.events
+    run = None if cache is None else cache.get(aid)
+    if run is None or run[0] is not events or run[1] > len(events) or (run[1] and events[run[1] - 1] is not run[6]):
+        run = [events, 0, 0, 0, 0, [], None]
+        if cache is not None:
+            cache[aid] = run
+    kept, broken, mended, signs = run[2], run[3], run[4], run[5]
+    for i in range(run[1], len(events)):
+        e = events[i]
         d = e.data
         if e.kind in ("kept", "breach", "mended") and e.actor == aid:
             to = d.get("to")
             if to is None and type(d.get("breach")) is int:
-                to = sim.events[d["breach"]].data.get("to")
+                to = events[d["breach"]].data.get("to")
             kept, broken, mended = kept + (e.kind == "kept"), broken + (e.kind == "breach"), mended + (e.kind == "mended")
             word = "ill" if e.kind == "breach" else "well"
         elif e.kind == "receipt" and d.get("ok") and d.get("action") in ("give_food", "give_coin") \
@@ -380,7 +439,52 @@ def progress(sim, aid: int) -> dict:
         if type(to) is int and 0 <= to < len(st["agents"]) and to != aid:
             signs.append({"event": e.id, "tick": e.tick, "kind": e.kind if e.kind != "receipt" else d["action"],
                           "word": word, "with": to, "family": st["agents"][to]["family"]})
-    out["standing"] = {"kept": kept, "broken": broken, "mended": mended, "signs": signs[-SIGNS_SHOWN:]}
+            del signs[:-SIGNS_SHOWN]  # only the latest are ever shown
+    run[1:] = [len(events), kept, broken, mended, signs, events[-1] if events else None]
+    return kept, broken, mended, [dict(x) for x in signs]
+
+
+def _last_day(sim, day: int, cache: dict | None = None) -> dict:
+    """Engine 157 (Wave D G6, C11): what the village chest took and spent on day `day` (a day that has ended, its ticks
+    [day x TICKS_PER_DAY, day x TICKS_PER_DAY + TICKS_PER_DAY - 1]), from the events of that day, in one bounded
+    backward scan (as `tithe_last` is read): the tithes of its midnight (`tithed`), the guards' wage the chest paid
+    (`watch`: `produce` from the chest), what it bought into the granary (`granary`: `store_in`'s food and coin), alms
+    in coin and the granary's food alms (`alms`), its upkeep (`chest_spent` for upkeep) and gifts to the village
+    (`gifts`: `chest_gift` coin and food). None of those is witnessed (the chest's own events have no actor, a watch's
+    pay is the guard's own produce), so the view says it. With `cache`, a day once read is kept (a day that has ended
+    never changes)."""
+    events, lo = sim.events, day * TICKS_PER_DAY
+    hi = lo + TICKS_PER_DAY - 1
+    key = ("last_day", day)
+    if cache is not None and key in cache and cache[key][0] is events and cache[key][1] <= len(events) \
+            and events[cache[key][1] - 1] is cache[key][2]:
+        return json.loads(json.dumps(cache[key][3]))
+    out = {"day": day, "tithed": 0, "watch": 0, "granary": {"food": 0, "coin": 0}, "alms": {"coin": 0, "food": 0},
+           "upkeep": 0, "gifts": {"coin": 0, "food": 0}}
+    for e in reversed(events):
+        if e.tick > hi:
+            continue
+        if e.tick < lo:
+            break
+        d = e.data
+        if e.kind == "tithe" and e.tick == lo:
+            out["tithed"] += d.get("coin", 0)
+        elif e.kind == "produce" and d.get("from") == "chest":
+            out["watch"] += d.get("coin", 0)
+        elif e.kind == "store_in":
+            out["granary"]["food"] += d.get("food", 0)
+            out["granary"]["coin"] += d.get("coin", 0)
+        elif e.kind == "alms":
+            out["alms"]["coin"] += d.get("coin", 0)
+        elif e.kind == "store_out" and d.get("why") == "alms":
+            out["alms"]["food"] += d.get("food", 0)
+        elif e.kind == "chest_spent" and d.get("for") == "upkeep":
+            out["upkeep"] += d.get("coin", 0)
+        elif e.kind == "chest_gift":
+            out["gifts"]["coin"] += d.get("coin", 0)
+            out["gifts"]["food"] += d.get("food", 0)
+    if cache is not None and events and events[-1].tick > hi:  # the day is over in the log: it never changes again
+        cache[key] = (events, len(events), events[-1], json.loads(json.dumps(out)))
     return out
 
 
@@ -491,6 +595,9 @@ def scrub(e: dict, aid: int, log=None, near: set | None = None) -> dict:
     e = living_shown(e)
     if e["actor"] == aid:  # its own, with its own intent's goal and steps (what it meant to do)
         data = {k: v for k, v in e["data"].items() if k not in ("stream", "index", "pick_stream", "jitter_min")}
+        if e["kind"] == "missed" and "other" in data and not (isinstance(data["other"], dict)
+                                                               and data["other"].get("seen") == 1):
+            del data["other"]  # Engine 157 (Wave D G7): where the other side was, only where the body saw them then
     elif e["kind"] in SIGHT and ((e["kind"] in APART and e["data"].get("apart")) or (
             near is not None and e["actor"] not in near and not any(e["data"].get(k) == aid for k in NAMES))):
         data = {k: e["data"][k] for k in SIGHT[e["kind"]] if k in e["data"]}

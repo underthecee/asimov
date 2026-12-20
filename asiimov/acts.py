@@ -34,15 +34,26 @@ SHAPES = {"asks": (("listener",), ("nothing", "later")), "gives": (("speaker",),
           "offers_buy": (("listener",), ("coin", "later")), "offers_sale": (("speaker",), ("coin", "later")),
           "offers_trade": (("speaker",), ("goods",)), "proposes_meet": (BY, ("nothing",))}
 MAX_PRICE = MAX_COUNT
+# Engine 157 (P1-2, plan 02 F22; seam DEAL_TWO_GOODS, False for 156): an immediate deal's record may hold a second good
+# of the speaker's own that the speaker hands over too (PLUS: `plus_what`, `plus_count`, in the record only then; never
+# coin, never `what` or `back_what`), and an offers_trade a `price`, the coin the listener adds besides `back_what`.
+# deal_sides then gives sides of two keys, at most two goods a side: "4 coin and 1 food for the hoe" is offers_buy
+# {coin 4, food 1} for {hoe 1}; "my 3 wood for 1 tool plus 3 coin" is offers_trade {wood 3} for {tools 1, coin 3}.
+DEAL_TWO_GOODS = True
+PLUS = ("plus_what", "plus_count")
+PLUS_GOODS = tuple(g for g in GOODS if g != "coin")
 
 
 def act_record(d, asker: str, villager: str, world=None) -> dict | None:
     """The act record `d` as the engine holds it, or None where it is no act: a field off its list, a shape the
     act can't take, `act` none, or a reading that is unsure. `asker`, `villager`: the two names, whose homes
     `where` may name; `world`: the map's places (interpret.places' default when None)."""
-    if not isinstance(d, dict) or set(d) != set(FIELDS):
+    if not isinstance(d, dict):
         return None
-    if not all(isinstance(d[k], str) for k in FIELDS):
+    plus = DEAL_TWO_GOODS and set(d) == {*FIELDS, *PLUS}  # Engine 157 (P1-2): a second good of the speaker's
+    if set(d) != set(FIELDS) and not plus:
+        return None
+    if not all(isinstance(d[k], str) for k in (*FIELDS, *(PLUS if plus else ()))):
         return None
     where = places(asker, villager) if world is None else places(asker, villager, world)
     # The world applies its own cap after reading the quantity of a future delivery.
@@ -67,7 +78,12 @@ def act_record(d, asker: str, villager: str, world=None) -> dict | None:
     if d["act"] in ("offers_buy", "offers_sale") and d["what"] == "coin":
         return None
     if d["price"] != NO_PLACE and d["act"] not in ("offers_buy", "offers_sale"):
-        return None
+        if not (DEAL_TWO_GOODS and d["act"] == "offers_trade" and d["price"] != "0"):  # Engine 157: coin added
+            return None
+    if plus and (d["act"] not in DEAL_ACTS or d["when"] != "now" or d["back"] == "later"
+                 or d["plus_what"] not in PLUS_GOODS or d["plus_what"] in (d["what"], d["back_what"])
+                 or d["plus_count"] not in LEGACY_COUNT[:-1] or d["price"] == NO_PLACE and d["act"] != "offers_trade"):
+        return None  # a second good rides an immediate deal only, with its price said
     slots = (d["day"], d["hour"], d["where"])
     if not (meet or d["when"] == "later") and slots != (NO_PLACE,) * 3:
         return None
@@ -132,17 +148,19 @@ def act_words(d: dict, asker: str, villager: str) -> str:
     if d["act"] == "gives":
         return f"{a} gives you {_theirs(n, what)} now." if d["when"] == "now" \
             else f"{a} promises to give you {_theirs(n, what)}{when}."
+    plus = f" and {d['plus_count']} {d['plus_what']}" if "plus_what" in d else ""  # Engine 157 (P1-2)
     if d["act"] == "offers_trade":
-        return f"{a} offers {_theirs(n, what)} for {_yours(d['back_count'], d['back_what'])}{when}."
+        added = "" if price is None else f" and {_yours(str(price), 'coin')}"  # Engine 157: the coin they add
+        return f"{a} offers {_theirs(n, what)}{plus} for {_yours(d['back_count'], d['back_what'])}{added}{when}."
     paid = ", paid later" if d["back"] == "later" else ""
     if d["act"] == "offers_buy":
         if price is None:
             return f"{a} offers to buy {_yours(n, what)}{when}, at the stall's price{paid}."
         return f"{a} offers {price} coin{paid}, for {_yours(n, what)}{when}." if paid \
-            else f"{a} offers {price} coin for {_yours(n, what)}{when}."
+            else f"{a} offers {price} coin{plus} for {_yours(n, what)}{when}."
     if price is None:  # offers_sale
         return f"{a} offers to sell you {_theirs(n, what)}{when}, at the stall's price{paid}."
-    return f"{a} offers to sell you {_theirs(n, what)}{when} for {price} coin{paid}."
+    return f"{a} offers to sell you {_theirs(n, what)}{plus}{when} for {price} coin{paid}."
 
 
 # ---- filled in play from the readers already in play (the file's §4)
@@ -158,22 +176,34 @@ def deal_sides(d: dict) -> tuple[dict, dict] | None:
     n, what, act = int(count), d.get("what"), d["act"]
     if what not in GOODS or what == "coin":
         return None
+    plus = {}
+    if "plus_what" in d or "plus_count" in d:  # Engine 157 (P1-2): a second good of the speaker's, on its side
+        pw, pc = d.get("plus_what"), d.get("plus_count")
+        if not DEAL_TWO_GOODS or pw not in PLUS_GOODS or pw in (what, d.get("back_what")) \
+                or not isinstance(pc, str) or not pc.isdigit() or int(pc) < 1:
+            return None
+        plus = {pw: int(pc)}
     if act == "offers_buy":
         price = d.get("price")
         if not isinstance(price, str) or not price.isdigit() or int(price) < 1:
             return None
-        return {"coin": int(price)}, {what: n}
+        return {"coin": int(price), **plus}, {what: n}
     if act == "offers_sale":
         price = d.get("price")
         if not isinstance(price, str) or not price.isdigit() or int(price) < 1:
             return None
-        return {what: n}, {"coin": int(price)}
+        return {what: n, **plus}, {"coin": int(price)}
     back_what, back_count = d.get("back_what"), d.get("back_count")
     if back_what not in GOODS or back_what == "coin" or back_what == what:
         return None
     if not isinstance(back_count, str) or not back_count.isdigit() or int(back_count) < 1:
         return None
-    return {what: n}, {back_what: int(back_count)}
+    added, price = {}, d.get("price", NO_PLACE)
+    if DEAL_TWO_GOODS and price != NO_PLACE:  # Engine 157: the coin the listener adds besides back_what
+        if not isinstance(price, str) or not price.isdigit() or int(price) < 1:
+            return None
+        added = {"coin": int(price)}
+    return {what: n, **plus}, {back_what: int(back_count), **added}
 
 
 def from_interpret(read: dict, asker: str, villager: str, world=None, *, price=None, prices=None) -> dict | None:
@@ -186,22 +216,28 @@ def from_interpret(read: dict, asker: str, villager: str, world=None, *, price=N
     if not r or r["answer"] != "none" or r["where"] == OFF_LIST:
         return None
     act, by, what = r["act"], r["by"], r["what"]
+    plus = _read_plus(r, what)
+    if plus is None or plus and act not in DEAL_ACTS:
+        return None  # Engine 157 (P1-2): a second good a record can't hold is no act, never the first good alone
     if act in DEAL_ACTS:
         if r["day"] not in (NO_PLACE, "today") or not r["count"].isdigit() or what not in GOODS or what == "coin":
             return None
         n = int(r["count"])
         if act == "offers_trade":
-            if (by != "speaker" or r["price"] != NO_PLACE or r["back_what"] not in GOODS
-                    or r["back_what"] == "coin" or r["back_what"] == what or not r["back_count"].isdigit()):
+            if (by != "speaker" or r["price"] != NO_PLACE and not DEAL_TWO_GOODS or r["back_what"] not in GOODS
+                    or r["back_what"] == "coin" or r["back_what"] == what or not r["back_count"].isdigit()
+                    or plus.get("plus_what") == r["back_what"]):
                 return None
-            d = record("offers_trade", "speaker", what, r["count"], back="goods", back_what=r["back_what"],
-                       back_count=r["back_count"], when="now", sure=r["sure"])
-            return act_record(d, asker, villager, world)
+            d = record("offers_trade", "speaker", what, r["count"], price=r["price"], back="goods",
+                       back_what=r["back_what"], back_count=r["back_count"], when="now", sure=r["sure"])
+            return act_record({**d, **plus}, asker, villager, world)
         want_by = "listener" if act == "offers_buy" else "speaker"
         if by != want_by or r["back_what"] != NO_PLACE or r["back_count"] != NO_PLACE:
             return None
         if r["price"] != NO_PLACE:
             total = int(r["price"])
+        elif plus:
+            return None  # a second good needs the deal's price said: the stall's price is for the first alone
         elif prices and what in prices:
             total = prices[what] * n
         elif price is not None and what == "food" and n == 1:
@@ -211,7 +247,7 @@ def from_interpret(read: dict, asker: str, villager: str, world=None, *, price=N
         if not 1 <= total <= MAX_PRICE:
             return None
         d = record(act, want_by, what, r["count"], price=total, back="coin", when="now", sure=r["sure"])
-        return act_record(d, asker, villager, world)
+        return act_record({**d, **plus}, asker, villager, world)
     later = act in ("promises", "proposes")
     if reciprocal_meeting(r):
         act, by = "proposes_meet", "both"
@@ -231,6 +267,18 @@ def from_interpret(read: dict, asker: str, villager: str, world=None, *, price=N
     if price is not None and rec == from_move("asks_food"):
         return from_move("wants_to_buy_food", price)
     return rec
+
+
+def _read_plus(r: dict, what: str) -> dict | None:
+    """Engine 157 (P1-2): a reading's second good as the record holds it ({"plus_what", "plus_count"}), {} where the
+    reading names none (or has no plus fields: an older log, a stub), or None where it names one off the record's
+    lists (DEAL_TWO_GOODS off, coin, the first good again, half of the pair)."""
+    pw, pc = r.get("plus_what", NO_PLACE), r.get("plus_count", NO_PLACE)
+    if pw == NO_PLACE and pc == NO_PLACE:
+        return {}
+    if not DEAL_TWO_GOODS or pw not in PLUS_GOODS or pw == what or pc not in LEGACY_COUNT[:-1]:
+        return None
+    return {"plus_what": pw, "plus_count": pc}
 
 
 def from_move(move: str, price=None) -> dict | None:

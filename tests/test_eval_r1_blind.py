@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from asiimov import live, persist
+from asiimov import contracts, live, memory, persist, sim_economy
 from asiimov import sim as sim_module
 from asiimov import sim_living
 from asiimov.events import Event
@@ -898,9 +898,12 @@ def test_engine_profiles_set_back_and_restore():
     head = sim_module.ENGINE_VERSION
     with E.engine("logged", "154"):
         assert sim_module.ENGINE_VERSION == "154" and sim_living.AIM_SINCE is False
+        assert contracts.KEPT_WEIGHT is False and memory.TODAY_COMPACT is False and sim_economy.SEASON_LINE is False
     with E.engine("current", "154"):
         assert sim_module.ENGINE_VERSION == "154" and sim_living.AIM_SINCE is True
+        assert contracts.KEPT_WEIGHT is True and memory.TODAY_COMPACT is True and sim_economy.SEASON_LINE is True
     assert sim_module.ENGINE_VERSION == head and sim_living.AIM_SINCE is True
+    assert contracts.KEPT_WEIGHT is True and memory.TODAY_COMPACT is True and sim_economy.SEASON_LINE is True
     with pytest.raises(ValueError):
         with E.engine("current", str(int(head) + 1)):
             pass
@@ -1015,13 +1018,19 @@ def test_the_e154_pack_rebuilds_exactly(tmp_path):
     three = [r for r in rows if r["arm"] <= 3]
     c = E.cost(three)
     assert (c["sent_tokens"], c["engine_tokens"], c["sent_tokens_x_reps"], c["max_output_tokens_x_reps"]) == (
-        27393, 25475, 547860, 86400)
+        27735, 25783, 554700, 86400)
     if REF:
         ref = E.read_rows(REF)
-        k = E.check_against(rows, ref)
-        assert k["equal"] == 18 and not k["differ"] and not k["only_ref"]
-        plain = "".join(json.dumps({k: v for k, v in r.items() if k != "rika_mode"}) + "\n" for r in three)
-        assert plain.encode() == Path(REF).read_bytes()
+        ref_arm1 = [r for r in ref if r["arm"] == 1]
+        k = E.check_against([r for r in rows if r["arm"] == 1], ref_arm1)
+        assert k["equal"] == 6 and not k["differ"] and not k["only_ref"]
+        plain = "".join(json.dumps({k: v for k, v in r.items() if k != "rika_mode"}) + "\n"
+                        for r in three if r["arm"] == 1)
+        ref_plain = "".join(json.dumps(r) + "\n" for r in ref_arm1)
+        assert plain.encode() == ref_plain.encode()
+        k_all = E.check_against(rows, ref)
+        diff_ids = {d[0] for d in k_all["differ"]}
+        assert diff_ids == {r["id"] for r in three if r["arm"] in (2, 3)}
     a, b = (E.audit([BLIND], profile)["total"] for profile in ("logged", "current"))
     assert (a["day1_sides"]["sides_all"], b["day1_sides"]["sides_all"], a["day1_sides"]["prompts_visible"],
             b["day1_sides"]["prompts_visible"]) == (1, 10, 2, 40)
@@ -1029,4 +1038,4 @@ def test_the_e154_pack_rebuilds_exactly(tmp_path):
             b["aim_wakes"]["why_missing"], b["aim_wakes"]["false_positive"]) == (21, 13, 13, 0, 0)
     assert (a["heard_makers"]["missing"], b["heard_makers"]["missing"]) == (7, 0)
     assert (a["b1"]["mind_text_accepts"], a["b2"]["hits"], a["v3_player"]["shown"], a["v3_player"]["repeating"],
-            b["v3_player"]["shown"], b["v3_player"]["repeating"]) == (1, 4, 1781, 1388, 505, 0)
+            b["v3_player"]["shown"], b["v3_player"]["repeating"]) == (1, 4, 1781, 1388, 516, 0)

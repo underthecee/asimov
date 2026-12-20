@@ -243,6 +243,26 @@ func _init() -> void:
 	pj.free()
 	none.free()
 
+	# Wave E C-EI (Engine 157): a field worked for someone is work in the Heard Log (never "gave"); your gifts to the
+	# village go in the day-book under their day, each once; with none the page is as it was
+	var ji = Journal.new()
+	ji.take_events([{"id": 9001, "kind": "produce", "tick": 80, "actor": 0, "data": {"food": 3, "source": 30, "for": 3}},
+			{"id": 9002, "kind": "produce", "tick": 81, "actor": 0, "data": {"food": 2}}], 0, {3: "Roellen Kaorri"})
+	var ji_log: Array = ji.heard_log.map(func(r): return str(r[1]))
+	check(ji_log.size() == 1 and "Worked the field for Roellen Kaorri: 3 food" in ji_log[0] and not "gave" in ji_log[0].to_lower(),
+			"the Heard Log's work-for line: %s" % [ji_log])
+	ji.free()
+	var ji_g := [{"id": 9003, "kind": "chest_gift", "tick": 90, "actor": 0, "data": {"coin": 5, "chest": 317}},
+			{"id": 9004, "kind": "chest_gift", "tick": 150, "actor": 0, "data": {"food": 1, "store": 55}},
+			{"id": 9003, "kind": "chest_gift", "tick": 90, "actor": 0, "data": {"coin": 5, "chest": 317}},
+			{"id": 9005, "kind": "chest_gift", "tick": 151, "actor": 6, "data": {"coin": 2, "chest": 319}}]
+	var ji_days := Journal.gift_lines(ji_g, 0, 144)
+	check(ji_days == {0: ["Gave 5 coin to the village chest"], 1: ["Gave 1 food to the granary"]}, "gift_lines: %s" % [ji_days])
+	var ji_rows := [{"day": 0, "made": {"food": 3}}, {"day": 1, "made": {}}]
+	check(Journal.household_lines(ji_rows, {}, "", [], null, ji_days) == ["[b]Day 2[/b]", "Gave 1 food to the granary", "",
+			"[b]Day 1[/b]", "Made 3 food", "Gave 5 coin to the village chest"], "the day-book's gifts")
+	check(Journal.household_lines(ji_rows, {}, "", []) == ["[b]Day 1[/b]", "Made 3 food"], "the day-book without gifts")
+
 	if bad.is_empty():
 		print("journal: ok (met awake, by name; each event once; the heard log's times and cap; the tabs; no button takes the keys;"
 				+ " your word's tallies, the households' signs without a tier or a count, the day-book newest first)")

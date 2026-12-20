@@ -384,3 +384,27 @@ def test_a_coin_gift_to_the_body_keeps_its_count():
     e = {"id": 9, "tick": 80, "kind": "receipt", "origin": "chance", "actor": 4, "parents": [8],
          "data": {"action": "give_coin", "ok": True, "why": "gave", "to": 3, "coin": 3}}
     assert inhabitant.scrub(e, 3)["data"] == {"action": "give_coin", "ok": True, "why": "gave", "to": 3, "coin": 3}
+
+
+def test_a_sayback_ask_is_in_the_view_with_its_question_and_the_agree_chip_settles_it():
+    """Engine 157 (Wave D G1; plan 02 C4): the villager's say-back of the body's own promise ("Do you mean you'll bring
+    me 2 coin ...?") is one of the view's asks, with the question it asks, and offer.agree / offer.decline name the
+    asker; the `ask` event itself stays unwitnessed (its reply carries the question). The agree chip confirms it as a
+    typed yes would (sim_twoway.SAYBACK_CHIP_OK), and the ask leaves the view."""
+    from test_sayback_and_acts_bridge import LINE, drafts, step, world
+    sim = world()
+    ask, = [e for e in step(sim, LINE) if e.kind == "ask"]
+    v = inhabitant.view(sim, 0)
+    q, = v["asks"]
+    assert (q["from"], q["action"], q["question"]) == (1, "sayback", ask.data["question"])
+    assert q["question"] == "Do you mean you'll bring me 2 coin at the market at 12:00 tomorrow?"
+    assert v["offer"]["agree"] == [1] and v["offer"]["decline"] == [1]
+    assert not inhabitant.witnessed(vars(ask), 0, {1}, ask.tick)
+    events = step(sim, actions=[{"kind": "act", "action": "agree", "target": 1}])
+    act, = [e for e in events if e.kind == "act" and e.origin == "player"]
+    con, = [e for e in events if e.kind == "contract"]
+    assert con.data["confirmed"] == act.id and con.data["clauses"] == [ask.data["clause"]] and not drafts(sim)
+    v = inhabitant.view(sim, 0)  # (another villager may ask the body something meanwhile: its own ask, not this one)
+    assert not [x for x in v["asks"] if x["from"] == 1] and 1 not in v["offer"].get("agree", [])
+    sim.finish()
+    assert replay(sim.events).state_hash() == sim.state_hash()
