@@ -4,7 +4,9 @@
 #   game_rules.gd; the panels below are built and kept hidden, so every line they would show is still followed.
 #   Talk is typed and the world is clicked (2026-12-19): no buttons, lists or key prompts over it. A click walks you
 #   to someone (their conversation opens with its line ready to type), to work (it starts), to a thing (you pick it
-#   up or use it), to the goods stall or the notice board (its page opens), or to the ground.
+#   up or use it), to the goods stall or the notice board (its page opens), or to the ground. One play grammar, as in
+#   Stardew Valley (2026-12-20): WASD or a click moves, a click or Space acts and talks (Space on the best thing in
+#   reach: _space_act), Enter talks, M the map, J the journal, Esc closes; no E list or number key anywhere.
 # - the panels (--panels 1): what the server sent that villager, in words and buttons: the feed, the plan, who is
 #   here, what can be done, the Talk box, the Trade panel. The AI playtest harness and the older tests read these.
 # The rules of each piece are their own files (inhabit_ui.gd, plan_queue.gd, talk_box.gd, walk_keys.gd,
@@ -260,10 +262,9 @@ func _build_slice_c(args: Dictionary) -> void:
 	board = NoticeBoard.new()
 	board.sfx = sfx
 	# Wave E C-EI: the board and the conversation stage are one at a time (convo_stage.open puts the board away,
-	# _read_board the stage), so the board's keys 1 to 4 give as its chips do, and never reach a line being typed
-	board.digit_keys = true
+	# _read_board the stage); its gifts are clicked (2026-12-20: no number is a key)
 	board.build()
-	board.give.connect(_give_chest)  # Engine 157: a give chip or its key, sent here (the board sends nothing)
+	board.give.connect(_give_chest)  # Engine 157: a give chip clicked, sent here (the board sends nothing)
 	layer.add_child(board)
 	layer.move_child(board, stall.get_index() + 1)
 	for s in [board.opened, board.closed, stall.visibility_changed]:  # a page over its slot holds the dawn card
@@ -332,6 +333,8 @@ func layout(width: float) -> void:
 			convo.relayout()  # the chat line is in the stage's foot; it goes back as the stage closes
 		elif ui.has("chat"):
 			ui["chat"].offset_right = clampf(width * 0.45, 320.0, 620.0)
+			# above the keys' plate, by 8: two rows of it on a narrow screen (Look.key_rows), one else (-50)
+			ui["chat"].offset_bottom = -(10.0 + Look.keys_plate(Look.key_rows(Pockets.KEY_HINTS, width)).y + 8.0)
 		return
 	map_w = clampf(width * 0.32, 280.0, 560.0)
 	side_w = clampf(width * 0.33, 330.0, 520.0)
@@ -1348,7 +1351,7 @@ func _choose_work_at(source_id: int, label: String, for_id := -1) -> void:
 
 
 func _sell_food(count: int) -> void:
-	## Engine 157 (P1-4, C-EI): the stall page's food row (a chip, 0 or Shift+0): sell `count` of the food you can spare
+	## Engine 157 (P1-4, C-EI): the stall page's food row (a chip clicked): sell `count` of the food you can spare
 	## (`{"action": "sell_food", "count": n}`), one act at a time as a good's buy or sale (_choose_good). Only where the
 	## server takes `count`; its receipt's words go in the page's foot.
 	if count <= 0 or not client.supports_act_field("count"):
@@ -1365,7 +1368,7 @@ func _sell_food(count: int) -> void:
 
 
 func _give_chest(what: String, count: int) -> void:
-	## Engine 157 (C-E3, C-EI): a give chip on the notice board, or its key: give the village `count` of `what`, coin into
+	## Engine 157 (C-E3, C-EI): a give chip clicked on the notice board: give the village `count` of `what`, coin into
 	## its chest or food into its granary (`{"action": "give_chest", "what": what, "count": n}`), one act at a time. Only
 	## where the server takes `what` and `count`; the receipt's words go in the board's foot and the chat.
 	if count <= 0 or not what in ["coin", "food"] or not (client.supports_act_field("what") and client.supports_act_field("count")):
@@ -2242,10 +2245,11 @@ func _talk_with(t: int) -> void:
 
 func _game_input(ev: InputEvent) -> void:
 	## The clean view's keys: Enter or T opens the chat line (on the stage, with whoever can hear you), WASD walks,
-	## the wheel zooms a little. Slice C: M the village map, J or Tab the journal, Esc puts away what is open (the
-	## journal or the map, a page, the conversation) and else opens the menu. Nothing else is a key: an ask is
-	## answered in words, typed (2026-12-19). The mouse does the rest (_click): on someone, walk up to them and talk;
-	## on work, a thing, the goods stall or the notice board, walk there and do what it is for; on the ground, walk.
+	## Space acts on the best thing in reach (_space_act), the wheel zooms a little. Slice C: M the village map, J or
+	## Tab the journal, Esc puts away what is open (the journal or the map, a page, the conversation) and else opens
+	## the menu. Nothing else is a key: an ask is answered in words, typed (2026-12-19), and a page's buys, sales and
+	## gifts are clicked (2026-12-20). The mouse does the rest (_click): on someone, walk up to them and talk; on work,
+	## a thing, the goods stall or the notice board, walk there and do what it is for; on the ground, walk.
 	if sfx != null and (ev is InputEventKey or ev is InputEventMouseButton) and ev.pressed:
 		sfx.unlock()
 	if client.resting and Game.rest_key(ev):
@@ -2255,9 +2259,9 @@ func _game_input(ev: InputEvent) -> void:
 	if ev is InputEventKey and ev.pressed and not ev.echo and not (ev.ctrl_pressed or ev.meta_pressed or ev.alt_pressed):
 		var handled := true
 		if board != null and board.is_open() and not _modal() and not journal.visible and not vmap.visible and board.key(ev):
-			pass  # Aorangi Wave B: the notice board's page has its keys (1 to 4 give, E or Esc puts it away)
+			pass  # Aorangi Wave B: the notice board's page has one key, Esc, which puts it away
 		elif stall != null and stall.is_open() and not _modal() and not journal.visible and not vmap.visible and stall.key(ev):
-			pass  # slice B: the goods stall's page has the keys it uses (1 to 9, Shift with them, E, Esc)
+			pass  # slice B: the goods stall's page likewise: Esc puts it away, and its chips are clicked
 		elif ev.keycode == KEY_ESCAPE:
 			_escape()
 		elif _modal():
@@ -2281,6 +2285,8 @@ func _game_input(ev: InputEvent) -> void:
 			handled = false  # the map or the journal is over the world: its keys wait until it is put away
 		elif ev.keycode in [KEY_ENTER, KEY_KP_ENTER] or ev.physical_keycode == KEY_T:
 			_chat_show()
+		elif ev.keycode == KEY_SPACE or ev.physical_keycode == KEY_SPACE:
+			_space_act()
 		else:
 			handled = false
 		if handled:
@@ -2298,7 +2304,8 @@ func _game_input(ev: InputEvent) -> void:
 					map.frame.get("notice_board", Rect2()))
 			hover_id = int(p["id"]) if str(p["kind"]) in ["person", "self"] else -1
 			hover = {"kind": str(p["kind"]), "id": int(p["id"]), "pos": ev.position,
-					"label": ClickNav.hover_label(p, names, hearers(), hailable(), things, srcs, source_tbl, work_ids)}
+					"label": ClickNav.hover_label(p, names, hearers(), hailable(), things, srcs, source_tbl, work_ids,
+							str(client.me.get("role", "")), WorkUI.held_source(client.view))}
 		if hover_id != was and hover_id >= 0 and hover_id != int(client.me["id"]):
 			print("hover: %d" % hover_id)  # web_convo_smoke.js finds a villager to click by this line
 	elif ev is InputEventMouseButton and ev.pressed:
@@ -2588,12 +2595,13 @@ func _escape() -> void:
 	elif board != null and board.is_open():
 		board.close()
 	elif convo.visible:
+		var with_id := int(convo.target_id)  # whom the talk was with, before close() forgets it
 		convo.close()
-		if nav != null and _convo_walk_target >= 0 and str(nav.goal.get("kind", "")) == "person" \
-				and int(nav.goal.get("id", -1)) == _convo_walk_target:
-			# and the walk up to them that the talk's click set off: arriving would open it again, the line taking the
-			# keys. That walk alone (P2-6), even with the stage turned since to whom a line named (_send_line); a walk
-			# to someone else that a later click set off (a hail, a walk over) goes on.
+		if nav != null and str(nav.goal.get("kind", "")) == "person" \
+				and int(nav.goal.get("id", -1)) in [_convo_walk_target, with_id]:
+			# and a walk up to them: the one the talk's click set off (P2-6), even with the stage turned since to whom a
+			# line named (_send_line), or a later call after the one it was with (PR #317 note 1): arriving would open
+			# the talk again, the line taking the keys. A walk to someone else (a hail, a walk over) goes on.
 			nav.cancel()
 		_convo_walk_target = -1
 	else:
@@ -2614,15 +2622,23 @@ func _click(at: Vector2) -> void:
 	## server's `hail`) and walked up to; on a work source, walk up beside it and work it; on a thing, walk up to it
 	## and do what it is for (_act_on_thing); on the goods stall or the notice board, its page (at once where you stand
 	## at its place, else as the walk there arrives); on the ground, walk there. Walks only where this world takes `walk`.
+	## A Stardew shop (2026-12-20): a click off the stall's or the board's page puts it away and does what it was on in
+	## the same motion (a walk, an act), so no page traps the map; a click on that page's own stall or board keeps it up.
 	_stall_walk = -99
 	_board_walk = -99
 	_source_walk = {}
 	var map = get_parent().get("map") if get_parent() != null else null
+	var p := {}
+	if map != null and typeof(client.me.get("id")) in [TYPE_INT, TYPE_FLOAT]:  # (no body yet: nothing to pick)
+		p = ClickNav.pick(at, map.frame, int(client.me["id"]), hearers(), client.view.get("things", []),
+				map.frame.get("goods_stall", Rect2()), client.view.get("sources", []), map.frame.get("notice_board", Rect2()))
+	if stall != null and stall.is_open() and str(p.get("kind", "")) != "goods_stall":
+		stall.close()
+	if board != null and board.is_open() and str(p.get("kind", "")) != "notice_board":
+		board.close()
 	if map == null or client.view.get("asleep", true):
 		return
 	_convo_walk_target = -1  # P2-6: a click that acts ends what the last one set off with its talk (on them again: set anew)
-	var p := ClickNav.pick(at, map.frame, int(client.me["id"]), hearers(), client.view.get("things", []),
-			map.frame.get("goods_stall", Rect2()), client.view.get("sources", []), map.frame.get("notice_board", Rect2()))
 	match str(p["kind"]):
 		"self":
 			nav.cancel()
@@ -2691,6 +2707,47 @@ func _click(at: Vector2) -> void:
 				nav.set_goal(p)
 
 
+func _space_act() -> void:
+	## Space, Stardew's action button (2026-12-20): what a click does, on the one best thing already in reach, with no
+	## walk (ClickNav.nearby_target): work the server offers from here (_start_source), a thing beside you that has an
+	## act (_act_on_thing: take it, use it, your bed by night), the goods stall's or the notice board's page where you
+	## stand at its place, else the talk with whoever nearest can hear you. Never while a line is typed, the menu, the
+	## recap, the journal, the map or the vignette is up, a page or the talk is open, or you sleep; with nothing in
+	## reach it does nothing, and says nothing.
+	if client == null or client.view.is_empty() or client.view.get("asleep", true) or client.resting:
+		return
+	if typing() or _overlay_open() or (stall != null and stall.is_open()) or (board != null and board.is_open()) \
+			or (convo != null and convo.visible):
+		return
+	var v: Dictionary = client.view
+	var tpd := client.ticks_per_day()
+	var acts: Array = (v.get("things", []) as Array).filter(func(t): return t is Dictionary \
+			and typeof(t.get("id")) in [TYPE_INT, TYPE_FLOAT] \
+			and thing_act(v, client.me, int(t["id"]), client.rest_offer, tpd) != "")
+	var hit := ClickNav.nearby_target(v, hearers(), acts, v.get("sources", []), WorkUI.work_at_ids(v), v.has("stall"),
+			not NoticeBoard.civic_of(v).is_empty())
+	if hit.is_empty():
+		return
+	if nav != null:
+		nav.cancel()  # Space acts where you stand: a click's walk on its way somewhere is over
+	_stall_walk = -99
+	_board_walk = -99
+	_source_walk = {}
+	_convo_walk_target = -1
+	match str(hit["kind"]):
+		"source":
+			_start_source(int(hit["id"]))
+		"thing":
+			_act_on_thing(int(hit["id"]))
+		"goods_stall":
+			stall.open()
+		"notice_board":
+			_read_board()
+		"person":
+			hover = {}
+			convo.open(int(hit["id"]))  # the line takes the keys: type, Enter says it, Esc leaves
+
+
 func _nav_arrived(got: Dictionary) -> void:
 	_convo_walk_target = -1  # P2-6: the walk is over (arrived, or lost on the way): Esc has none of it to stop
 	match str(got.get("kind", "")):
@@ -2726,30 +2783,15 @@ func _nav_arrived(got: Dictionary) -> void:
 
 
 static func full_source_reason(s: Dictionary, table: Dictionary = {}, role: String = "") -> String:
-	## Playtest §3.6: why a source in sight can't be worked from any tile you walk to, by what the view shows now:
-	## "nothing left" (its stock is 0) or "no room" (all its room is worked), in work_ui.cant_reason's words and order.
-	## When `table` or `role` is passed, a full source returns "" for its own trade (where sim_work._source_available
-	## may let you displace an unheld rule-based side worker) or when the role or job is unknown.
-	## "" otherwise, where a walk up to it may still let you work it.
-	if s.is_empty():
-		return ""
-	if s.has("stock") and typeof(s.get("stock")) in [TYPE_INT, TYPE_FLOAT] and int(s["stock"]) <= 0:
-		return "nothing left"
-	if int(s.get("working", 0)) >= maxi(1, int(s.get("room", 1))):
-		if not table.is_empty() or role != "":
-			var row = table.get(str(s.get("kind", "")), {})
-			var job := str(row.get("job", "")) if row is Dictionary else ""
-			if role == "" or job == "" or job == role:
-				return ""
-		return "no room"
-	return ""
+	## Playtest §3.6: why a source in sight can't be worked from any tile you walk to ("nothing left", "no room"), or ""
+	## where a walk up to it may still let you work it: work_ui.full_reason, which the hover pill says too.
+	return WorkUI.full_reason(s, table, role)
 
 
 static func works_at(v: Dictionary, sid: int) -> bool:
 	## Whether the view has your own body on its work at source `sid` (view.work, while its work_at holds the body):
 	## then you are one of those the source's `working` counts, so it is never full to you.
-	var w = v.get("work")
-	return w is Dictionary and typeof((w as Dictionary).get("source")) in [TYPE_INT, TYPE_FLOAT] and int(w["source"]) == sid
+	return sid >= 0 and WorkUI.held_source(v) == sid
 
 
 func _source_by_id(v: Dictionary, sid: int) -> Dictionary:

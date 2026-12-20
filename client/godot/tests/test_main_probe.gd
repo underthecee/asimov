@@ -22,15 +22,16 @@
 # forecast, no notice board drawn, and across a day no dawn card with nothing to say.
 # 7. Aorangi Wave B in an E156 world (welcome.world.year and .tithe, view.chest, view.standing): the status plate's
 #    season clause and the tithe's forecast from 18:00; past midnight the dawn card, an act or a step putting it away,
-#    a page over its slot holding it; the notice board drawn at the plaza, opened by a click on it and put away by E,
-#    Esc or walking off; the journal's tallies and signs (no tier word, no count) and day-book; the recap's chronicle;
-#    the tithe's and the alms' ledger cues; a drop putting the card and the board away at once.
+#    a page over its slot holding it; the notice board drawn at the plaza, opened by a click on it and put away by Esc
+#    or walking off (E is no key, 2026-12-20); the journal's tallies and signs (no tier word, no count) and day-book;
+#    the recap's chronicle; the tithe's and the alms' ledger cues; a drop putting the card and the board away at once.
 # 8. The menu up as the backlog comes in: the vignette waits and comes as the menu goes; a step out, no vignette.
 # 9. Esc mid-walk with real keys (through main.gd): a click on someone in earshot opens the talk, its way out shown while
 #    its line has the keys, and walks you up; one Esc closes it and stops the walk, so arriving opens nothing and takes
 #    no keys; after a line sent on the way, arriving leaves the keys with your feet; Esc on the chat line alone, no menu.
-#    Playtest P2-6: that Esc stops the talk's own walk up alone: still with the stage turned to whom a line on the way
-#    named, and never a walk that a later click set off (a hail to someone walking by, or after them as they walk off).
+#    Playtest P2-6: that Esc stops the talk's own walk up: still with the stage turned to whom a line on the way named,
+#    and a call after the one it was with as they walk off (PR #317 note 1: arriving opens nothing), but never a walk
+#    up to someone else (a hail to someone walking by).
 # Exits 1 on any failure.
 extends SceneTree
 
@@ -241,8 +242,8 @@ func _run() -> void:
 	check(ctl.e_items.is_empty() and ctl.pending.is_empty() and not ctl.board.is_open() and not ctl.stall.is_open() and not ctl.convo.visible
 			and not ctl.journal.visible and not ctl.vmap.visible and not ctl.arc.menu_open(),
 			"a key with nothing to do did something: list %s, pending %s" % [ctl.e_items, ctl.pending])
-	check(MapView.game_hints(false, false) == [["Enter", "talk"], ["WASD", "walk"], ["M", "map"], ["J", "journal"]],
-			"the foot's keys: %s" % [MapView.game_hints(false, false)])
+	check(MapView.game_hints(false) == [["WASD", "walk"], ["Space", "act"], ["Enter", "talk"], ["M", "map"], ["J", "journal"]],
+			"the foot's keys: %s" % [MapView.game_hints(false)])
 	await _frames()
 	check(_drawn("notice_board").size.x == 0.0 and _drawn("goods_stall").size.x > 0.0, "an E155 plaza: board %s, stall %s"
 			% [_drawn("notice_board"), _drawn("goods_stall")])
@@ -497,8 +498,10 @@ func _run() -> void:
 	check(ctl.board.is_open() and ctl.e_items.is_empty(), "a click on the board: open %s" % ctl.board.is_open())
 	check(ctl.board.lines_now() == ["Village chest: 312 coin", "Tithes last night: 41 coin", "Your tithes this year: 3 coin"],
 			"the board's lines: %s" % [ctl.board.lines_now()])
-	ctl._game_input(_key(KEY_E))
-	check(not ctl.board.is_open() and ctl.e_items.is_empty(), "E over the board: board %s, E list %s" % [ctl.board.is_open(), ctl.e_items.size()])
+	ctl._game_input(_key(KEY_E))  # Stardew's grammar (2026-12-20): E is no key, over the board too; Esc puts it away
+	check(ctl.board.is_open() and ctl.e_items.is_empty(), "E over the board: board %s, E list %s" % [ctl.board.is_open(), ctl.e_items.size()])
+	ctl._game_input(_key(KEY_ESCAPE))
+	check(not ctl.board.is_open() and not ctl.arc.menu_open(), "Esc over the board: board %s, menu %s" % [ctl.board.is_open(), ctl.arc.menu_open()])
 	check(_click_on("notice_board", _drawn("notice_board")) and ctl.board.is_open(), "the board didn't open again")
 	_tick(d5 + 21, [], _at(v7, d5 + 21, {"coin": 25, "place": "market"}))
 	check(not ctl.board.is_open() and ctl.chest_read == {"chest": 312, "tick": d5 + 20},
@@ -698,7 +701,8 @@ func _run() -> void:
 	ctl.nav.cancel()
 	ctl.pending = {}
 	# and a walk up to 3 that a later click set off (3 walked off from the talk, and you called after them): Esc closing
-	# the talk with 3 leaves that walk going too; it is the call's, not the talk's
+	# the talk with 3 stops that walk too (PR #317 note 1, 2026-12-20): it was the call's, but arriving beside 3 would
+	# open the talk with 3 again and its line take the keys, the talk Esc had just closed
 	_tick(tick + 7, [], _view(tick + 7, {"pos": [-5, 0]}))
 	await _frames()
 	check(_click_on("person", _body(3), 3) and ctl.convo.is_open() and int(ctl.convo.target_id) == 3 and int(ctl.nav.goal.get("id", -1)) == 3,
@@ -717,9 +721,15 @@ func _run() -> void:
 			and str(ctl.pending.get("label", "")).contains("Roellen Kaorri"), "calling after 3: walk %s, pending %s" % [ctl.nav.goal, ctl.pending])
 	root.push_input(_key(KEY_ESCAPE))
 	root.push_input(_key(KEY_ESCAPE, false))
-	check(not ctl.convo.visible and not ctl.arc.menu_open() and str(ctl.nav.goal.get("kind", "")) == "person"
-			and int(ctl.nav.goal.get("id", -1)) == 3, "Esc closing the talk with 3 stopped the walk your call after them set off: stage %s, walk %s"
-			% [ctl.convo.visible, ctl.nav.goal])
+	check(not ctl.convo.visible and not ctl.arc.menu_open() and not ctl.nav.active() and not talk_line.has_focus(),
+			"Esc closing the talk with 3 left the walk your call after them set off: stage %s, walk %s, menu %s"
+			% [ctl.convo.visible, ctl.nav.goal, ctl.arc.menu_open()])
+	three["pos"] = [-3, -2]
+	_tick(tick + 9, [], _view(tick + 9, {"pos": [-3, -1], "present": here_now + [three], "offer": welcome["view"]["offer"]}))
+	await _frames(6)
+	check(ctl.hearers().has(3) and not ctl.convo.visible and not talk_line.has_focus() and not ctl.chat_open,
+			"beside 3 after that Esc, the talk opened again: hearers %s, stage %s on %d, line focused %s" % [ctl.hearers(),
+			ctl.convo.visible, ctl.convo.target_id, talk_line.has_focus()])
 	ctl.nav.cancel()
 	ctl.pending = {}
 
@@ -729,10 +739,10 @@ func _run() -> void:
 				+ " thing in reach picks it up; a click on the stall opens it, a sale's foot and one sound; a drop: the recap, no"
 				+ " vignette; one sound a beat; a click on the tree: walked to, started on arrival, left be while at it, why not in"
 				+ " plain words; E155: no almanac, no board, no dawn card; E156: the season and the forecast, the dawn card and its"
-				+ " dismissal, the board drawn, opened by a click and put away by E, the journal's tallies and signs without a"
+				+ " dismissal, the board drawn, opened by a click and put away by Esc (E is no key), the journal's tallies and signs without a"
 				+ " tier or a count, the day-book, the recap's chronicle, a drop; the menu holds the vignette and lets it come as it goes;"
-				+ " Esc mid-walk closes the talk at once and stops the walk, arriving takes no keys; that walk alone, with the stage"
-				+ " turned by a line to someone else, and never a walk up to someone walking by)")
+				+ " Esc mid-walk closes the talk at once and stops the walk, arriving takes no keys; that walk, with the stage"
+				+ " turned by a line to someone else, or a call after the one it was with, and never a walk up to someone walking by)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

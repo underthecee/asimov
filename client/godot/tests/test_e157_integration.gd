@@ -11,23 +11,30 @@
 #    menu() leaving work_for, sell_food and give_chest out of the person buttons; the controller's own words for
 #    Engine 157's events, the board's view and a full source's reason; a conversation row's day; a say-back's ask; a
 #    place tag kept off the plates at 1024x640; missing art; the Journal's work-for line and gifts; the board's chips
-#    rebuilt when digit_keys flips.
+#    named by what they give, their tooltips and keys line naming no key (2026-12-20: no number is a key).
 # B. Against an Engine 156 welcome: no act field, so no gift chip and no food row, and nothing of Engine 157's goes
-#    out even where a view offered it; a click on the board reads it, its 1 to 4 no keys without chips.
+#    out even where a view offered it; a click on the board reads it, its 1 to 4 no keys.
 # C. Against an Engine 157 welcome (verbs.act's `for`, `count`, `what`): a click on the field's plot sends plain
-#    work_at, never `for`; work done for someone in their words (never "gave"), the Journal's line; at the market a
-#    click on the stall opens it with the food row, its 0 and Shift+0 sending sell_food, one at a time, its foot; at
-#    the plaza a click on the board opens it, its chips and keys sending give_chest, its foot and the chat, the board
-#    and the stage one at a time, the kept reading with its granary in the Journal and for the next dawn card, the
-#    gift in the day-book; a new session forgets the reading.
-# D. The playtest's P2s in the real client: a click on your bed at home by night rests, once (§3.3), a day on
-#    yesterday's rows (§3.5), a click on a full plot refused at once with no walk, but never on the plot your own
-#    work holds (§3.6), the chat's plate kept off by the place tags (§3.7).
+#    work_at, never `for`, and so does Space there (Stardew's action button, 2026-12-20); work done for someone in
+#    their words (never "gave"), the Journal's line; at the market a click on the stall opens it with the food row,
+#    real clicks on its chips sending sell_food, one at a time (greyed while one is on its way), its foot; Space there
+#    opens the page too, and a click on the map off the page puts it away and walks in the same motion; at the plaza a
+#    click on the board opens it, real clicks on its chips sending give_chest, its foot and the chat, the board and the
+#    stage one at a time, Space opening the board before the talk with whoever is near, a click off it putting it
+#    away, the kept reading with its granary in the Journal and for the next dawn card, the gift in the day-book; a new
+#    session forgets the reading.
+# D. The playtest's P2s in the real client: a click on your bed at home by night rests, once (§3.3), and so does Space
+#    beside it; Space with nobody's work, thing or page in reach opens the talk with the nearest who can hear you, and
+#    with nothing in reach does nothing; a day on yesterday's rows (§3.5), a click on a full plot refused at once with
+#    no walk, but never on the plot your own work holds (§3.6), the chat's plate kept off by the place tags (§3.7).
 # E. The live playtest's P1-1 (2026-12-19): sick, with a remedy in your pockets and the server offering take_remedy,
 #    the status plate says to click it, and your remedy and the sick badge at the foot are chips; a real click on
 #    either sends the engine's own {"action": "take_remedy"}, one at a time (a second press says to wait and sends
 #    nothing), with the click's sound; the engine's spent says it was taken (its float and sound); without the offer
-#    both are plain badges again and the status plate says nothing to click.
+#    both are plain badges again and the status plate says nothing to click. PR #317 note 3: while the talk is up
+#    (the strip put away) the status plate says to close the talk to take the remedy, never to click it. At the
+#    playtest's 819x512 the keys' plate is two rows (WASD, Space, Enter over M, J), the chat raised over it and the
+#    pockets strip beside it, never over it.
 # Exits 1 on any failure.
 extends SceneTree
 
@@ -352,17 +359,16 @@ func _pure() -> void:
 			"the day-book with gifts: %s" % [page])
 	check(Journal.household_lines(rows, {}, "", []) == ["[b]Day 1[/b]", "Made 3 food"], "the day-book without gifts changed")
 
-	# the notice board's chips are drawn again when digit_keys flips (a redraw for the same chips still rebuilds them)
+	# the notice board's chips, named by what they give, their tooltips and the keys line naming no key (2026-12-20)
 	var nb = NoticeBoard.new()
 	root.add_child(nb)
 	var gv := {"tick": 80, "coin": 25, "food": 3, "offer": {"give_chest": []}, "chest": {"coin": 312, "granary": {"food": 54, "target": 66}}}
 	nb.open(NoticeBoard.civic_of(gv), 0, "", gv)
-	var tip0 := str((nb.find_child("Give1", true, false) as Control).tooltip_text)
-	nb.digit_keys = true
-	nb.open(NoticeBoard.civic_of(gv), 0, "", gv)
-	var tip1 := str((nb.find_child("Give1", true, false) as Control).tooltip_text)
-	check(tip0 == "Give 1 coin to the village chest" and tip1 == "Give 1 coin to the village chest (1)",
-			"the chips' tooltips across digit_keys: '%s' / '%s'" % [tip0, tip1])
+	var tip0 := str((nb.find_child("GiveCoin1", true, false) as Control).tooltip_text)
+	var tip1 := str((nb.find_child("GiveFood1", true, false) as Control).tooltip_text)
+	check(tip0 == "Give 1 coin to the village chest" and tip1 == "Give 1 food to the village granary" and nb.get("digit_keys") == null
+			and (nb.find_child("Hint", true, false) as Label).text == "Click to give · Esc to close",
+			"the chips' tooltips and keys line: '%s' / '%s' / '%s'" % [tip0, tip1, (nb.find_child("Hint", true, false) as Label).text])
 	nb.queue_free()
 
 
@@ -389,19 +395,25 @@ func _run() -> void:
 	_spy_on(ctl.client)
 	check(ctl.client.get("out_log") is Array and ctl.client.sent.is_connected(ctl._on_sent),
 			"the client's spy: %s, `sent` connected %s" % [ctl.client.get_script(), ctl.client.sent.is_connected(ctl._on_sent)])
-	check(ctl.board.digit_keys, "the board's digit keys are off though board and stage are one at a time")
+	check(ctl.board.get("digit_keys") == null, "the board still has number keys")
+	# the keys' plate at 819 wide: two rows of it (Look.KEYS_WRAP), and the chat raised over it to match
+	var plate: Vector2 = Look.keys_plate(Look.key_rows(Pockets.KEY_HINTS, 819.0))
+	check(Look.key_rows(Pockets.KEY_HINTS, 819.0).size() == 2 and is_equal_approx(ctl.ui["chat"].offset_bottom, -(10.0 + plate.y + 8.0))
+			and is_equal_approx(plate.y, 58.0), "the chat over a two-row keys' plate: bottom %s, plate %s" % [ctl.ui["chat"].offset_bottom, plate])
 	await _e156()
 	await _e157()
 	await _p2()
 	await _remedy()
 	if bad.is_empty():
 		print("e157 integration: ok (act_args and the act fields; Engine 156: no gift, sale or food row, nothing of Engine"
-				+ " 157's sent, the board read by a click; Engine 157: a plot's click sends no `for`, work for someone in their"
-				+ " words, the stall by a click and its food row's sales and foot, the board by a click and its gifts by chip and"
-				+ " key and their foot, board and stage one at a time, the reading's granary and the dawn's, the day-book's gift,"
-				+ " forgotten by a new session; P2: one rest by a click on the bed, yesterday's rows, a full plot refused at the"
-				+ " click, tags off the chat; P1-1: a sick body's remedy and sick badge take_remedy by a click while it is offered,"
-				+ " one at a time, its float and sound, plain badges again once taken)")
+				+ " 157's sent, the board read by a click; Engine 157: a plot's click and Space send no `for`, work for someone in"
+				+ " their words, the stall by a click or Space and its food row's sales by real clicks and foot, a click off it"
+				+ " putting it away, the board by a click or Space and its gifts by real clicks (no number a key) and their foot,"
+				+ " board and stage one at a time, the reading's granary and the dawn's, the day-book's gift, forgotten by a new"
+				+ " session; P2: one rest by a click on the bed or Space, Space's talk with the nearest and nothing with nothing"
+				+ " near, yesterday's rows, a full plot refused at the click, tags off the chat; P1-1: a sick body's remedy and"
+				+ " sick badge take_remedy by a click while it is offered, one at a time, its float and sound, plain badges again"
+				+ " once taken, the status plate honest while the talk hides the strip; the two-row keys' plate at 819 wide)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
@@ -475,6 +487,13 @@ func _e157() -> void:
 	check(_intents().size() == sent0 + 1 and _same(_intents()[-1], {"action": "work_at", "source": 30}) and not ctl.pending.is_empty(),
 			"a click on the field's plot sent %s, pending %s" % [_intents().slice(sent0), ctl.pending])
 	ctl.pending = {}
+	# Space (Stardew's action button, 2026-12-20): the work in reach from where you stand, before Saro beside you; the
+	# same plain work_at, and no walk
+	ctl._game_input(_key(KEY_SPACE))
+	check(_intents().size() == sent0 + 2 and _same(_intents()[-1], {"action": "work_at", "source": 30}) and not ctl.pending.is_empty()
+			and ctl.nav.goal.is_empty() and not ctl.convo.visible, "Space at the field's plot sent %s, pending %s, stage %s"
+			% [_intents().slice(sent0), ctl.pending, ctl.convo.visible])
+	ctl.pending = {}
 	var c0: int = ctl.chat_lines.size()
 	var start := _ev("receipt", t + 2, {"action": "work_at", "ok": true, "why": "started", "source": 30, "kind": "plot", "effort": 300, "for": 3})
 	_tick(t + 2, [start], _view(w, t + 2, field.merged({"work": {"source": 30, "kind": "plot", "progress": 0, "of": 300}}, true)))
@@ -486,8 +505,8 @@ func _e157() -> void:
 	check(ctl.journal.heard_log.any(func(r): return str(r[1]).contains("Worked the field for Roellen Kaorri: 3 food")),
 			"the Journal's work-for line: %s" % [ctl.journal.heard_log.slice(-3)])
 
-	# C2. the market: a click on the goods stall opens its page with the food row; its 0 and Shift+0 send sell_food,
-	# one act at a time
+	# C2. the market: a click on the goods stall opens its page with the food row; real clicks on its chips send
+	# sell_food, one act at a time (no key is the page's but Esc, 2026-12-20)
 	var market := {"place": "market", "pos": [14, 0], "present": [], "activity": "shop", "food": 9, "coin": 9,
 			"stall": {"axe": 2, "hoe": 1}, "prices": {"axe": 4, "hoe": 4}, "sell_prices": {"axe": 3, "hoe": 3},
 			"offer": {"buy_at_stall": ["axe", "hoe"], "sell_food": [5]}, "food_sell": {"keep": 4, "surplus": 5, "price": 2}}
@@ -500,12 +519,22 @@ func _e157() -> void:
 	await process_frame
 	check(ctl.stall.is_open() and not ctl.stall.food.is_empty() and ctl.stall.find_child("FoodRow", true, false) != null
 			and _intents().size() == sent0, "the stall's click: page %s, row %s, sent %s" % [ctl.stall.is_open(), ctl.stall.food, _intents().slice(sent0)])
-	ctl._game_input(_key(KEY_0))
+	for k in [_key(KEY_0), _key(KEY_0, true), _key(KEY_1), _key(KEY_E)]:
+		ctl._game_input(k)
+	check(_intents().size() == sent0 and ctl.stall.is_open(), "a key at the food row: %s" % [_intents().slice(sent0)])
+	var one = ctl.stall.find_child("SellFood1", true, false)
+	check(one is Button and (one as Button).tooltip_text == "Sell 1 food to the market for 2 coin", "the Sell 1 chip: %s" % [one])
+	_press(one)
+	await process_frame
 	check(_intents().size() == sent0 + 1 and _same(_intents()[-1], {"action": "sell_food", "count": 1})
-			and str(ctl.pending.get("label", "")) == "Sell 1 food at the market", "0 at the food row: %s / %s" % [_intents().slice(sent0), ctl.pending])
+			and str(ctl.pending.get("label", "")) == "Sell 1 food at the market", "a click on Sell 1: %s / %s" % [_intents().slice(sent0), ctl.pending])
 	var c1: int = ctl.chat_lines.size()
-	ctl._game_input(_key(KEY_0, true))
-	check(_intents().size() == sent0 + 1 and _chat_has("Your last act hasn't landed yet.", c1), "a second sale while the first is pending")
+	await process_frame
+	var all_chip = ctl.stall.find_child("SellFoodAll", true, false)
+	check(all_chip is Button and (all_chip as Button).disabled, "the food row's chips aren't greyed while a sale is on its way")
+	_press(all_chip)
+	await process_frame
+	check(_intents().size() == sent0 + 1, "a second sale while the first is pending: %s" % [_intents().slice(sent0)])
 	var sale := _ev("receipt", t2 + 3, {"action": "sell_food", "ok": true, "why": "sold food", "food": 1, "coin": 2}, ME, "player")
 	var sell := _ev("sell", t2 + 3, {"food": 1})
 	var after := market.merged({"food": 8, "coin": 11, "offer": {"buy_at_stall": ["axe", "hoe"], "sell_food": [4]},
@@ -514,18 +543,32 @@ func _e157() -> void:
 	await process_frame
 	check(ctl.stall.foot_text() == "Sold 1 food · +2 coin" and ctl.pending.is_empty() and not _chat_has("What you carry changed", c1),
 			"the sale's foot: '%s', chat %s" % [ctl.stall.foot_text(), ctl.chat_lines.slice(c1)])
-	ctl._game_input(_key(KEY_0, true))
+	await process_frame
+	_press(ctl.stall.find_child("SellFoodAll", true, false))
+	await process_frame
 	check(_same(_intents()[-1], {"action": "sell_food", "count": 4}) and str(ctl.pending.get("label", "")) == "Sell 4 food at the market",
-			"Shift+0: %s" % [_intents()[-1]])
+			"a click on Sell 4: %s" % [_intents()[-1]])
 	var nope := _ev("receipt", t2 + 4, {"action": "sell_food", "ok": false, "why": "not that much", "food": 3}, ME, "player")
 	_tick(t2 + 4, [nope], _view(w, t2 + 4, after))
 	await process_frame
 	check(ctl.stall.foot_text() == "You only have 3 food to sell." and _chat_has("You only have 3 food to sell.", c1),
 			"a refused sale: '%s'" % ctl.stall.foot_text())
 	ctl.stall.close()
+	# Space at the market, nothing nearer in reach: the stall's page, and nothing sent; Space again over it does
+	# nothing; a click on the map off the page puts it away and walks there in the same motion (a Stardew shop)
+	sent0 = _intents().size()
+	ctl._game_input(_key(KEY_SPACE))
+	await process_frame
+	check(ctl.stall.is_open() and _intents().size() == sent0, "Space at the market: page %s, sent %s" % [ctl.stall.is_open(), _intents().slice(sent0)])
+	ctl._game_input(_key(KEY_SPACE))
+	check(ctl.stall.is_open() and _intents().size() == sent0 and not ctl.convo.visible, "Space over the stall's page did something")
+	check(_click_on("ground", Rect2(Vector2(40, 150), Vector2(240, 200))), "no ground drawn where a click finds it")
+	check(not ctl.stall.is_open() and (not ctl.can_walk() or str(ctl.nav.goal.get("kind", "")) == "ground"),
+			"a click off the stall's page: page %s, walk %s" % [ctl.stall.is_open(), ctl.nav.goal])
+	ctl.nav.cancel()
 
-	# C3. the plaza: a click on the board opens it; its chips and keys give to the village; its foot; one page at a time
-	# with the stage
+	# C3. the plaza: a click on the board opens it; real clicks on its chips give to the village (no number is a key);
+	# its foot; one page at a time with the stage
 	var d := 2
 	var t3 := d * PD + 60
 	var last_day := {"day": d - 1, "tithed": 41, "watch": 30, "granary": {"food": 12, "coin": 36}, "alms": {"coin": 3, "food": 0}, "upkeep": 58}
@@ -543,15 +586,21 @@ func _e157() -> void:
 	check(ctl.board.is_open() and not ctl.convo.visible, "a click on the board with the stage open: board %s, stage %s" % [ctl.board.is_open(), ctl.convo.visible])
 	var chips: Array = ctl.board.chips_now().map(func(c): return str(c["label"]))
 	check(chips == ["Give 1 coin", "Give 5 coin", "Give 10 coin", "Give 1 food to the granary"], "the board's chips: %s" % [chips])
-	var tip: Control = ctl.board.find_child("Give2", true, false)
-	check(tip != null and tip.tooltip_text == "Give 5 coin to the village chest (2)" and ctl.board._hint.text == "1-3 give coin · 4 give food · Esc close",
-			"the chips' keys as said: '%s' / '%s'" % [tip.tooltip_text if tip != null else "", ctl.board._hint.text])
+	var tip: Control = ctl.board.find_child("GiveCoin5", true, false)
+	check(tip != null and tip.tooltip_text == "Give 5 coin to the village chest" and ctl.board._hint.text == "Click to give · Esc to close",
+			"the chips as said: '%s' / '%s'" % [tip.tooltip_text if tip != null else "", ctl.board._hint.text])
 	sent0 = _intents().size()
-	ctl._game_input(_key(KEY_2))
+	for k in [KEY_1, KEY_2, KEY_3, KEY_4]:
+		ctl._game_input(_key(k))
+	check(_intents().size() == sent0 and ctl.board.is_open(), "a number key on the board gave: %s" % [_intents().slice(sent0)])
+	_press(tip)
+	await process_frame
 	check(_intents().size() == sent0 + 1 and _same(_intents()[-1], {"action": "give_chest", "what": "coin", "count": 5})
-			and str(ctl.pending.get("label", "")) == "Give 5 coin to the village chest", "key 2 on the board: %s / %s" % [_intents().slice(sent0), ctl.pending])
-	ctl._game_input(_key(KEY_1))
-	check(_intents().size() == sent0 + 1, "a second gift while the first is pending")
+			and str(ctl.pending.get("label", "")) == "Give 5 coin to the village chest", "a click on Give 5 coin: %s / %s" % [_intents().slice(sent0), ctl.pending])
+	var cw: int = ctl.chat_lines.size()
+	_press(ctl.board.find_child("GiveCoin1", true, false))
+	await process_frame
+	check(_intents().size() == sent0 + 1 and _chat_has("Your last act hasn't landed yet.", cw), "a second gift while the first is pending")
 	var c2: int = ctl.chat_lines.size()
 	var gave := _ev("chest_gift", t3 + 1, {"coin": 5, "chest": 317})
 	var got := _ev("receipt", t3 + 1, {"action": "give_chest", "ok": true, "why": "gave to the village", "what": "coin", "count": 5}, ME, "player")
@@ -561,8 +610,9 @@ func _e157() -> void:
 	check(ctl.board.is_open() and ctl.board.foot_text() == "You gave 5 coin to the village chest." and _chat_has("You gave 5 coin to the village chest.", c2)
 			and not _chat_has("What you carry changed", c2) and ctl.board.lines_now()[0] == "Village chest: 317 coin",
 			"the gift's foot: '%s', chat %s, lines %s" % [ctl.board.foot_text(), ctl.chat_lines.slice(c2), ctl.board.lines_now()])
-	ctl._game_input(_key(KEY_4))
-	check(_same(_intents()[-1], {"action": "give_chest", "what": "food", "count": 1}), "key 4 on the board: %s" % [_intents()[-1]])
+	_press(ctl.board.find_child("GiveFood1", true, false))
+	await process_frame
+	check(_same(_intents()[-1], {"action": "give_chest", "what": "food", "count": 1}), "a click on Give 1 food: %s" % [_intents()[-1]])
 	var refused := _ev("receipt", t3 + 2, {"action": "give_chest", "ok": false, "why": "no food to give"}, ME, "player")
 	_tick(t3 + 2, [refused], _view(w, t3 + 2, given))
 	check(ctl.board.foot_text() == "You don't have enough food for that gift." and _chat_has("You don't have enough food for that gift.", c2),
@@ -571,6 +621,15 @@ func _e157() -> void:
 	ctl.convo.open(3, false)
 	check(ctl.convo.is_open() and not ctl.board.is_open(), "the stage over the board: stage %s, board %s" % [ctl.convo.is_open(), ctl.board.is_open()])
 	check(_click_on("notice_board", _drawn("notice_board")) and ctl.board.is_open() and not ctl.convo.visible, "the board over the stage")
+	# Space at the plaza, the chest's reading in the view: the board's page before the talk with whoever is near; a
+	# click on the map off it puts it away
+	ctl.board.close()
+	ctl._game_input(_key(KEY_SPACE))
+	await process_frame
+	check(ctl.board.is_open() and not ctl.convo.visible, "Space at the plaza: board %s, stage %s" % [ctl.board.is_open(), ctl.convo.visible])
+	check(_click_on("ground", Rect2(Vector2(40, 150), Vector2(240, 200))) and not ctl.board.is_open(), "a click off the board's page left it up")
+	ctl.nav.cancel()
+	check(_click_on("notice_board", _drawn("notice_board")) and ctl.board.is_open(), "the board again by a click")
 	# what you read, kept for the dawn card the next morning (Engine 157's last_day) and the Journal away from the plaza
 	var read: Dictionary = ctl.board.last_read()
 	check(int(read.get("tick", -1)) == t3 + 2 and _same(read.get("last_day"), last_day) and int(read.get("chest", -1)) == 317,
@@ -613,6 +672,12 @@ func _p2() -> void:
 	var went: Array = ctl.client.out_log.slice(out0)
 	check(went.size() == 1 and str(went[0].get("type", "")) == "control" and str(went[0].get("op", "")) == "rest" and ctl.pending.is_empty(),
 			"a click on the bed at home by night (§3.3): %s, pending %s" % [went, ctl.pending])
+	# Space beside it by night: the same one rest, no walk
+	out0 = ctl.client.out_log.size()
+	ctl._game_input(_key(KEY_SPACE))
+	went = ctl.client.out_log.slice(out0)
+	check(went.size() == 1 and str(went[0].get("op", "")) == "rest" and ctl.pending.is_empty() and ctl.nav.goal.is_empty(),
+			"Space beside the bed by night: %s" % [went])
 	var by_day := Inhabitant.thing_act(_view(w, PD + 70, home), ctl.client.me, 5, ctl.client.rest_offer, PD)
 	check(by_day == "use", "a click on the bed by day: '%s'" % by_day)
 	# §3.5: yesterday's line on the stage says its day
@@ -620,6 +685,14 @@ func _p2() -> void:
 	var line := _ev("said", PD + 86, {"with": 3, "text": "Good morning, Roellen."}, ME, "player")
 	_tick(PD + 86, [line], _view(w, PD + 86))
 	_tick(day2, [], _view(w, day2))
+	# Space with no work, thing, page or board in reach: the talk with the nearest who can hear you (Roellen, 3.6 tiles
+	# off, before Saro and Tariel)
+	if ctl.convo.visible:
+		ctl.convo.close()
+	ctl._game_input(_key(KEY_SPACE))
+	check(ctl.convo.is_open() and ctl.convo.target_id == 3, "Space at the plaza with no board: stage %s on %s" % [ctl.convo.is_open(), ctl.convo.target_id])
+	ctl.convo.close()
+	root.gui_release_focus()
 	ctl.convo.open(3, false)
 	await process_frame
 	var thread: String = ctl.convo._thread.get_parsed_text()
@@ -631,6 +704,12 @@ func _p2() -> void:
 	_tick(day2 + 1, [], _view(w, day2 + 1, {"present": [], "sources": [full, free], "offer": {"work": []}}))
 	for _i in 3:
 		await process_frame
+	# nothing in reach (no one here, plots the view doesn't offer to work): Space does nothing, and says nothing
+	var quiet0: int = ctl.client.out_log.size()
+	var quiet_c: int = ctl.chat_lines.size()
+	ctl._game_input(_key(KEY_SPACE))
+	check(ctl.client.out_log.size() == quiet0 and ctl.chat_lines.size() == quiet_c and not ctl.convo.visible and not ctl.stall.is_open()
+			and not ctl.board.is_open(), "Space with nothing in reach: sent %s, said %s" % [ctl.client.out_log.slice(quiet0), ctl.chat_lines.slice(quiet_c)])
 	var map = main.get("map")
 	var spots: Dictionary = map.frame.get("sources", {})
 	check(spots.has(31) and spots.has(32), "the plots weren't drawn: %s" % [spots])
@@ -797,6 +876,28 @@ func _remedy() -> void:
 			"the strip once the remedy is taken: chips %s" % [_chips(bar).map(func(b): return str(b.name))])
 	check(Words.needs(ctl.client.view, ctl.goods_tbl) == "Sick: 2 days left; your work goes at half pace.",
 			"the status plate's line once taken: '%s'" % Words.needs(ctl.client.view, ctl.goods_tbl))
+	# PR #317 note 3: the talk up puts the pockets strip away, so the status plate doesn't say to click a remedy it hid:
+	# it says to close the talk first, and to click again once the talk is put away
+	var t3 := t2 + 1
+	var roellen: Array = (w["view"]["present"] as Array).filter(func(p): return int(p["id"]) == 3)
+	_tick(t3, [], _view(w, t3, {"present": roellen, "sick": 2, "goods": {"remedy": 1}, "offer": {"take_remedy": []}}))
+	await _frames(3)
+	var map = main.get("map")
+	check(bar.is_visible_in_tree() and map.status_need(ctl.client.view) == "Sick: 2 days left. Click your remedy to take it." and _chips(bar).size() == 2,
+			"the status plate with the strip up: '%s'" % map.status_need(ctl.client.view))
+	# the strip beside the two-row keys' plate at 819 wide, never over it
+	var hr: Rect2 = map.get_global_transform_with_canvas() * map._hints_rect
+	var pr: Rect2 = bar.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, bar.size)
+	check(hr.size.is_equal_approx(Look.keys_plate(Look.key_rows(Pockets.KEY_HINTS, 819.0))) and pr.size.x > 100.0 and not pr.intersects(hr)
+			and pr.end.x <= 819.0 - 10.0, "the strip and the keys' plate at 819x512: %s / %s" % [pr, hr])
+	ctl.convo.open(3, false)
+	await _frames(3)
+	check(ctl.convo.is_open() and not bar.is_visible_in_tree() and map.status_need(ctl.client.view) == "Sick: 2 days left. Close the talk to take your remedy.",
+			"the status plate with the talk over the strip: shown %s, '%s'" % [bar.is_visible_in_tree(), map.status_need(ctl.client.view)])
+	ctl.convo.close()
+	await _frames(3)
+	check(bar.is_visible_in_tree() and map.status_need(ctl.client.view) == "Sick: 2 days left. Click your remedy to take it." and _chips(bar).size() == 2,
+			"the status plate once the talk is put away: '%s'" % map.status_need(ctl.client.view))
 	# a remedy in hand but none offered (taken already for this sickness): a plain badge, which no click acts on
 	_tick(t2 + 1, [], _view(w, t2 + 1, {"present": [], "sick": 2, "goods": {"remedy": 1}, "offer": {}}))
 	await _frames(4)

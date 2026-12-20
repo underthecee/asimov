@@ -25,8 +25,9 @@ const LEFT_MIN := 180.0   # never left of this (the keys' plate, check_frame.py'
 const WANT_W := 380.0
 const NARROW := 760.0     # a screen narrower than this: a 10 px right margin and tighter padding
 const SLIDE_ROOM := 200.0 # less room than this right of the keys' plate: the strip slides over its tail
-# the widest the keys' plate at the bottom left gets in the clean view (map_view.game_hints): the strip starts right of it
-const KEY_HINTS := [["Enter", "say your kept line"], ["WASD", "walk"], ["M", "map"], ["J", "journal"]]
+# the keys' plate at the bottom left of the clean view (map_view.game_hints), Stardew's grammar (2026-12-20): the strip
+# starts right of it, in one row or, under Look.KEYS_WRAP, in two
+const KEY_HINTS := [["WASD", "walk"], ["Space", "act"], ["Enter", "talk"], ["M", "map"], ["J", "journal"]]
 const TAKE_REMEDY := "take_remedy"  # P1-1: the act a click on your remedy or the sick badge sends, while it is offered
 const REMEDY_CLICK := "Click to take a remedy"
 
@@ -38,6 +39,18 @@ var _goods: HBoxContainer  # economy-1: a badge a good, hidden in a world withou
 var _body: HBoxContainer   # slice B: sick, and the goods the body's work lacks today; hidden without goods
 var _key := ""
 var _narrow := false
+
+
+static func talk_hides(convo) -> bool:
+	## Whether the conversation stage is up, which puts the strip away (and with it your remedy's chip): the status plate
+	## then says to close the talk to take a remedy (goods_table.body_note), not to click one.
+	return convo != null and convo.has_method("is_open") and convo.is_open()
+
+
+static func keys_left(view_w: float) -> float:
+	## The strip's `left_min` on a screen this wide: right of the keys' plate as drawn there (12 in, its rows by
+	## Look.key_rows), and 14 more.
+	return 12.0 + Look.keys_plate(Look.key_rows(KEY_HINTS, view_w)).x + 14.0
 
 
 static func layout_rect(viewport: Vector2, want_w := WANT_W, left_min := LEFT_MIN) -> Rect2:
@@ -152,9 +165,7 @@ func _process(_delta: float) -> void:
 	if ctl == null or ctl.client == null:
 		return
 	var v: Dictionary = ctl.client.view
-	var convo = ctl.get("convo")
-	var convo_open: bool = convo != null and convo.has_method("is_open") and convo.is_open()
-	visible = not v.is_empty() and not convo_open
+	visible = not v.is_empty() and not talk_hides(ctl.get("convo"))
 	if not visible:
 		return
 	var carried: Array = v.get("carried", [])
@@ -187,8 +198,7 @@ func _process(_delta: float) -> void:
 	for c in _row.get_children():
 		if (c as Control).visible:
 			want += (c as Control).get_combined_minimum_size().x + float(_row.get_theme_constant("separation"))
-	var keys_w: float = Look.keys_width(KEY_HINTS) + 24.0 + 12.0 + 14.0
-	var r := layout_rect(get_viewport_rect().size, want + 24.0, keys_w)
+	var r := layout_rect(get_viewport_rect().size, want + 24.0, keys_left(get_viewport_rect().size.x))
 	if position != r.position or size != r.size:
 		position = r.position
 		size = r.size

@@ -137,16 +137,29 @@ func _init() -> void:
 	check(buttons.any(func(b): return b is Button and b.text == "Your days"), "no Your days in the menu")
 	var rts: Array = ui._menu.find_children("*", "RichTextLabel", true, false)
 	var keys_txt := "\n".join(rts.map(func(r): return str(r.text)))
-	for want in ["[b]Click[/b]", "[b]Enter[/b]", "[b]M[/b]", "[b]J[/b]", "[b]Esc[/b]"]:
+	for want in ["[b]WASD[/b]", "[b]Click[/b]", "[b]Space[/b]", "[b]Enter[/b]", "[b]M[/b]", "[b]J[/b]", "[b]Esc[/b]"]:
 		check(keys_txt.contains(want), "menu keys missing %s: %s" % [want, keys_txt])
-	for stale in ["[b]E[/b]", "[b]Y[/b]", "[b]N[/b]", "[b]O[/b]"]:
+	for stale in ["[b]E[/b]", "[b]Y[/b]", "[b]N[/b]", "[b]O[/b]", "[b]H[/b]", "[b]0[/b]", "1-9", "1–9", "Shift", "Y/N"]:
 		check(not keys_txt.contains(stale), "menu keys kept stale %s: %s" % [stale, keys_txt])
-	# playtest P2-6: what a click acts on, trees among them (the page's Controls name trees too)
-	check(keys_txt.contains("[b]Click[/b] someone to talk, or plots, trees, stalls, the notice board, or your bed to act"),
-			"the menu's click line: %s" % keys_txt)
-	for want in ["plots", "trees", "stalls", "the notice board", "your bed"]:
+	# Stardew's grammar (2026-12-20), the one the start page's Controls drawer has word for word (tests/test_entry_page.py):
+	# every key the menu names is one of the seven, and no number at all
+	check(rts.any(func(r): return str(r.text) == Arc.KEYS_TEXT), "the menu's keys aren't Arc.KEYS_TEXT: %s" % keys_txt)
+	var menu_keys := {}
+	var bold := RegEx.create_from_string("\\[b\\](.*?)\\[/b\\]")
+	for m in bold.search_all(Arc.KEYS_TEXT):
+		menu_keys[m.get_string(1)] = true
+	check(menu_keys.keys().size() == 7 and ["WASD", "Click", "Space", "Enter", "M", "J", "Esc"].all(func(k): return menu_keys.has(k)),
+			"the menu names other keys: %s" % [menu_keys.keys()])
+	check(RegEx.create_from_string("\\d").search(Arc.KEYS_TEXT) == null, "a number in the menu's keys: %s" % Arc.KEYS_TEXT)
+	check(Arc.KEYS_TEXT.split("\n") == PackedStringArray([
+			"[b]WASD[/b] / [b]Click[/b] move  ·  [b]Click[/b] / [b]Space[/b] act & talk: a villager, a field, a tree, a thing, a stall,"
+				+ " the notice board or your bed",
+			"[b]Enter[/b] talk  ·  [b]M[/b] map  ·  [b]J[/b] journal  ·  [b]Esc[/b] close / menu"]), "the menu's keys: %s" % Arc.KEYS_TEXT)
+	# playtest P2-6 and PR #317 note 2: what a click or Space acts on, trees and the things in reach among them
+	for want in ["a villager", "a field", "a tree", "a thing", "a stall", "the notice board", "your bed"]:
 		check(keys_txt.contains(want), "menu keys missing '%s': %s" % [want, keys_txt])
-	check(not keys_txt.contains("a field, stall, board, or thing"), "menu keys kept the old click line: %s" % keys_txt)
+	check(not keys_txt.contains("a field, stall, board, or thing") and not keys_txt.contains("someone to talk, or plots"),
+			"menu keys kept an old click line: %s" % keys_txt)
 	# the menu going says so, once a close (ctl_inhabitant brings up a vignette it held back)
 	var gone := [0]
 	ui.menu_closed.connect(func(): gone[0] += 1)
@@ -202,7 +215,8 @@ func _init() -> void:
 
 	if bad.is_empty():
 		print("session arc: ok (the beat in the clean view, the recap's counts once each from this session, the people named, no button takes the keys,"
-				+ " the menu's click line names plots, trees, stalls, the notice board and your bed)")
+				+ " the menu's keys are Stardew's seven, word for word the start page's, and name a villager, a field, a tree, a thing,"
+				+ " a stall, the notice board and your bed)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

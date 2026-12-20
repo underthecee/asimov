@@ -56,21 +56,36 @@ the URL turns it off) and off on the desktop unless `--intro 1`. Without it, the
 top of the screen for a few seconds instead (`?brief=0` turns that off too). The protocol has no "backlog complete"
 marker, so nothing waits for one: each chunk of the backlog, however late it comes (a paused world sends no tick to
 carry it), is taken in as it lands, and the promises in the journal and on the conversation's strip follow it. Nothing
-pops up over the world as it lands. There is no arrival card, objectives deck or story line (2026-12-19), and **H** is
-no key. Neither the vignette nor the title shows in a `--screenshot`, `--panels`, `--say` or `--trade` launch.
+pops up over the world as it lands. There is no arrival card, objectives deck or story line (2026-12-19). Neither the
+vignette nor the title shows in a `--screenshot`, `--panels`, `--say` or `--trade` launch.
 
-**Playing: talk is typed, the world is clicked.** Past the vignette, the clean view has no panels, buttons or lists
-(`client/godot/README.md` has the whole of it), and the start page's **Controls** drawer says the same:
+**Playing: one grammar, as in Stardew Valley (2026-12-20).** Past the vignette, the clean view has no panels, buttons,
+lists, E menu or number keys (`client/godot/README.md` has the whole of it). The start page's **Controls** drawer, the
+in-game menu (Esc) and the keys' plate at the foot of the screen all say the same:
 
-- **Click a villager** to talk. Their conversation opens at the foot of the screen and you walk up to them. Its line
-  has the keys at once, so type freely: **Enter** sends it, and **Esc** closes the conversation and stops the walk up.
-  While you type, the line's end says so ("Enter to send · Esc to close"). Someone walking by is called to and stops
-  while you walk up.
-- **Click a field plot or a tree** to walk up and work it. **Click a thing** (a flower or a berry bush in the woods,
-  your bench at work, the stall at the market, your bed) to pick it up or use it, as the world offers; your bed at home
-  by night rests you until morning. **Click the goods stall** to trade, and **the notice board** at the plaza to read
-  it. The pill by the pointer says what a click will do first. A give, a trade or a deal is said, never clicked.
-- **Enter** talks to whoever is nearest. **WASD** or the arrows walk, and so does a click on the ground. **M** opens
+| Keys | Does |
+| --- | --- |
+| **WASD** / **Click** | move |
+| **Click** / **Space** | act & talk: a villager, a field, a tree, a thing, a stall, the notice board or your bed |
+| **Enter** | talk |
+| **M** | map |
+| **J** | journal |
+| **Esc** | close / menu |
+
+- **Click a villager** to talk, or press **Space** beside one. Their conversation opens at the foot of the screen and
+  a click walks you up to them. Its line has the keys at once, so type freely: **Enter** sends it, and **Esc** closes
+  the conversation and stops the walk up. While you type, the line's end says so ("Enter to send · Esc to close").
+  Someone walking by is called to and stops while you walk up.
+- **Click a field plot or a tree** to walk up and work it, or press **Space** at one in reach. **Click a thing** (a
+  flower or a berry bush in the woods, your bench at work, the stall at the market, your bed), or press **Space**
+  beside it, to pick it up or use it, as the world offers; your bed at home by night rests you until morning. **Click
+  the goods stall** to trade, and **the notice board** at the plaza to read it (**Space** opens either where you stand
+  by it). Their pages work like a Stardew shop: click to buy, sell or give, and **Esc** or a click anywhere off the
+  page puts it away. The pill by the pointer always says what a click does, from afar too ("Click to cut wood",
+  "Click to walk & talk · Ari"). A give, a trade or a deal with a villager is said, never clicked.
+- **Space** acts on the one best thing in reach, in this order: work you can do here, a thing beside you, the goods
+  stall's or the notice board's page, else whoever nearest can hear you. With nothing in reach it does nothing.
+- **Enter** talks to whoever is nearest. **WASD** walks (the arrows too), and so does a click on the ground. **M** opens
   the village map, **J** the journal, and **Esc** puts away whatever is open, else opens the menu. **R** rejoins after
   the connection ends, and the wheel zooms.
 

@@ -271,15 +271,22 @@ func _init() -> void:
 			and "yes/no" in Inhabitant.talk_placeholder(true, true) and "food/coin" in Inhabitant.talk_placeholder(true, true),
 			"talk_placeholder for typed-acts")
 
-	# 2026-12-19: the keys' plate names no E (map_view.game_hints: Enter, WASD, M, J), and is never wider than the
-	# widest the pockets strip leaves room for (pockets_bar.KEY_HINTS, which is that widest plate)
+	# 2026-12-20, Stardew's grammar: the keys' plate names no E and no number (map_view.game_hints: WASD, Space, Enter,
+	# M, J), and is never wider than the widest the pockets strip leaves room for (pockets_bar.KEY_HINTS, which is that
+	# widest plate), in one row or in the two a narrow screen takes (Look.key_rows)
 	var widest: float = Look.keys_width(Pockets.KEY_HINTS)
-	check(MapView.game_hints(false, true) == Pockets.KEY_HINTS, "the pockets' room isn't the widest plate: %s" % [Pockets.KEY_HINTS])
+	check(MapView.game_hints(false) == Pockets.KEY_HINTS, "the pockets' room isn't the widest plate: %s" % [Pockets.KEY_HINTS])
 	for open in [false, true]:
-		for kept in [false, true]:
-			var hints: Array = MapView.game_hints(open, kept)
-			check(Look.keys_width(hints) <= widest + 0.01, "the keys' plate (open %s, kept %s) is wider than the strip allows" % [open, kept])
-			check(not hints.any(func(h): return str(h[0]) in ["E", "Y", "N", "H"]), "the keys' plate names a key the clean view has not: %s" % [hints])
+		var hints: Array = MapView.game_hints(open)
+		check(Look.keys_width(hints) <= widest + 0.01, "the keys' plate (open %s) is wider than the strip allows" % open)
+		for h in hints:
+			var k := str(h[0])
+			check(not k in ["E", "Y", "N", "H", "O"] and not k.is_valid_int() and not k.contains("Shift"),
+					"the keys' plate names a key the clean view has not: %s" % [h])
+		for w in [640.0, 800.0, 1280.0]:
+			var rows: Array = Look.key_rows(hints, w)
+			check(Look.keys_plate(rows).x <= Look.keys_plate(Look.key_rows(Pockets.KEY_HINTS, w)).x + 0.01,
+					"the keys' plate (open %s) at %d is wider than the strip allows" % [open, w])
 
 	# Wave E C-EI: Engine 157's offers off the person buttons, the act fields read off the welcome, and the controller's
 	# words and gates for Engine 157 (test_e157_integration.gd too)

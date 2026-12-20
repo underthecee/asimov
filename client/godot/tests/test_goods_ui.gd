@@ -5,9 +5,11 @@
 # on a narrow screen; the journal's log lines and its People tab's key; the stage's goods lines; the recap's count
 # of goods made and bought.
 # Engine 157 (P1-4): the goods stall's food row (stall_ui.gd), which sells a held body's spare food: when it shows,
-# its numbers and words, its keys and chips (which emit sell_food and send nothing), its receipts in the foot, and a
-# page without the offer (E156) laid out as before. (The E list's "Sell your spare food" nudge is gone with the list,
-# 2026-12-19: the page opens on a click on the goods stall.)
+# its numbers and words, its chips (which emit sell_food and send nothing), its receipts in the foot, and a page
+# without the offer (E156) laid out as before. (The E list's "Sell your spare food" nudge is gone with the list,
+# 2026-12-19: the page opens on a click on the goods stall.) 2026-12-20, a Stardew shop: its chips are clicked for
+# real (_click_in), no number, Shift or E is a key on it, and Esc alone puts it away. The pockets strip keeps whole and
+# beside the keys' plate (two rows of it on a narrow screen) at 640x480, 800x600, 1280x720 and 1600x900.
 extends SceneTree
 
 const GoodsTable := preload("res://scripts/goods_table.gd")
@@ -48,6 +50,26 @@ class FakeCtl extends RefCounted:
 func check(ok: bool, what: String) -> void:
 	if not ok:
 		bad.append(what)
+
+
+static func _click_in(vp: Viewport, c) -> bool:
+	## A real left click at the middle of `c` as drawn in `vp` (a pointer move, a press, a release through its input):
+	## false where `c` isn't a drawn control.
+	if not (c is Control) or (c as Control).get_global_rect().size.x <= 0.0:
+		return false
+	var at := (c as Control).get_global_rect().get_center()
+	var mv := InputEventMouseMotion.new()
+	mv.position = at
+	mv.global_position = at
+	vp.push_input(mv)
+	for down in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = down
+		ev.position = at
+		ev.global_position = at
+		vp.push_input(ev)
+	return true
 
 
 static func _key(code: int, shift := false, physical := false) -> InputEventKey:
@@ -159,17 +181,32 @@ func _init() -> void:
 	bar.show_goods({}, tbl)
 	check(not bar._goods.visible, "the goods stay up with none")
 	bar.free()
-	var keys_w: float = Look.keys_width(Pockets.KEY_HINTS) + 24.0 + 12.0 + 14.0
 	for vp in [Vector2(1280, 800), Vector2(1600, 900)]:
+		var keys_w: float = Pockets.keys_left(vp.x)
 		for want in [120.0, 300.0, 600.0]:
 			var r: Rect2 = Pockets.layout_rect(vp, want, keys_w)
 			check(r.position.y >= vp.y - 52 and r.end.y <= vp.y and r.end.x <= vp.x - 14.0 and r.position.x >= keys_w, "the strip at %s: %s" % [vp, r])
 			check(not r.intersects(Rect2(vp - Vector2(330, 290), Vector2(316, 230))), "the strip enters the lower right corner at %s: %s" % [vp, r])
 	for vp in [Vector2(640, 360), Vector2(640, 480), Vector2(720, 400)]:
 		for want in [140.0, 260.0]:
-			var r: Rect2 = Pockets.layout_rect(vp, want, keys_w)
+			var r: Rect2 = Pockets.layout_rect(vp, want, Pockets.keys_left(vp.x))
 			check(r.end.x <= vp.x - 10.0 and r.position.x >= 180.0 and r.position.y >= vp.y - 52 and r.size.x >= want,
 					"the strip runs off a narrow screen %s: %s" % [vp, r])
+	# 2026-12-20: the keys' plate is WASD, Space, Enter, M and J, in one row from KEYS_WRAP up and two below it; at each
+	# of these screens a strip as full as play makes it sits whole, on the screen and beside the plate, never over it
+	for size in [[Vector2(640, 480), 2, [120.0, 200.0, 260.0, 300.0]], [Vector2(800, 600), 2, [120.0, 260.0, 380.0]],
+			[Vector2(1280, 720), 1, [120.0, 260.0, 380.0]], [Vector2(1600, 900), 1, [120.0, 260.0, 380.0, 600.0]]]:
+		var vp: Vector2 = size[0]
+		var rows: Array = Look.key_rows(Pockets.KEY_HINTS, vp.x)
+		var plate := Rect2(Vector2(12.0, vp.y - 10.0 - Look.keys_plate(rows).y), Look.keys_plate(rows))
+		check(rows.size() == size[1] and rows.reduce(func(a, r): return a + (r as Array).size(), 0) == 5 and plate.end.x <= vp.x * 0.75
+				and plate.position.y >= vp.y - 70.0, "the keys' plate at %s: %d rows, %s" % [vp, rows.size(), plate])
+		for want in size[2]:
+			var r: Rect2 = Pockets.layout_rect(vp, want, Pockets.keys_left(vp.x))
+			var edge: float = vp.x - (10.0 if vp.x < Pockets.NARROW else 14.0)
+			check(r.size.x >= want and r.end.x <= edge + 0.01 and r.position.y >= vp.y - 52.0 and r.end.y <= vp.y,
+					"the strip is cut at %s (want %s): %s" % [vp, want, r])
+			check(not r.intersects(plate), "the strip lies over the keys' plate at %s (want %s): %s / %s" % [vp, want, r, plate])
 
 	# the journal: your goods in the log, each once, by name; the People tab's key ignores a later glimpse
 	var j = Journal.new()
@@ -224,7 +261,8 @@ func _init() -> void:
 
 	if bad.is_empty():
 		print("goods ui: ok (the table either way, the words, the pockets' badges and pills, the narrow strip, the journal, the stage, the recap; economy-1: the engine's fixture, the stall, its pay, the body's note, receipts, floats, sounds, offers of goods;"
-				+ " a loss in plain words, a gain in green; Engine 157's food row: its numbers, words, keys, chips, receipts, and E156's page as it was)")
+				+ " a loss in plain words, a gain in green; Engine 157's food row: its numbers, words, chips clicked for real and no key, receipts,"
+				+ " and E156's page as it was; the remedy's note with the pockets away; the strip whole beside the keys' plate at four screens)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
@@ -294,10 +332,14 @@ func _economy(names: Dictionary) -> void:
 
 	# the body's note: sick (with a remedy to take, or not), short of an input, or nothing
 	check(GoodsTable.body_note(sick, t) == "Sick: 2 days left. Click your remedy to take it.", "sick note: %s" % GoodsTable.body_note(sick, t))
+	# PR #317 note 3: while the talk has put the pockets strip away, the note never says to click it
+	check(GoodsTable.body_note(sick, t, false) == "Sick: 2 days left. Close the talk to take your remedy."
+			and GoodsTable.body_note(sick, t, true) == GoodsTable.body_note(sick, t), "sick note with the pockets away: %s" % GoodsTable.body_note(sick, t, false))
 	var sick1 := sick.duplicate(true)
 	sick1["sick"] = 1
 	sick1["offer"].erase("take_remedy")
-	check(GoodsTable.body_note(sick1, t) == "Sick: 1 day left; your work goes at half pace.", "sick note, no remedy")
+	check(GoodsTable.body_note(sick1, t) == "Sick: 1 day left; your work goes at half pace." and GoodsTable.body_note(sick1, t, false) == GoodsTable.body_note(sick1, t),
+			"sick note, no remedy")
 	check(GoodsTable.body_note(away, t) == "No wood today: your work goes at half pace. A farmer sells them.", "need note: %s" % GoodsTable.body_note(away, t))
 	check(GoodsTable.body_note(market, t) == "" and GoodsTable.body_note(away, GoodsTable.new()) == "" and GoodsTable.body_note({"sick": 2}, t) == "", "no note")
 	var fed := away.duplicate(true)
@@ -439,13 +481,16 @@ func _food_words() -> void:
 	var w := StallUI.food_texts(StallUI.food_sell_of(e157))
 	check(w["name"] == "Food" and w["held"] == "You hold 9 food · keep 4" and w["one"] == "Sell 1 · +2" and w["all"] == "Sell 5 · +10",
 			"the row's words: %s" % [w])
-	check(w["one_tip"] == "Sell 1 food to the market for 2 coin (0)" and w["all_tip"] == "Sell the 5 food you can spare for 10 coin (Shift+0)",
-			"the chips' tips: %s" % [w])
+	check(w["one_tip"] == "Sell 1 food to the market for 2 coin" and w["all_tip"] == "Sell the 5 food you can spare for 10 coin",
+			"the chips' tips name a key: %s" % [w])
 	var w1 := StallUI.food_texts(StallUI.food_sell_of(_offering(E156_AT_MARKET, {"sell_food": [1]})))
 	check(w1["one"] == "Sell 1 · +2" and w1["all"] == "" and w1["all_tip"] == "" and w1["held"] == "You hold 9 food · keep 8", "one to spare: %s" % [w1])
 	var wn := StallUI.food_texts({"have": -1, "keep": -1, "surplus": 5, "price": -1})
-	check(wn["held"] == "5 food to spare" and wn["one"] == "Sell 1" and wn["all"] == "Sell 5" and wn["all_tip"] == "Sell the 5 food you can spare (Shift+0)",
+	check(wn["held"] == "5 food to spare" and wn["one"] == "Sell 1" and wn["all"] == "Sell 5" and wn["all_tip"] == "Sell the 5 food you can spare",
 			"words with nothing known but the surplus: %s" % [wn])
+	for tip in [w["one_tip"], w["all_tip"], w1["one_tip"], wn["one_tip"], wn["all_tip"]]:
+		check(not ("(0)" in str(tip) or "Shift" in str(tip) or RegEx.create_from_string("\\(\\d\\)").search(str(tip)) != null),
+				"a food chip's tip names a key: %s" % tip)
 	check(StallUI.food_texts(StallUI.food_sell_of(short))["held"] == "You hold 3 food", "no keep known")
 
 	# its receipts in the foot's words, from the receipt alone (a good last pressed names none of them)
@@ -496,9 +541,10 @@ func _settled(page) -> Dictionary:
 
 
 func _food_page() -> void:
-	# The page: a row above the goods only while the view offers sell_food with food to spare; 0 sells 1 and Shift+0
-	# the surplus (Shift+0 sells the 1 when that is all), 1 to 9 stay the goods'; a press emits sell_food(count) and
-	# sends nothing; and without the offer the page is laid out as E156's, after the row has come and gone too
+	# The page: a row above the goods only while the view offers sell_food with food to spare; a real click on its
+	# "Sell 1" chip sells 1 and on "Sell N" the surplus (no chip for it with only 1 to spare); no key sells or buys (0,
+	# Shift+0, 1 to 9: 2026-12-20, a Stardew shop); a click emits sell_food(count) and sends nothing; and without the
+	# offer the page is laid out as E156's, after the row has come and gone too
 	var tbl := GoodsTable.from_welcome({"world": {"goods": [
 		{"id": "wood", "price": 2, "maker_role": "farmer", "use": "work", "user_roles": ["crafter"]},
 		{"id": "tools", "price": 3, "maker_role": "crafter", "use": "work", "user_roles": ["farmer"]},
@@ -526,7 +572,10 @@ func _food_page() -> void:
 			and page._list.get_node_or_null("FoodRow") == null, "E156's page: %s" % [base])
 	check(not page.key(_key(KEY_0)) and not page.key(_key(KEY_0, true)) and not page.key(_key(KEY_0, false, true)) and sold.is_empty(),
 			"E156: the page took 0: %s" % [sold])
-	check(page.key(_key(KEY_1)) and ctl.calls == [["buy_at_stall", "wood"]], "E156: 1 buys wood: %s" % [ctl.calls])
+	check(not page.key(_key(KEY_1)) and ctl.calls.is_empty(), "E156: 1 bought: %s" % [ctl.calls])
+	check(_click_in(screen, page.find_child("BuyWood", true, false)), "E156: no Buy chip for wood drawn")
+	await process_frame
+	check(ctl.calls == [["buy_at_stall", "wood"]], "E156: a click on wood's Buy: %s" % [ctl.calls])
 
 	# the offer comes: the row above the goods, the goods' rows and keys as they were
 	var e157 := _offering(E156_AT_MARKET, {"sell_food": [5]})
@@ -544,23 +593,32 @@ func _food_page() -> void:
 			"the goods' chips moved or changed: %s" % [shown["chips"]])
 	check((shown["list"] as Vector2).y > (base["list"] as Vector2).y and (shown["size"] as Vector2).y > (base["size"] as Vector2).y,
 			"the row added no height: %s %s" % [shown["list"], base["list"]])
-	check(page.key(_key(KEY_0)) and sold == [1], "0 sells 1: %s" % [sold])
-	check(page.key(_key(KEY_0, true)) and sold == [1, 5], "Shift+0 sells the surplus: %s" % [sold])
-	check(page.key(_key(KEY_0, false, true)) and page.key(_key(KEY_0, true, true)) and sold == [1, 5, 1, 5], "0 by its place on the keyboard: %s" % [sold])
-	var echo := _key(KEY_0)
-	echo.echo = true
-	check(not page.key(echo) and sold.size() == 4, "a held 0 sold again")
-	check(page.key(_key(KEY_1)) and page.key(_key(KEY_2, true)) and not page.key(_key(KEY_M))
-			and ctl.calls == [["buy_at_stall", "wood"], ["buy_at_stall", "wood"], ["sell_at_stall", "tools"]], "1-9 with the row: %s" % [ctl.calls])
+	check(row_chips.map(func(b): return str(b.name)) == ["SellFood1", "SellFoodAll"], "the food chips' names: %s" % [row_chips.map(func(b): return b.name)])
+	check(_click_in(screen, page.find_child("SellFood1", true, false)), "no Sell 1 chip drawn")
+	await process_frame
+	check(sold == [1], "a click on Sell 1 sells 1: %s" % [sold])
+	check(_click_in(screen, page.find_child("SellFoodAll", true, false)), "no Sell 5 chip drawn")
+	await process_frame
+	check(sold == [1, 5], "a click on Sell 5 sells the surplus: %s" % [sold])
+	for ev in [_key(KEY_0), _key(KEY_0, true), _key(KEY_0, false, true), _key(KEY_0, true, true), _key(KEY_1), _key(KEY_2, true),
+			_key(KEY_E), _key(KEY_SPACE), _key(KEY_M)]:
+		check(not page.key(ev) and page.is_open(), "the page took a key: %s" % ev.as_text())
+	check(sold == [1, 5] and ctl.calls == [["buy_at_stall", "wood"]], "a key sold or bought with the row: %s %s" % [sold, ctl.calls])
+	check(_click_in(screen, page.find_child("BuyWood", true, false)) and _click_in(screen, page.find_child("SellTools", true, false)),
+			"the goods' chips aren't drawn with the row")
+	await process_frame
+	check(ctl.calls == [["buy_at_stall", "wood"], ["buy_at_stall", "wood"], ["sell_at_stall", "tools"]], "the goods' chips with the row: %s" % [ctl.calls])
 	row_chips[0].pressed.emit()
 	row_chips[1].pressed.emit()
-	check(sold == [1, 5, 1, 5, 1, 5] and ctl.calls.size() == 3, "the chips: %s %s" % [sold, ctl.calls])
+	check(sold == [1, 5, 1, 5] and ctl.calls.size() == 3, "the chips: %s %s" % [sold, ctl.calls])
 
-	# while an act is pending: its chips are greyed as a good's; a key still goes to the controller, which says why
+	# while an act is pending: its chips are greyed as a good's, and a click on one does nothing
 	ctl.pending = {"id": "a1"}
 	await process_frame
 	check(page._list.get_child(0).find_children("*", "BaseButton", true, false).all(func(b): return b.disabled), "the food chips while an act is pending")
-	check(page.key(_key(KEY_0)) and sold.size() == 7 and sold[-1] == 1, "0 while pending: %s" % [sold])
+	_click_in(screen, page.find_child("SellFood1", true, false))
+	await process_frame
+	check(not page.key(_key(KEY_0)) and sold.size() == 4, "a sale while pending: %s" % [sold])
 	ctl.pending = {}
 
 	# one to spare: one chip, and Shift+0 sells that 1
@@ -570,7 +628,10 @@ func _food_page() -> void:
 	check(page._list.get_child_count() == 4 and one.map(func(b): return b.text) == ["Sell 1 · +2"] and (_shape(page)["chips"] as Array).size() == 8,
 			"one to spare: %s" % [one.map(func(b): return b.text)])
 	sold.clear()
-	check(page.key(_key(KEY_0, true)) and page.key(_key(KEY_0)) and sold == [1, 1], "with 1 to spare, Shift+0 and 0 each sell 1: %s" % [sold])
+	await process_frame
+	check(page.find_child("SellFoodAll", true, false) == null and _click_in(screen, page.find_child("SellFood1", true, false)), "with 1 to spare: no Sell 1 chip")
+	await process_frame
+	check(not page.key(_key(KEY_0, true)) and not page.key(_key(KEY_0)) and sold == [1], "with 1 to spare, a click sells 1 and no key sells: %s" % [sold])
 
 	# nothing to spare, or no offer: no row, 0 isn't the page's, and the page is E156's again, to the pixel
 	for v in [E156_AT_MARKET, _offering(E156_AT_MARKET, {"sell_food": [0]}), E156_AT_MARKET.merged({"food_sell": {"have": 9, "keep": 4, "surplus": 5, "price": 2}})]:
@@ -591,7 +652,8 @@ func _food_page() -> void:
 	check(page.foot_text() == "You only have 3 food to sell.", "a refusal's foot: %s" % page.foot_text())
 	page.take_receipt({"kind": "receipt", "actor": 1, "data": {"action": "sell_at_stall", "ok": true, "why": "sold good", "goods": {"tools": 1}, "coin": 3}})
 	check(page.foot_text() == "Sold 1 tools · +3 coin", "a good's foot after food's: %s" % page.foot_text())
-	check(page.key(_key(KEY_E)) and not page.is_open() and page.foot_text() == "", "E with the row didn't put the page away")
+	check(not page.key(_key(KEY_E)) and page.is_open() and page.key(_key(KEY_ESCAPE)) and not page.is_open() and page.foot_text() == "",
+			"E put the page away, or Esc with the row didn't")
 	sold.clear()
 	check(not page.key(_key(KEY_0)) and sold.is_empty(), "a closed page took 0")
 	screen.free()

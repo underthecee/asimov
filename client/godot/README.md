@@ -18,9 +18,11 @@ The Python engine is the only source of truth, over protocol 3 (`plan/client-pro
 `--inhabit` opens the clean view: the map fills the screen around your body, drawn close up, 13 tiles from top to
 foot, which is what a body sees in the open (worldmap.SEE each way); past what it can see the map dims. It shows
 only what the server sent that villager. There are no panels, no buttons and no lists (2026-12-19): **talk is
-typed** and **the world is clicked**.
+typed** and **the world is clicked**. One grammar, as in Stardew Valley (2026-12-20), and no E menu or number key
+anywhere: **WASD / Click** move, **Click / Space** act & talk, **Enter** talk, **M** map, **J** journal, **Esc**
+close / menu (the Esc menu's `session_arc.KEYS_TEXT`, the keys' plate and the start page's Controls drawer say it so).
 
-- **WASD or the arrows** walk, at 5 tiles a second at most (the engine allows more, so it always follows).
+- **WASD** walks (the arrows too), at 5 tiles a second at most (the engine allows more, so it always follows).
 - **Enter or T** opens the chat line. A line goes to **whoever stands nearest** among those who can hear you (the
   one with the breathing ring at their feet and their full name over their head; the engine's own reach: at your
   place, or within a tile in the open). A line that
@@ -33,24 +35,33 @@ typed** and **the world is clicked**.
   changed hands, promises made, kept and broken, and why something of yours didn't work. It fades after a while;
   Enter brings it back. Words also show over their speakers: a bubble with the speaker's first name, warm when
   it is to you, three lines at most for other people's talk, and only a small mark over talk further off than 4 tiles.
-- **A click** does what the thing under the pointer is for (`click_nav.gd`, `ctl_inhabitant.gd` `_click`; the pill
-  by the pointer says what first). On someone in earshot, their conversation opens with its line ready to type and
-  you walk up to them; someone walking by is called to and stops while you walk up. On a work source (a field plot
-  or a tree), you walk up beside it and work it. On a thing (in a `--things` world: a flower or a berry bush in the
-  woods, your bench at work, the stall at the market, your bed at home; `asiimov/things.py`), you walk up to it and
-  pick it up or use it, as the server offers: at your bench you work, and your bed at home by night rests you until
-  morning. On the goods stall or the notice board at the plaza, its page opens. On the ground, you walk there. The
-  well and the buildings are scenery (a click there only walks you there), and wood and the other goods are counts
-  in your pockets, not things. A thing in the pockets strip is put down or used by a click. Nothing is handed to
-  someone by a click: a give, a trade or a deal is said.
+- **A click** does what the thing under the pointer is for (`click_nav.gd`, `ctl_inhabitant.gd` `_click`; the pill by
+  the pointer always says the act, from afar too: "Click to cut wood", "Click to walk & talk · Ari"). On someone in
+  earshot, their conversation opens with its line ready to type and you walk up to them; someone walking by is called
+  to and stops while you walk up. On a work source (a field plot or a tree), you walk up beside it and work it. On a
+  thing (in a `--things` world: a flower or a berry bush in the woods, your bench at work, the stall at the market,
+  your bed at home; `asiimov/things.py`), you walk up to it and pick it up or use it, as the server offers: at your
+  bench you work, and your bed at home by night rests you until morning. On the goods stall or the notice board at the
+  plaza, its page opens: a Stardew shop, whose buys, sales and gifts are clicked, and which Esc or a click off it puts
+  away (that click doing what it was on). On the ground, you walk there. The well and the buildings are scenery (a
+  click there only walks you there), and wood and the other goods are counts in your pockets, not things. A thing in
+  the pockets strip is put down or used by a click. Nothing is handed to someone by a click: a give, a trade or a deal
+  is said.
+- **Space** is the click for what is already in reach (`ctl_inhabitant.gd` `_space_act`, `click_nav.gd`
+  `nearby_target`): work the server offers from where you stand, else a thing beside you that has an act, else the
+  goods stall's or the notice board's page at its place, else the conversation with whoever nearest can hear you.
+  With nothing in reach, or while you type or a page, the talk, the map, the journal or the menu is up, it does
+  nothing.
 - **The conversation** (`convo_stage.gd`) is the villager's portrait and name, the promises between you, the
   thread of what passed between you and the line to type in: Enter says it, and one Esc closes the conversation
   (and stops a walk up to them), whether the line has the keys or not. While you type, the line's end says so
   ("Enter to send · Esc to close"). There is nothing to press on it. An ask shows in the thread and the chat; you
   answer it in words ("yes, take two", "not now").
 - The top left says who you are, the time, what you carry and what your body needs. A count that changes turns
-  green or red for a moment, and "+1 food" rises beside your body. The bottom left shows the keys that work now:
-  Enter talk, WASD walk, M the village map, J the journal. Esc opens the menu.
+  green or red for a moment, and "+1 food" rises beside your body. The bottom left shows the keys: WASD walk, Space
+  act, Enter talk, M the village map, J the journal (in two rows on a screen under 900 wide, so the pockets strip
+  keeps its room beside them). Esc opens the menu. While the talk is up the pockets strip is put away, so a sick
+  body's remedy is said to wait for the talk to close, not to be clicked.
 
 **The look** is one small kit, `scripts/game_look.gd`: a dark plate under everything the client says and cream
 paper under everything a person says, with one set of colours and two text sizes. Its header says what it follows
@@ -91,7 +102,7 @@ the canvas fills the page. `tests/test_web_args.gd` checks both files headless. 
   `activity`, `arrive` and (a player's walked step, walk-1) `moved` events, and positions mirror the engine's (space-1): a villager at a place stands on its slot there (`slot`, worldmap.slot's arithmetic), a walker where worldmap.position puts it, at a tick boundary (`position`) or at a time inside a tick (`pos_at`). `test_positions.gd` holds both to the engine. The lerp between boundaries in a recorded world is for drawing only.
 - `scripts/live_client.gd` speaks protocol 3: in god scope hello, backlog, ticks, acks, `fire` and controls; in inhabitant scope (`--inhabit N`) its villager's view, witnessed events and `act`. The action menu is the server's `offer`, one button per action (and person it may name), never computed in GDScript.
 - `scripts/inhabit_ui.gd` puts an inhabitant's stream into words: what happened (each witnessed event and each receipt as a sentence), its status, today's plan, who is here and what they were last seen doing, and a label for each button. After a press every button waits for the next tick, and buttons the engine can only refuse are left off: asks and theft need the person here, and "ask family" appears only for family who are here (seek, avoid and gifts work from anywhere; a gift walks there first). It reads what the server sent and decides nothing.
-- `scripts/walk_keys.gd` (walk-1) holds the keys' arithmetic and nothing else: how far a held key moves the drawn body (the engine's `walk` tiles a tick at the world's pace, capped at 12 tiles a second), which drawn villager is in reach, and the E list, which is the server's `offer` for where the body stands with Talk first. WASD or the arrows walk, E opens the list and 1 to 9 pick from it, T or Enter starts a line to the villager in reach, Esc leaves a box. The body is drawn ahead of the engine between ticks; the tile it reached is sent as a `walk` act at most once a second, on key release and before any other act, and the engine's `moved` answer is what counts.
+- `scripts/walk_keys.gd` (walk-1) holds the keys' arithmetic and nothing else: how far a held key moves the drawn body (the engine's `walk` tiles a tick at the world's pace, capped at 12 tiles a second), which drawn villager is in reach, and the E list, which is the server's `offer` for where the body stands with Talk first. In the panels (`--panels 1`; the clean view has no E list or number key), WASD or the arrows walk, E opens the list and 1 to 9 pick from it, T or Enter starts a line to the villager in reach, Esc leaves a box. The body is drawn ahead of the engine between ticks; the tile it reached is sent as a `walk` act at most once a second, on key release and before any other act, and the engine's `moved` answer is what counts.
 - time-1b: every act but a line said is answered the moment it arrives, with its receipt and the body's new view in an `early` message, so `ctl_inhabitant.gd` frees the buttons as soon as that act's ack finds its receipt here, not at the next tick. An act costs the body one sim-minute; the runner lands one sent sooner when the body is free, and `inhabit_ui.gd` words the rare `busy` refusal. A line said still waits for its tick.
 - reach-1: a walker in the view's `seen` is drawn along its `track` while the tick's clock is inside its `in`, so someone walking by shows only while in sight. E and T pick whoever is drawn nearest among those here, those within a tile (`reach`) and those the server offers to `hail`: T on a passer too far for a line sends `hail` (its name tag reads "T: call out"), they stop and wait, and once you stand beside them T talks and E lists what the offer names. `world_model.gd` reads `halt` and draws every walker one tick behind its route, as the engine's `Sim.pos`. Words from someone in sight but out of reach read "says something, too far off to hear".
 - things-1: in a world started with `--things`, each thing in the view is drawn on its tile (`art.gd`, from shapes for now), one in reach with a ring. `inhabit_ui.gd` turns the offer's `take`, `use`, `drop` and `hand` into items with the kind's own labels (`Words.thing_items`), which the E list shows after whoever is in reach and the menu shows as a "Things" row; a thing is acted on at once, never queued in a plan. The status panel says what is in your hands. The words come from the engine's kinds table (`asiimov/things.py`) through `verb_words.gd`. `tests/test_things.gd` walks to the woods, picks a flower up from the E list, puts it down, and picks berries.
