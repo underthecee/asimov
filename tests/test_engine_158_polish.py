@@ -255,7 +255,7 @@ def test_waiting_inside_needs_a_halt_still_standing_on_a_tile_of_the_others_plac
     assert not sim._waits_inside(me, l) and not sim._near(me, l)
     del sim._inside
     x = next(o for o in sim.state["agents"] if o["place"] == me["place"] and o is not me and not o["asleep"])
-    assert sim._waits_inside(x, l) and not sim._near(x, l) and not sim._near(l, x)  # two villagers: _together, as ever
+    assert not sim._waits_inside(x, l) and not sim._near(x, l) and not sim._near(l, x)  # only the player's body at its place
     while sim._halted(l):
         sim.step([])
     assert l["route"] is not None and not sim._waits_inside(me, l) and not sim._near(me, l)  # its halt is over
@@ -267,6 +267,60 @@ def test_a_walker_stopped_in_the_open_is_reached_from_a_tile_away_and_no_further
     me = sim.state["agents"][b]
     assert sim._halted(w) and me["place"] is None and w["place"] is None
     assert not sim._waits_inside(me, w) and sim._near(me, w) == sim._within(me, w, REACH) is True
+
+
+def test_possessing_a_halted_walker_inside_a_place_does_not_reach_past_reach(tmp_path):
+    """A possess leaves a halt standing; the halted walker is not given reach over the place it stands inside, so the
+    engine and Bodies.waits_inside agree on both re-possess and first possess."""
+    # Re-possess repro: player's line stops l inside field, then player takes l's body and tries to act on b beyond REACH.
+    sim, b, l = about_to_leave(to="explore", at="field")
+    me, check = sim.state["agents"][b], Checker(sim)
+    assert not check.step([act("say", l["id"], text="Wait!", late=True)])
+    assert not check.step([{"kind": "possess", "agent": l["id"]}])
+    assert sim._halted(l) and not sim._within(l, me, REACH)
+    assert not sim._waits_inside(l, me) and not sim._waits_inside(me, l)
+    assert not sim._near(l, me) and not sim._near(me, l)
+    entry = next(o for o in inhabitant.view(sim, l["id"])["seen"] if o["id"] == b)
+    assert not entry.get("reach")
+    n = len(sim.events)
+    assert check.step([act("say", b, text="Hello there")]) == []
+    rec = next(e for e in sim.events[n:] if e.kind == "receipt" and e.actor == l["id"] and e.data["action"] == "say")
+    assert rec.data["ok"] is False and rec.data["why"] == "target not here"
+    assert not [e for e in sim.events[n:] if e.kind == "said" and e.actor == l["id"]]
+    n = len(sim.events)
+    assert check.step([act("ask_food", b)]) == []
+    rec = next(e for e in sim.events[n:] if e.kind == "receipt" and e.actor == l["id"] and e.data["action"] == "ask_food")
+    assert rec.data["ok"] is False and rec.data["why"] in ("target not here", "not offered")
+    assert not [e for e in sim.events[n:] if e.kind == "ask" and e.actor == l["id"]]
+
+    # First-possess repro (core-v2, seed 1): take a walker stopped by another villager's line inside a place.
+    run = persist.start(str(tmp_path / "first_possess"), 1, 25, Rec(), "id", {}, days=4, **live.core_v2_stakes())
+    try:
+        sim2, check2, found = run.sim, Checker(run.sim), None
+        while sim2.state["tick"] < 3 * TICKS_PER_DAY:
+            tick = sim2.state["tick"]
+            for w in sim2.state["agents"]:
+                if sim2._halted(w) and not w["asleep"]:
+                    x = next((x for x in sim2.state["agents"] if x is not w and x["place"] is not None
+                              and not x["asleep"] and sim2._inside(x, w) and not sim2._within(w, x, REACH)), None)
+                    if x is not None:
+                        found = (tick, w["id"], x["id"])
+                        run.player.setdefault(tick, []).extend(
+                            [{"kind": "possess", "agent": w["id"]}, act("say", x["id"], text="Hello there")])
+                        break
+            n = len(sim2.events)
+            check2.before(run.player.get(tick, []))
+            run.advance(tick + 1)
+            assert check2.after() == []
+            if found is not None:
+                rec = next(e for e in sim2.events[n:]
+                           if e.kind == "receipt" and e.actor == found[1] and e.data["action"] == "say")
+                assert rec.data["ok"] is False and rec.data["why"] == "target not here"
+                assert not [e for e in sim2.events[n:] if e.kind == "said" and e.actor == found[1]]
+                break
+        assert found is not None
+    finally:
+        run.finish()
 
 
 def test_bodies_follow_each_halt_from_the_log_and_hold_it_while_it_stands():

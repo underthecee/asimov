@@ -135,7 +135,7 @@ class Movement:
         """reach-1 (B1.3): whether a person act, a line or a handover between the two can happen. With the
         player's body on either side it is reach at the act's own time: one place, or one of them in the open
         and their tiles at most REACH apart, so a walker can be reached on its way, or (Engine 158) a walker halted
-        inside the place the other stands in (_waits_inside). Between two villagers it is `_together`, as ever, so a
+        inside the player's place (_waits_inside). Between two villagers it is `_together`, as ever, so a
         world with no player is untouched."""
         held = self.state.get("player", {}).get("agent")
         if held is None or held not in (a["id"], b["id"]):
@@ -143,12 +143,16 @@ class Movement:
         return self._within(a, b, REACH) or self._waits_inside(a, b)
 
     def _waits_inside(self, a: dict, b: dict) -> bool:
-        """Engine 158 (P1): one of the two is at a place and the other a walker halted (_halted) on a tile of it
-        (_inside): while it waits there, the two are together. Built on _inside, so a test that switches that off
-        switches this off too."""
+        """Engine 158 (P1): the player's body stands at a place and the other side is a walker halted (_halted) on a
+        tile of it (_inside): while it waits there, the two are together. Built on _inside, so a test that switches
+        that off switches this off too."""
         if not HEAR_INSIDE:
             return False
-        return any(self._halted(y) and self._inside(x, y) for x, y in ((a, b), (b, a)))
+        held = self.state.get("player", {}).get("agent")
+        if held is None or held not in (a["id"], b["id"]):
+            return False
+        x, y = (a, b) if a["id"] == held else (b, a)
+        return self._halted(y) and self._inside(x, y)
 
     def _halted(self, a: dict) -> bool:
         """Standing on its way because the player stopped it (a `halt` re-based its route) and not yet off again."""
