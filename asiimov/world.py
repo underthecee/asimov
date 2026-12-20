@@ -3,7 +3,7 @@ import json
 from dataclasses import dataclass, fields
 
 from .goods import stake as goods_stake
-from .sim import CIVIC, CONSENTS, MARKET, STANDING, STRIDE, TALK_DEFAULTS
+from .sim import CIVIC, CONSENTS, HEARTH, MARKET, STANDING, STRIDE, TALK_DEFAULTS
 from .things import DEFAULTS as THING_DEFAULTS
 
 
@@ -64,7 +64,9 @@ CORE_V2 = {**SANDBOX, "goods_work": True, "goods_wear": True, "goods_split": Tru
 
 
 def world_options(flags: dict) -> dict:
-    """Translate live flags to the inputs shared by LiveRunner and persist.start."""
+    """Translate live flags to the inputs shared by LiveRunner and persist.start. Engine 158 (F-C): `hearth` (the
+    stake sim.HEARTH, with `civic`) is a key of the result only where the flags ask for it: no WorldSpec field carries
+    it yet (asiimov.run's --hearth adds it to a new world's options), so every spec's options are 157's."""
     get = flags.get
     living = None
     if get("living"):
@@ -89,7 +91,8 @@ def world_options(flags: dict) -> dict:
                 # civic endowment on the generated population
                 civic=json.loads(json.dumps(CIVIC)) if get("civic") else None,
                 standing=dict(STANDING) if get("standing") else None,
-                market=dict(MARKET) if get("market_commission") else None)
+                market=dict(MARKET) if get("market_commission") else None,
+                **({"hearth": json.loads(json.dumps(HEARTH))} if get("hearth") else {}))
 
 
 def core_v2_stakes(living_who: int = 0, **flags) -> dict:

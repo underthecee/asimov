@@ -46,6 +46,14 @@ STALL_PARENTS = 8  # a price step or failed buy cites at most this many of the l
 # Sim._situation gives "Here:" its length back, as it does F5's. False for 156.
 HELD_NO_AUTOSELL = True
 SEASON_LINE = True
+# Engine 158 (F-C, Wave F blueprint F1.1b; a behavior seam, patchable back to 157 in conftest's `no_engine_158`):
+# HELD_NOT_DONOR: a child or elder with no food of its own eats from its household's stock (_eat), but never from a
+# body a player holds, as no rule spends what a held body has in hand (_dose, _purse_of, the hearth's payer).
+HELD_NOT_DONOR = True
+HEARTH_FROM = 102  # Engine 158 (F-C): 17:00, from when a held body at home may light its hearth on a winter day
+STIPEND_AT = 108   # and dusk (contracts' "dusk" slot), when the chest pays a healer's stipend
+SHELF_GOODS = ("wood", "remedy")  # the village shelf's goods (sim.HEARTH's `shelf`), in the order the chest buys them:
+# a fixed order, as the log keeps a stake's keys sorted (a replay reads them so) and a run keeps them as written
 
 
 def market_cap(agents: list) -> int:
@@ -471,8 +479,9 @@ class Economy:
 
     def _stall_buy(self, a: dict, eid: int, good: str, units: int | None = None, action: str = "stall_buy") -> int:
         """A buy at the goods stall: as many units as bring a to `ahead` days of a work good (today's alone while it
-        is dear; one remedy; `units` by a player's hand), as a can pay for and the stall holds. The coin leaves the
-        world, as at the food stall. Nobody is met."""
+        is dear; one remedy; `units` by a player's hand, or a household's winter wood: _hearth_buy), as a can pay for
+        and the stall holds. The coin leaves the world, as at the food stall. Nobody is met. Its `why` is the row's of
+        `action` (Wave F Trap 1): the player's buy_at_stall "bought good", the rule's stall_buy "bought"."""
         g, stall = self._goods(), self.state["goods_stall"][good]
         row, price = g["items"][good], self._good_price(good)
         if a["place"] != "market":
@@ -490,7 +499,7 @@ class Economy:
         a["inv"][good] += n
         self._note_weighed(a["id"], f"bought {count_words(good, n)} at the market for {n * price} coin",
                            DEED_WEIGHT)  # Engine 156 (F1): a purchase weighs as a deed
-        rid = self._receipt(a, eid, action, True, "bought" if units is None else "bought good",
+        rid = self._receipt(a, eid, action, True, "bought good" if action == "buy_at_stall" else "bought",
                             extra={"goods": {good: n}, "coin": n * price},
                             parents=self._good_price_cause(good) + ([gift] if gift is not None else []))
         self._goods_stall_moved(good, "buys", rid)
@@ -1129,7 +1138,8 @@ class Economy:
             # Dependants eat from the household's stock: the family member carrying the most food,
             # ties by id, as long as they keep one for themselves.
             fam = self.state["families"][a["family"]]["members"]
-            donor = max((m for m in fam if m != a["id"]), default=None,
+            donor = max((m for m in fam if m != a["id"]
+                         and not (HELD_NOT_DONOR and self._possessed(self.state["agents"][m]))), default=None,
                         key=lambda m: (self.state["agents"][m]["inv"]["food"], -m))
             if donor is None or self.state["agents"][donor]["inv"]["food"] <= 1:
                 self._kin_draw(a)  # Engine 157 K1: the village granary feeds it (civic only)
@@ -1340,6 +1350,196 @@ class Economy:
         a["inv"]["food"] += 1
         self._emit("store_out", "rule", a["id"], {"food": 1, "why": "alms", "store": self.state["store"]["food"]}, [rid])
         self._note(a["id"], "got 1 food from the village granary")
+
+    # ------------------------------------------------------------------ Engine 158 (F-C): the hearth and the shelf
+    # (Wave D blueprint §3.3, Wave F §1.1b-§1.2; the stake is sim.HEARTH, recorded in genesis only with --hearth).
+    # What it keeps, under state["hearth"] (made by the first event that writes it): `warm` and `cold`, each family's
+    # last day its hearth was lit or went cold, and `stocked`, each family's last harvest day its wood was bought for.
+    # The shelf is the village store's `wood` and `remedy` (state["store"], beside the granary's food).
+    def _hearth_stake(self) -> dict | None:
+        """The hearth stake as genesis recorded it, or None: a world started without --hearth."""
+        return self.state.get("stakes", {}).get("hearth")
+
+    def _hearth_lit(self, f: int) -> bool:
+        """Whether family `f`'s hearth is lit tonight: wood burned for it today, by the night's rule or light_hearth."""
+        return self.state.get("hearth", {}).get("warm", {}).get(str(f)) == self.state["tick"] // TICKS_PER_DAY
+
+    def _hearth_mark(self, key: str, f: int, day: int):
+        self.state.setdefault("hearth", {}).setdefault(key, {})[str(f)] = day
+
+    def _hearth_offer(self, a: dict) -> bool:
+        """Whether light_hearth is `a`'s to do now: a winter day from 17:00 (HEARTH_FROM) until the night's burn, at
+        home, holding a wood, its family's hearth not lit yet."""
+        h, tick = self._hearth_stake(), self.state["tick"]
+        return (h is not None and self._winter(tick // TICKS_PER_DAY)
+                and HEARTH_FROM <= tick % TICKS_PER_DAY < h["at"] and a["place"] == a["home"]
+                and a["inv"]["wood"] > 0 and not self._hearth_lit(a["family"]))
+
+    def _hearth_tick(self):
+        """The tick's start, under the hearth stake: on a winter day at its `at`, the night's hearth (_hearth); at dusk
+        (STIPEND_AT), with a `healer_stipend`, the healers' stipend (_stipend). After the step's player acts land (at
+        its start, Sim._player) and before its sickness: light_hearth is offered only before `at`, so the burn finds
+        a hearth it lit warm, and one it tries at `at` is refused, the night's rule having come."""
+        h, tick = self._hearth_stake(), self.state["tick"]
+        if h is None:
+            return
+        day = tick // TICKS_PER_DAY
+        if tick % TICKS_PER_DAY == h["at"] and self._winter(day):
+            self._hearth(day)
+        if h["healer_stipend"] and tick % TICKS_PER_DAY == STIPEND_AT:
+            self._stipend(h)
+
+    def _hearth(self, day: int):
+        """A winter night's hearth: each family whose hearth isn't lit yet burns one wood, in id order. It pays from its
+        members not held by a player, the one with the most wood, ties by lowest id (no rule spends what a held body has
+        in hand: its wood goes only by its player's light_hearth): a `spent` on "hearth" by the payer. With none, from
+        the village shelf: a `store_out` (hearth) by the family's lowest-id grown member not held (or nobody), and the
+        `spent` citing it, which is nobody's, as the wood was the village's. With neither, the hearth is cold (`cold`,
+        citing the household's failed wood buys of the harvest day); at midnight its home's catch is the stake's
+        `cold_home_pm` times the sick stake's (Sickness._sickness)."""
+        ag, store, failed = self.state["agents"], self.state["store"], None
+        for fam in self.state["families"]:
+            f, members = fam["id"], fam["members"]
+            if not members or self._hearth_lit(f):
+                continue
+            free = [m for m in members if not self._possessed(ag[m])]
+            payer = max((m for m in free if ag[m]["inv"]["wood"] > 0), default=None,
+                        key=lambda m: (ag[m]["inv"]["wood"], -m))
+            if payer is not None:
+                ag[payer]["inv"]["wood"] -= 1
+                self._hearth_mark("warm", f, day)
+                self._emit("spent", "rule", payer, {"goods": {"wood": 1}, "on": "hearth", "household": f})
+                for m in members:
+                    if ag[m]["place"] == fam["home"]:
+                        self._note(m, "lit the hearth")
+            elif store.get("wood", 0) >= 1:
+                store["wood"] -= 1
+                self._hearth_mark("warm", f, day)
+                by = min((m for m in free if ag[m]["role"] not in ("child", "elder")), default=None)
+                sid = self._emit("store_out", "rule", by, {"wood": 1, "why": "hearth", "household": f,
+                                                          "store": store["wood"]})
+                self._emit("spent", "rule", None, {"goods": {"wood": 1}, "on": "hearth", "household": f, "store": 1},
+                           [sid])
+                for m in members:
+                    if ag[m]["place"] == fam["home"]:
+                        self._note(m, "lit the hearth with wood from the village shelf")
+            else:
+                if failed is None:
+                    failed = self._wood_failed(day)
+                self._hearth_mark("cold", f, day)
+                self._emit("cold", "rule", None, {"household": f, "members": list(members)}, failed.get(f, []))
+                for m in members:
+                    self._note(m, "the hearth was cold tonight")
+
+    def _wood_failed(self, day: int) -> dict:
+        """By family, the latest failed buy of a household's winter wood (a `stall_buy` receipt that failed, on its
+        harvest trip: its first parent the `stock` event), from the last harvest day on: what a cold hearth cites."""
+        n = len(self._year()["yields"])
+        harvest = next((day - k for k in range(1, n + 1) if not self._winter(day - k)), day - 1)
+        lo, out = harvest * TICKS_PER_DAY, {}
+        for e in reversed(self.events):
+            if e.tick < lo:
+                break
+            if e.kind == "receipt" and e.data["action"] == "stall_buy" and not e.data["ok"] and e.parents \
+                    and self.events[e.parents[0]].kind == "stock":
+                out.setdefault(self.state["agents"][e.actor]["family"], [e.id])
+        return out
+
+    def _hearth_want(self, a: dict) -> int:
+        """The wood `a`'s winter stocking trip buys at the goods stall for its household's hearth (Wave F §1.2, Trap 3):
+        one buyer a household and day, the lowest-id grown member not held by a player that has a winter-stock order
+        today (`stocked`, Economy._stock_for_winter), and only before its household's wood is bought for today; it buys
+        the winter's days of burning less the wood its household's members not held already have. 0 in a world
+        without the hearth stake, and for anyone else."""
+        if self._hearth_stake() is None or self._possessed(a):
+            return 0
+        ag, st = self.state["agents"], self.state["stall"]
+        day, f = self.state["tick"] // TICKS_PER_DAY, a["family"]
+        free = [m for m in self.state["families"][f]["members"] if not self._possessed(ag[m])]
+        buyer = min((m for m in free if ag[m]["role"] not in ("child", "elder")
+                     and st.get("stocked", {}).get(str(m)) == day), default=None)
+        if buyer != a["id"] or self.state.get("hearth", {}).get("stocked", {}).get(str(f)) == day:
+            return 0
+        n = len(self._year()["yields"])
+        winter = next(k for k in range(1, n + 1) if not self._winter(day + k)) - 1
+        return max(0, winter - sum(ag[m]["inv"]["wood"] for m in free))
+
+    def _hearth_buy(self, a: dict, eid: int, n: int) -> int:
+        """The household's winter wood, `n` of it, bought on `a`'s winter-stock trip (`eid`, its `stock` event) at the
+        goods stall (_stall_buy, with no purse: a household short of coin is the shelf's to warm). A second receipt of
+        the trip's step, which ends on the food buy's."""
+        rid = self._stall_buy(a, eid, "wood", units=n)
+        self._hearth_mark("stocked", a["family"], self.state["tick"] // TICKS_PER_DAY)
+        return rid
+
+    def _shelf_day(self, day: int, h: dict) -> bool:
+        """Whether the chest stocks the shelf tonight: winter is `lead_days` days off or less (today counts, so through
+        winter), or it is winter tomorrow."""
+        n = len(self._year()["yields"])
+        ahead = next((k for k in range(n) if self._winter(day + k)), None)
+        return ahead is not None and ahead <= h["lead_days"] or self._winter(day + 1)
+
+    def _shelf_buy(self):
+        """The day's last tick, after the granary's buy, under the hearth stake's `chest_buy` on a shelf day
+        (_shelf_day): for each of the shelf's goods in turn, the chest buys off the goods stall, at the price in
+        force, as much as the shelf has room for (`shelf`), the stall holds and the chest can pay from what it holds
+        above its float. One `store_in` a good, keyed by the good as the granary's is by food, citing the price step
+        in force; and (Wave F PC-7b) it is one of the stall's buys, which the price step its draw brings cites. The
+        coin goes to the stall, which keeps it: it leaves the world, as at the food stall."""
+        h, civic = self._hearth_stake(), self._civic()
+        if h is None or not h["chest_buy"] or civic is None or not self._shelf_day(self.state["tick"] // TICKS_PER_DAY, h):
+            return
+        store = self.state["store"]
+        for g in SHELF_GOODS:  # wood first: the hearth's want is the winter's
+            price, stall = self._good_price(g), self.state["goods_stall"][g]
+            room = h["shelf"][g] - store.get(g, 0)
+            b = min(room, stall["stock"], max(0, self.state["chest"] - civic["float"]) // price)
+            if b <= 0:
+                continue
+            self.state["chest"] -= b * price
+            stall["stock"] -= b
+            store[g] = store.get(g, 0) + b
+            rid = self._emit("store_in", "rule", None, {g: b, "coin": b * price, "price": price, "room": room,
+                                                       "chest": self.state["chest"], "store": store[g]},
+                             self._good_price_cause(g))
+            self._goods_stall_moved(g, "buys", rid)
+
+    def _stipend(self, h: dict):
+        """Dusk, under the hearth stake's `healer_stipend` (Wave A 04 §6.8's public healer): the chest pays each healer
+        that isn't sick, in id order, the stipend from what it holds above its float, on top of its bench wage: a
+        `produce` of coin "from" the chest "for" "healer", as the watch's wage is paid."""
+        civic, ill = self._civic(), self.state.get("sick", {}).get("ill", {})
+        for a in self.state["agents"]:
+            if a["role"] != "healer" or str(a["id"]) in ill:
+                continue
+            k = min(h["healer_stipend"], max(0, self.state["chest"] - civic["float"]))
+            if k <= 0:
+                return
+            self.state["chest"] -= k
+            a["inv"]["coin"] += k
+            self._emit("produce", "rule", a["id"], {"coin": k, "from": "chest", "for": "healer"})
+
+    def _do_light_hearth(self, a: dict, eid: int, action: str, target):
+        """Engine 158 (F-C): the player's body lights its family's hearth with one wood it holds, at home on a winter
+        day from 17:00 until the night's burn: the `spent` on "hearth" cites the act, and the burn then finds the
+        family warm. A prompt the client puts to the player (PD7), never a rule's."""
+        h, tick = self._hearth_stake(), self.state["tick"]
+        if h is None or not self._winter(tick // TICKS_PER_DAY) or not HEARTH_FROM <= tick % TICKS_PER_DAY < h["at"]:
+            return self._receipt(a, eid, action, False, "not offered")
+        if a["place"] != a["home"]:
+            return self._receipt(a, eid, action, False, "not at home")
+        if self._hearth_lit(a["family"]):
+            return self._receipt(a, eid, action, False, "already lit")
+        if a["inv"]["wood"] < 1:
+            return self._receipt(a, eid, action, False, "no wood")
+        f = a["family"]
+        a["inv"]["wood"] -= 1
+        self._hearth_mark("warm", f, tick // TICKS_PER_DAY)
+        sid = self._emit("spent", "rule", a["id"], {"goods": {"wood": 1}, "on": "hearth", "household": f}, [eid])
+        for m in self.state["families"][f]["members"]:
+            if self.state["agents"][m]["place"] == a["home"]:
+                self._note(m, "lit the hearth")
+        return self._receipt(a, eid, action, True, "lit the hearth", parents=[sid])
 
     # verbs-1: the handlers the verb table names, each called as handler(body, act event, action, target). One
     # a mind may use returns the step it starts (an override, or an intent's first step), or None.
