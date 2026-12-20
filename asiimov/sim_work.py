@@ -164,9 +164,11 @@ class Work:
           - then the good the stall asks most over its posted price for;
           - then a field plot while food costs more than the year's base price.
         Once there it stays while that holds: for an input of its own, until it holds its target of it (_target);
-        else while it is still idle and the stall is under its cap (food: still dear). Then it goes back."""
+        else while it is still idle and the stall is under its cap (food: still dear). Then it goes back. Engine 158
+        (F-B): first, a villager of another trade out to do promised work (`hired`) works its source's kind at its
+        work hours, as the rule's side work is done (_hire_kind)."""
         cur = a.get("side")
-        kind = self._side_pick(a, activity, place, cur)
+        kind = self._hire_kind(a, activity) or self._side_pick(a, activity, place, cur)
         if kind != cur:
             if kind is None:
                 a.pop("side")
@@ -175,6 +177,17 @@ class Work:
             self._emit("side", "rule", a["id"], {"kind": kind},
                        [a["plan_event"]] if a.get("plan_event") is not None else [])
         return kind
+
+    def _hire_kind(self, a: dict, activity: str) -> str | None:
+        """Engine 158 (F-B): the kind of the source a villager of another trade is out to work for a promise
+        (Contracts._hire_of), at its work hours, well and not held; None for its own trade's kind (it works there as
+        its trade does) and otherwise."""
+        h = a.get("hired")
+        if h is None or activity != "work" or a["role"] in ("child", "elder") or self._possessed(a) \
+                or str(a["id"]) in self.state.get("sick", {}).get("ill", {}) or self._hire_of(a) is None:
+            return None
+        r = self.source(h["source"])
+        return None if r is None or r["kind"] == self._source_kind(a["role"]) else r["kind"]
 
     def _side_pick(self, a: dict, activity: str, place: str, cur: str | None) -> str | None:
         if (activity != "work" or place != WORKPLACE[a["role"]] or a["role"] in ("child", "elder")
@@ -224,7 +237,11 @@ class Work:
     def _source_now(self, a: dict, step: dict | None, at_work: bool) -> tuple[bool, dict | None]:
         """(whether a's work this tick is work at a source, the source that takes it or None). The player's body on
         its work_at step: the source it named, while it stands beside it. A villager at work whose trade has a kind:
-        the one it worked last while that is open, else the first open one by id."""
+        the one it worked last while that is open, else the first open one by id. Engine 158 (F-B): a villager out to
+        do promised work (`hired`, _hired_source) works its source, while there."""
+        hired = self._hired_source(a, step)
+        if hired is not None:
+            return True, hired if self._open(hired, a) else None
         if step is not None and step["do"] == "work_at":
             r = self.source(step["source"])
             return True, r if r is not None and self._beside_source(a, r) and self._open(r, a) else None
@@ -276,7 +293,9 @@ class Work:
         else:
             food = self._harvest(a)
             step = a["override"] or {}
-            if food and step.get("do") == "work_at" and step.get("for") is not None and step["source"] == r["id"]:
+            if self._hired_source(a, a["override"]) is r:
+                self._hired_unit(a, r, food)  # Engine 158 (F-B): a unit of promised work
+            elif food and step.get("do") == "work_at" and step.get("for") is not None and step["source"] == r["id"]:
                 self._worked_for(a, r, food, step)  # Engine 157 (P1-1): a unit worked for someone else
             elif food:
                 a["inv"]["food"] += food
@@ -302,6 +321,41 @@ class Work:
         self._note(a["id"], f"worked {where} for {b['name']}: {food} food")
         if not b["asleep"] and self._near(a, b):
             self._worked_for_told(a, b, pid)
+        self._work_counted(a, r, pid, b["id"])  # Engine 158 (F-B): toward a promise of this work its body owes
+
+    # ------------------------------------------------------------------ Engine 158 (F-B): promised work
+    def _hired_source(self, a: dict, step: dict | None) -> dict | None:
+        """The source of the work `a` is out to do this tick (`hired`, Contracts._hire_of), or None: at that source's
+        place, on the rule's walk there for it (an open clause's `go`) or at work there with no step of its own, and
+        never a body a player holds but on that walk (a held body's own work is its player's: work_at `for`)."""
+        h = a.get("hired")
+        if h is None or self._hire_of(a) is None:
+            return None
+        r = self.source(h["source"])
+        if r is None or a["place"] != self._work()["sources"][r["kind"]]["place"]:
+            return None
+        if step is not None and step.get("do") == "go" and "contract" in h and step.get("vow") == [h["contract"], h["clause"]]:
+            return r
+        return r if step is None and a["activity"] == "work" and not self._possessed(a) else None
+
+    def _hired_unit(self, a: dict, r: dict, food: int):
+        """A unit of the work `a` is out to do is done at source `r`: its food lands in the worker's hands, as all
+        work's does (carrying is real), as a `produce` that names the source and the clause (`contract`, `clause`),
+        citing the decision to keep it (its `weighed` or `resolved`) and the walk there, or the `mend_due` of making it
+        good; no rule sells it (_farmer_sells is skipped: it is owed on, Contracts._follow_on); the worker notes it, and
+        it counts (Contracts._work_did). A unit may make no food (the year's yield that day), and still counts."""
+        h, (rec, i, c, bid) = a["hired"], self._hire_of(a)
+        if bid is None:
+            ov = a["override"] or {}
+            cid, parents = rec["id"], [c["weighed"]] + ([ov["event"]] if ov.get("vow") == [rec["id"], i] else [])
+        else:
+            cid, i, parents = self.events[bid].data["contract"], self.events[bid].data["clause"], [h["event"]]
+        a["inv"]["food"] += food
+        pid = self._emit("produce", "rule", a["id"], {"food": food, "source": r["id"], "contract": cid, "clause": i},
+                         parents)
+        b = self.state["agents"][h["for"]]
+        self._note(a["id"], f"worked {SOURCE_WORDS[r['kind']]['name']} for {b['name']}: {food} food")
+        self._work_did(a, pid)
 
     def _worked_for_told(self, a: dict, b: dict, pid: int):
         """Engine 157 (P1-1): `b` learns that `a` worked for it (the `produce` `pid`): there as it was made, or (lane
