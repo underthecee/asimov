@@ -28,7 +28,7 @@ typed words), and a promise made.
 import json
 
 from . import claims as claim_rules
-from .contracts import PLAN_WAIT, T1_FOOD, due_words, plan_words, plan_x
+from .contracts import PLAN_WAIT, T1_FOOD, due_words, plan_words, plan_x, work_act
 from .sim_base import TALK_MOVES, TICKS_PER_DAY, offer_empty, offer_side
 from .sim_talk import DEAL_MOVE
 
@@ -119,6 +119,10 @@ class OwnActs:
         elif k == "missed":
             if d.get("due") is not None:
                 self.due[(d["contract"], d["clause"])] = d["due"]
+            if d.get("pay_due") is not None:  # Engine 158 (F-B): the coin dated after a work clause moves with it
+                j = next((j for j, c in enumerate(evs[d["contract"]].data["clauses"]) if c.get("after") == d["clause"]), None)
+                if j is not None:
+                    self.due[(d["contract"], j)] = d["pay_due"]
         elif k == "receipt":
             act, why = d.get("action"), d.get("why")
             if act == "ask_kin" and why == "kin gave food":
@@ -196,6 +200,11 @@ class OwnActs:
                           else f"{who} asked to buy food from me, and I said no", True)
         elif k in ("kept", "breach", "mended"):
             c = evs[d["contract"]].data["clauses"][d["clause"]]
+            if c.get("kind") == "work":  # Engine 158 (F-B): a promise of work hands nothing over (contracts.work_act)
+                if k != "kept":
+                    self._count(e.actor, d["to"], k)
+                due = due_words(self.due.get((d["contract"], d["clause"]), c["due"]), TICKS_PER_DAY)
+                return self._add(e.actor, e, work_act(k, c, name(d["to"]), due))
             come, w = c["kind"] == "come", name(d["to"])
             paid = self.paid.get((d["contract"], d["clause"]))  # part B: what gives paid toward it
             rest = {g: v - paid.get(g, 0) for g, v in c["what"].items() if v - paid.get(g, 0) > 0} if paid else None

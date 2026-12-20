@@ -682,13 +682,17 @@ def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str,
     return prompt, {name: tokens(text) for name, text in sections.items()}
 
 
-def shown(e: dict) -> dict:
+def shown(e: dict, log=None) -> dict:
     """A villager's own line as an inhabitant's client gets it: in the shape of a line said aloud (`voiced`: to, says,
-    and turn "heard" for an answer), which a client already draws. The log keeps `spoke`."""
+    and turn "heard" for an answer), which a client already draws. The log keeps `spoke`. Engine 158 (P2): given the
+    `log`, an answer is turn "heard" only where the line it answers (`re`) was its listener's (`to`): a reply turn
+    may say its line to anyone here, and one said to the player about another's line answers the player nothing."""
     if e["kind"] != "spoke":
         return e
     d = e["data"]
-    return {**e, "kind": "voiced", "data": {"to": d["to"], "says": d["text"], **({"turn": "heard"} if d.get("depth") else {})}}
+    heard = d.get("depth") and (log is None or (type(d.get("re")) is int and 0 <= d["re"] < len(log)
+                                                and log[d["re"]].actor == d["to"]))
+    return {**e, "kind": "voiced", "data": {"to": d["to"], "says": d["text"], **({"turn": "heard"} if heard else {})}}
 
 
 # ---------------------------------------------------------------------- the layer
@@ -859,7 +863,7 @@ class Living:
             by, to = (me, other) if side == COME_MINE else (other, me)
             return sorted({r["id"] for r, i in self._owed(by, to) if r["clauses"][i]["kind"] == "come"})
         by, to = (me, other) if side == MINE else (other, me)
-        return sorted({r["id"] for r, i in self._owed(by, to) if r["clauses"][i]["kind"] != "come"}) \
+        return sorted({r["id"] for r, i in self._owed(by, to) if r["clauses"][i]["kind"] not in ("come", "work")}) \
             + [b for b in self._unmended(by, to) if self.events[b].data.get("owed")]
 
     def _aim_sides(self, a: dict, people: dict) -> dict:
@@ -906,8 +910,14 @@ class Living:
         by, to = (me, other) if side == MINE else (other, me)
         for e in reversed(self.events[since + 1:]):
             if e.actor == by and (e.kind == "kept" and e.data.get("to") == to
+                                  and self.events[e.data["contract"]].data["clauses"][e.data["clause"]].get("kind") != "work"
                                   or e.kind == "mended" and self.events[e.data["breach"]].data.get("to") == to):
                 return e.id
+            if e.kind == "breach" and type(e.data.get("pay_void")) is int:  # Engine 158 (F-B): broken work voided pay_after
+                cl = self.events[e.data["contract"]].data["clauses"]
+                pv = e.data["pay_void"]
+                if 0 <= pv < len(cl) and (cl[pv]["by"], cl[pv]["to"]) == (by, to):
+                    return e.id
         return None
 
     def _aims_scan(self):

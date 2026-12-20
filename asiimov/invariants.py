@@ -144,13 +144,15 @@ class Bodies:
     between the player's body and someone in the open to reach (B1.3) without asking the engine. It follows
     who is possessed, each walker's route (an `activity` with its `from`, a `halt`), the tile a player
     walked its body to (`moved`), and the time inside the tick of the last player act (`f`), which is the
-    time the engine judges reach at."""
+    time the engine judges reach at. Engine 158 (P1): and until when a `halt` stands a walker still (`halted`, the
+    halt's `depart`), as long as no later walk, arrival or move replaces that halt (Movement._halted)."""
 
     def __init__(self, sim: Sim):
         self.map = sim.map
         self.held = sim.state.get("player", {}).get("agent")
         self.routes = {a["id"]: {k: a["route"][k] for k in ("from", "to", "depart")}
                        for a in sim.state["agents"] if a["route"]}
+        self.halted = {a["id"]: a["route"]["depart"] for a in sim.state["agents"] if sim._halted(a)}
         self.at = {a["id"]: list(a["at"]) for a in sim.state["agents"] if "at" in a}
         self.tick, self.f = sim.state["tick"], sim._f if sim._window == sim.state["tick"] else 0
         # make-work-real: a villager at work on a source stands at a spot beside it (Sim._source_spot), which the
@@ -196,14 +198,20 @@ class Bodies:
                 self.at.pop(a, None)  # it sets off from the tile the player had put it on
             if d.get("arrive", e.tick) == e.tick:
                 self.routes.pop(a, None)
+                self.halted.pop(a, None)
             elif "from" in d:
                 self.routes[a] = {"from": d["from"], "to": d["place"], "depart": e.tick}
+                self.halted.pop(a, None)  # a walk set off again (Movement._walk_on) or anew: no halt holds it
+            # else the walk it is on goes on as it was (Movement._set_activity, same place), halt and all
         elif e.kind == "halt":
             self.routes[a] = {"from": d["pos"], "to": d["place"], "depart": d["depart"]}
+            self.halted[a] = d["depart"]
         elif e.kind in ("arrive", "wake"):
             self.routes.pop(a, None)
+            self.halted.pop(a, None)
         elif e.kind == "moved":
             self.routes.pop(a, None)
+            self.halted.pop(a, None)
             self.at[a] = list(d["pos"])
         elif e.kind == "took_up":
             self.src[a] = d["source"]
@@ -238,6 +246,11 @@ class Bodies:
         return self.held == a and where.get(a) is not None and b in self.routes \
             and place_at(self.map, self.tile(b, where)) == where[a]
 
+    def waits_inside(self, a: int, b: int, where: dict) -> bool:
+        """Engine 158 (P1, Movement._waits_inside): walker `b` stands halted, its halt not yet over, on a tile of the
+        place the player's body `a` stands in: while it waits there, the two are together."""
+        return self.inside(a, b, where) and self.halted.get(b, -1) >= self.tick
+
 
 def presence_violations(events: list[Event], start: int, where: dict, bodies: Bodies | None = None,
                         things: "Things | None" = None) -> list[str]:
@@ -248,7 +261,10 @@ def presence_violations(events: list[Event], start: int, where: dict, bodies: Bo
     reach-1: with `bodies` (the positions, also from the log alone), an act between the player's body and
     someone else may also happen with one of them in the open, when their tiles are within reach at the
     act's time, or within sight for a hail; and a `halt` stops a walker on the tile its route puts it on.
-    hold-2: a line also reaches a walker still seen inside the place the player's body stands in."""
+    hold-2: a line also reaches a walker still seen inside the place the player's body stands in. Engine 158 (P1):
+    and any act does, while that walker stands halted there (Bodies.waits_inside, behind sim_movement.HEAR_INSIDE).
+    Engine 158 (F-C): a hearth the player's body lights by hand (light_hearth) is its family's, lit at its home."""
+    from . import sim_movement as _SM  # Engine 158's seam HEAR_INSIDE, read where no_engine_158 patches it
     out = []
     for e in events[start:]:
         d, a = e.data, e.actor
@@ -270,13 +286,19 @@ def presence_violations(events: list[Event], start: int, where: dict, bodies: Bo
             tiles = SEE if d["action"] == "hail" else REACH
             if d["action"] == "buy_food" and where.get(a) != "market":
                 out.append(f"event {e.id}: bought away from the market")
+        elif e.kind == "spent" and d.get("on") == "hearth" and "store" not in d and e.parents and events[0].kind == \
+                "genesis":  # Engine 158 (F-C): a hearth lit by hand (light_hearth, citing the act) is lit at home
+            fams, f = events[0].data["population"]["families"], d.get("household")
+            if not (type(f) is int and 0 <= f < len(fams) and where.get(a) == fams[f]["home"]):
+                out.append(f"event {e.id}: a hearth lit by {a} at {where.get(a)!r}, away from its home")
         if other is None:
             continue
         if where.get(a) is not None and where.get(other) is not None:
             ok = where[a] == where[other]
         else:
             ok = bodies is not None and (bodies.within(a, other, where, tiles) or (
-                e.kind == "receipt" and d["action"] == "say" and bodies.inside(a, other, where)))
+                e.kind == "receipt" and d["action"] == "say" and bodies.inside(a, other, where)) or (
+                _SM.HEAR_INSIDE and (bodies.waits_inside(a, other, where) or bodies.waits_inside(other, a, where))))
         if not ok:
             out.append(f"event {e.id}: {e.kind} between {a} at {where.get(a)!r} and {other} at {where.get(other)!r}")
     return out
@@ -1211,7 +1233,16 @@ def contract_violations(sim: Sim) -> list[str]:
     it: a `deal` or a `kept` for done, a `breach` for broken. G2: a `come` clause, only with `vows` and alone in its
     record, hands nothing over; every other clause hands something. An open clause's due time is a slot (a come's:
     any tick) not yet past, unless it is `owed` (no due time left). A `deliver` errand is the errand of an open clause its body owes its
-    target."""
+    target. Engine 158 (F-B), under the key `work`: a `work` clause hands nothing over and holds its terms as made (a
+    plot's source and its place, 1 to WORK_UNITS_MAX units, for one of the hirer's household other than the worker) and
+    its units worked so far (`done`: at most its units, each the worker's `produce` at that source naming the clause,
+    or (the player's own work_at) for that one, since the contract and by its due time, and none in two clauses or
+    mends); a pay clause dated `after` a work clause is coin the hirer owes the worker, a slot after the work while
+    both are open, and void only by that work clause's breach; a promise that `follows` a work clause owes, to the
+    hirer (under "for", to whom the work was for), the food its units made, by a slot at least `window` off; a mend of
+    broken work holds what its breach left and its own units; and a body out to do work (`hired`) is out on a live
+    clause or mend of its own."""
+    from .contracts import WORK_ROUTES, next_slot
     st, n, out = sim.state, len(sim.state["agents"]), []
     cfg = st.get("stakes", {}).get("contracts")
     recs = st.get("contracts", {}).get("open", [])
@@ -1221,6 +1252,8 @@ def contract_violations(sim: Sim) -> list[str]:
     ends = {"done": ("deal", "kept", "plea"), "broken": ("breach",),  # contract-3: a lend's food moved in its plea
             "void": ("breach",)}  # plans-2a: the player's half of a meeting the villager broke, and only that
     later = sim._later_counts()  # Engine 157 (P1-2, LATER_GOODS): what a promised part may count, the world's goods too
+    route = WORK_ROUTES.get(cfg.get("work")) if type(cfg.get("work")) in (int, str) else None  # Engine 158 (F-B)
+    seen: dict = {}  # Engine 158: each produce counted toward work, and where
     for r in recs:
         ev = sim.events[r["id"]] if type(r["id"]) is int and 0 <= r["id"] < len(sim.events) else None
         ok = (ev is not None and ev.kind == "contract" and ev.data["parties"] == r["parties"] and ev.tick == r["made"]
@@ -1229,17 +1262,23 @@ def contract_violations(sim: Sim) -> list[str]:
               and any(c["state"] == "open" for c in r["clauses"]))
         for i, c in enumerate(r["clauses"] if ok else []):
             come = c["kind"] == "come"  # G2: a promise to come hands nothing over and falls due at a bedtime
+            work = c["kind"] == "work"  # Engine 158 (F-B): neither does a promise of work
             if "tw" in c:  # two-way: the player's own word, by its own rule
                 ok = ok and _tw_ok(sim, r, i, ev) and c["state"] in ("open", "done", "broken")
             else:
                 ok = ok and c["kind"] in KINDS and {c["by"], c["to"]} == set(r["parties"]) \
                     and offer_side_ok(c["what"], later[len(COUNTS):]) \
-                    and offer_empty(c["what"]) == come and (not come or (cfg.get("vows") == 1 and (
+                    and offer_empty(c["what"]) == (come or work) and (not come or (cfg.get("vows") == 1 and (
                         len(r["clauses"]) == 1 or _mine_ok(r["clauses"], cfg))))
                 ok = ok and ("mine" not in c or (c is r["clauses"][-1] and _mine_ok(r["clauses"], cfg))) \
                     and (c["state"] != "void" or (c.get("mine") == 1 and r["clauses"][0]["state"] == "broken"
-                                                  and c["event"] == r["clauses"][0]["event"]))
-            if "tw" not in c and ("at" in c or "place" in c or "time" in c):  # plans-1: a come's slots, only with `plans`: a time, a place
+                                                  and c["event"] == r["clauses"][0]["event"])
+                         or ("after" in c and _after_ok(r, c, route, next_slot)
+                             and r["clauses"][c["after"]]["state"] == "broken"
+                             and c["event"] == r["clauses"][c["after"]]["event"]))
+                ok = ok and (not work or _work_ok(sim, r, i, ev, route, seen)) \
+                    and ("after" not in c or _after_ok(r, c, route, next_slot))
+            if "tw" not in c and not work and ("at" in c or "place" in c or "time" in c):  # plans-1: a come's slots, only with `plans`: a time, a place
                 # of the map, and (plan-hours) the time of day the words named, whose window holds the time
                 # (plans-2b: and a promise to bring's, only with `plans_bring`)
                 ok = ok and (come or cfg.get("plans_bring") == 1) and cfg.get("plans") == 1 and type(c.get("at")) is int \
@@ -1253,14 +1292,125 @@ def contract_violations(sim: Sim) -> list[str]:
             else:
                 ok = ok and c["state"] in ends and type(c["event"]) is int and 0 <= c["event"] < len(sim.events) \
                     and sim.events[c["event"]].kind in ends[c["state"]]
+        if ok and "follows" in ev.data:  # Engine 158 (F-B): the food a work clause's units made, promised on
+            ok = _follows_ok(sim, r, ev, route, cfg)
         if not ok:
             out.append(f"contract {r}")
+    for m in st.get("contracts", {}).get("mending", []):  # Engine 158: a mend of broken work, and its units
+        if "work" in m and not _work_mend_ok(sim, m, route, seen):
+            out.append(f"mending {m}")
+    for a in st["agents"]:  # Engine 158: a body out to do work is out on a live promise of its own
+        if "hired" in a and not _hired_ok(sim, a, recs):
+            out.append(f"agent {a['id']} hired {a['hired']}")
     for aid, ov in errands:
         r = next((r for r in recs if r["id"] == ov["contract"]), None)
         c = r["clauses"][ov["clause"]] if r is not None and 0 <= ov["clause"] < len(r["clauses"]) else None
         if c is None or c["state"] != "open" or c["by"] != aid or c["to"] != ov["target"]:
             out.append(f"agent {aid} deliver errand {ov} with no open clause")
     return out
+
+
+def _work_ok(sim: Sim, r: dict, i: int, ev: Event, route, seen: dict) -> bool:
+    """Engine 158 (F-B): work clause `i` of record `r` (made by contract `ev`), as contract_violations reads it."""
+    from .contracts import WORK_UNITS_MAX
+    c, made, agents, events = r["clauses"][i], ev.data["clauses"], sim.state["agents"], sim.events
+    m = made[i] if i < len(made) else {}
+    src = sim.source(c.get("source"))
+    rows = (sim._work() or {}).get("sources", {})
+    row = rows.get(src["kind"]) if src is not None else None
+    units, done, fr = c.get("units"), c.get("done"), c.get("for")
+    if route is None or row is None or "good" in row or c.get("place") != row["place"] \
+            or any(c.get(k) != m.get(k) for k in ("by", "to", "kind", "for", "source", "place", "units")) \
+            or m.get("done") != [] or c["by"] != ev.data.get("with") or c["to"] != ev.actor \
+            or not (type(units) is int and 1 <= units <= WORK_UNITS_MAX and type(done) is list and len(done) <= units
+                    and (c["state"] != "done" or len(done) == units)
+                    and type(fr) is int and 0 <= fr < len(agents) and fr != c["by"]
+                    and fr in sim.state["families"][agents[c["to"]]["family"]]["members"]):
+        return False
+    return _units_ok(events, done, c["by"], c["source"], (r["id"], i), fr, r["made"], c["due"], seen)
+
+
+def _units_ok(events, done, by, sid, key, fr, since, until, seen) -> bool:
+    """Engine 158: units counted toward work `key`: each `by`'s produce at source `sid` naming `key` (or, the player's
+    work_at, for `fr`), from tick `since` to `until`, and in no other clause or mend."""
+    for p in done:
+        e = events[p] if type(p) is int and 0 <= p < len(events) else None
+        if e is None or e.kind != "produce" or e.actor != by or e.data.get("source") != sid or p in seen \
+                or not since <= e.tick <= until \
+                or ((e.data.get("contract"), e.data.get("clause")) != key and e.data.get("for") != fr):
+            return False
+        seen[p] = key
+    return True
+
+
+def _after_ok(r: dict, c: dict, route, next_slot) -> bool:
+    """Engine 158 (PC-5): a pay clause dated after work clause `after`: coin the hirer owes the worker, due a slot
+    after the work while both are open."""
+    j = c["after"]
+    w = r["clauses"][j] if type(j) is int and 0 <= j < len(r["clauses"]) else None
+    return route is not None and w is not None and w["kind"] == "work" and c["kind"] == "hand" \
+        and (c["by"], c["to"]) == (w["to"], w["by"]) and set(c["what"]) <= {"coin"} \
+        and ("open" not in (c["state"], w["state"]) or c["state"] != w["state"] or c["due"] == next_slot(w["due"], TICKS_PER_DAY)) \
+        and (w["state"] != "broken" or (c["state"] == "void" and c["event"] == w["event"]))
+
+
+def _follows_ok(sim: Sim, r: dict, ev: Event, route, cfg: dict) -> bool:
+    """Engine 158 (F-B, F1.1a, F1.1d; PC-4b): a promise that follows a work clause, kept (`kept`) or made good
+    (`mended`, its last parent): one `hand` the worker owes of the food its units made, to the hirer or under "for"
+    to whom it was for, dated by a slot at least `window` off."""
+    events, d = sim.events, ev.data
+    cid, i = d["follows"] if isinstance(d["follows"], list) and len(d["follows"]) == 2 else (None, None)
+    con = events[cid] if type(cid) is int and 0 <= cid < ev.id else None
+    wc = con.data["clauses"][i] if con is not None and con.kind == "contract" and type(i) is int \
+        and 0 <= i < len(con.data["clauses"]) else None
+    end = events[ev.parents[-1]] if ev.parents and type(ev.parents[-1]) is int and 0 <= ev.parents[-1] < ev.id else None
+    if route is None or wc is None or wc["kind"] != "work" or end is None or end.kind not in ("kept", "mended") \
+            or (end.data.get("contract"), end.data.get("clause")) != (cid, i) or len(d["clauses"]) != 1:
+        return False
+    done = end.data.get("produce", []) if end.kind == "kept" else \
+        events[end.data["breach"]].data.get("done", []) + end.data.get("produce", [])
+    food = sum(events[p].data.get("food", 0) for p in done if type(p) is int and 0 <= p < ev.id)
+    c, to = d["clauses"][0], wc["for"] if route == "for" else wc["to"]
+    window = {**CONTRACT_DEFAULTS, **cfg}["window"]
+    return food >= 1 and len(r["clauses"]) == 1 and c["kind"] == "hand" and (c["by"], c["to"]) == (wc["by"], to) \
+        and c["what"] == {"food": food} and c["due"] % TICKS_PER_DAY in SLOTS and c["due"] >= ev.tick + window \
+        and d["parties"] == [to, wc["by"]] and ev.actor == to and d.get("with") == wc["by"] \
+        and (r["clauses"][0]["by"], r["clauses"][0]["to"]) == (c["by"], c["to"])
+
+
+def _work_mend_ok(sim: Sim, m: dict, route, seen: dict) -> bool:
+    """Engine 158: a mend of broken work holds what its breach left and the units worked toward it since."""
+    events = sim.events
+    b = events[m["breach"]] if type(m.get("breach")) is int and 0 <= m["breach"] < len(events) else None
+    con = events[b.data["contract"]] if b is not None and b.kind == "breach" else None
+    wc = con.data["clauses"][b.data["clause"]] if con is not None else None
+    if route is None or wc is None or wc["kind"] != "work" or m["work"] != b.data.get("units") \
+            or not (type(m["work"]) is int and 1 <= m["work"]) or type(m.get("done")) is not list \
+            or len(m["done"]) >= m["work"] or b.data.get("mend") != 1:
+        return False
+    return _units_ok(events, m["done"], b.actor, wc["source"], (con.id, b.data["clause"]), None, b.tick,
+                     sim.state["tick"], seen)
+
+
+def _hired_ok(sim: Sim, a: dict, recs: list) -> bool:
+    """Engine 158: what a body out to do work (`hired`) is out on: an open work clause of its own, at its source for
+    whom it is for; or a mend of its own broken work, which a `mend_due` of its set out on."""
+    h, events = a["hired"], sim.events
+    if not isinstance(h, dict):
+        return False
+    if "breach" in h:
+        m = next((m for m in sim.state.get("contracts", {}).get("mending", []) if m.get("breach") == h["breach"]), None)
+        b = events[h["breach"]] if m is not None and "work" in m else None
+        wc = events[b.data["contract"]].data["clauses"][b.data["clause"]] if b is not None else None
+        e = events[h["event"]] if type(h.get("event")) is int and 0 <= h["event"] < len(events) else None
+        return wc is not None and b.actor == a["id"] and set(h) == {"breach", "source", "for", "event"} \
+            and (h["source"], h["for"]) == (wc["source"], wc["for"]) and e is not None and e.kind == "mend_due" \
+            and e.actor == a["id"] and e.data.get("breach") == b.id
+    r = next((r for r in recs if r["id"] == h.get("contract")), None)
+    c = r["clauses"][h["clause"]] if r is not None and type(h.get("clause")) is int \
+        and 0 <= h["clause"] < len(r["clauses"]) else None
+    return c is not None and c["kind"] == "work" and c["state"] == "open" and c["by"] == a["id"] \
+        and set(h) == {"contract", "clause", "source", "for"} and (h["source"], h["for"]) == (c["source"], c["for"])
 
 
 def _tw_ok(sim: Sim, r: dict, i: int, ev: Event) -> bool:
@@ -3282,8 +3432,9 @@ def _e155_settle_what(events: list[Event], upto: int, by: int, to: int) -> dict 
     due = sorted((x["due"], k[0], k[1]) for k, x in debts.open.items() if x["by"] == by and x["to"] == to)
     if due:
         x = debts.open[due[0][1:]]
-    else:
-        bids = [b for b, y in debts.broken.items() if y["by"] == by and y["to"] == to and not y["mine"]]
+    else:  # (Engine 158: nor broken work, which is made good by working it)
+        bids = [b for b, y in debts.broken.items() if y["by"] == by and y["to"] == to and not y["mine"]
+                and not y.get("work")]
         x = debts.broken[max(bids)] if bids else None
     return None if x is None else ({k: n for k, n in x["left"].items() if n} or None)
 
@@ -3300,12 +3451,18 @@ def _e155_dup_clause(events: list[Event], upto: int, o_id: int, w_id: int, claus
                     live[(e.id, i)] = dict(c)
         elif e.kind == "missed" and (d.get("contract"), d.get("clause")) in live and d.get("due") is not None:
             live[(d["contract"], d["clause"])]["due"] = d["due"]
+            if type(d.get("pay_due")) is int:  # Engine 158 (F-B): the coin dated after a work clause moves with it
+                for (cid, _), c in live.items():
+                    if cid == d["contract"] and c.get("after") == d["clause"]:
+                        c["due"] = d["pay_due"]
         elif e.kind == "kept":
             live.pop((d.get("contract"), d.get("clause")), None)
         elif e.kind == "breach":
             live.pop((d.get("contract"), d.get("clause")), None)
             if type(d.get("voids")) is int:
                 live.pop((d.get("contract"), d["voids"]), None)
+            if type(d.get("pay_void")) is int:  # Engine 158 (F-B): and void the coin promised after broken work
+                live.pop((d.get("contract"), d["pay_void"]), None)
     return any(all(c.get(k) == new.get(k) for k in keys) for c in live.values() for new in clauses)
 
 
@@ -3699,25 +3856,34 @@ class Debts:
     `toward`, `paid`). An open clause on the player's own word (two-way's `tw`) is followed too, though no give pays
     it while open: `settle` alone hands it over, whereas once broken it is paid as any broken debt of goods; and a
     broken promise to come (`come`, owing nothing; the player's half of a meeting `mine`), which settle may make good
-    (player symmetry: Debts.settle mirrors settle's pick)."""
+    (player symmetry: Debts.settle mirrors settle's pick). Engine 158 (F-B): a promise of work (`work`, owing nothing)
+    is followed as an open clause, and the coin promised after it (PC-5, the pay clause's `after`) moves with its
+    `missed` (`pay_due`) and is void with its breach (`pay_void`): no give pays toward it then."""
 
     def __init__(self):
         self.n, self.open, self.broken, self.paid, self.come = 0, {}, {}, {}, {}
+        self.after = {}  # Engine 158 (F-B): (contract, work clause) -> the pay clause dated after it
 
     def see(self, e: Event):
         d, self.n = e.data, e.id + 1
         if e.kind == "contract":
             for i, c in enumerate(d["clauses"]):
+                if type(c.get("after")) is int:
+                    self.after[(e.id, c["after"])] = i
                 if c["state"] == "open" and c["kind"] == "come":  # (only its breach is followed)
                     self.come[(e.id, i)] = {"by": c["by"], "to": c["to"], "due": c["due"], "at": "at" in c,
                                             "tw": "tw" in c, "mine": bool(c.get("mine")), "left": {}}
                 elif c["state"] == "open":
                     self.open[(e.id, i)] = {"by": c["by"], "to": c["to"], "due": c["due"], "at": "at" in c,
                                             "tw": "tw" in c, "mine": False,
-                                            "left": {k: v for k, v in c["what"].items() if v}}
+                                            "left": {k: v for k, v in c["what"].items() if v},
+                                            **({"work": True} if c["kind"] == "work" else {})}
         elif e.kind == "missed" and d.get("due") is not None and (d["contract"], d["clause"]) in self.open:  # (a
             # delivery that kept missing leaves the clause owed with no due time: the state keeps the last one)
             self.open[(d["contract"], d["clause"])]["due"] = d["due"]
+            pay = (d["contract"], self.after.get((d["contract"], d["clause"])))
+            if type(d.get("pay_due")) is int and pay in self.open:  # Engine 158: the coin dated after the work
+                self.open[pay]["due"] = d["pay_due"]
         elif e.kind == "kept":
             self.open.pop((d["contract"], d["clause"]), None)
             self.come.pop((d["contract"], d["clause"]), None)
@@ -3725,6 +3891,8 @@ class Debts:
             key = (d["contract"], d["clause"])
             if type(d.get("voids")) is int:
                 self.come.pop((d["contract"], d["voids"]), None)
+            if type(d.get("pay_void")) is int:  # Engine 158 (F-B): broken work leaves the coin promised after it void
+                self.open.pop((d["contract"], d["pay_void"]), None)
             x = self.open.pop(key, None) or self.come.pop(key, None)
             if x is not None:
                 self.broken[e.id] = {**x, "key": key}
@@ -3760,8 +3928,9 @@ class Debts:
         due = sorted((x["due"], k[0], k[1]) for k, x in self.open.items() if x["by"] == by and x["to"] == to)
         if due:
             x = self.open[due[0][1:]]
-        else:
-            bids = [b for b, y in self.broken.items() if y["by"] == by and y["to"] == to and not y["mine"]]
+        else:  # (Engine 158: nor broken work, which is made good by working it)
+            bids = [b for b, y in self.broken.items() if y["by"] == by and y["to"] == to and not y["mine"]
+                    and not y.get("work")]
             x = self.broken[max(bids)] if bids else None
         return None if x is None else {k: x["left"][k] for k in PAID_GOOD.values() if x["left"].get(k, 0)}
 
@@ -4632,7 +4801,7 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None, inv_be
             out.append(f"event {e.id}: reservation without plan_steps")
         if on and e.kind == "contract":  # aim_on: each open clause of goods is a debt, by -> to
             for i, cl in enumerate(d.get("clauses") or ()):
-                if cl.get("kind") != "come" and cl.get("state", "open") == "open":
+                if cl.get("kind") not in ("come", "work") and cl.get("state", "open") == "open":
                     debts.setdefault((cl["by"], cl["to"]), set()).add((e.id, i))
                 elif comes_on and cl.get("kind") == "come" and cl.get("state", "open") == "open":  # aim_comes
                     comes.setdefault((cl["by"], cl["to"]), set()).add((e.id, i))
@@ -4657,10 +4826,16 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None, inv_be
                             if x.get("mine") and x.get("kind") == "come" and (d["contract"], j) in comes.get((x["by"], x["to"]), ()):
                                 comes[(x["by"], x["to"])].discard((d["contract"], j))
                                 come_closer[(x["by"], x["to"])] = e.id
-                    if e.kind == "kept":
+                    if e.kind == "kept" and cl.get("kind") != "work":
                         closer[(cl["by"], cl["to"])] = e.id
-                    elif d.get("owed"):  # a word of goods broken stands as a debt until made good
+                    elif e.kind == "breach" and d.get("owed"):  # a word of goods broken stands as a debt until made good
                         debts.setdefault((e.actor, d.get("to")), set()).add(e.id)
+                    pv = d.get("pay_void")
+                    if e.kind == "breach" and type(pv) is int and 0 <= pv < len(cls_w):
+                        x = cls_w[pv]
+                        if (d["contract"], pv) in debts.get((x["by"], x["to"]), ()):
+                            debts[(x["by"], x["to"])].discard((d["contract"], pv))
+                            closer[(x["by"], x["to"])] = e.id
         if e.kind == "resolved":  # Phase 4 step 1: a promise put to it is decided, and wakes it no more
             c["decided"].update(x for x in e.parents if type(x) is int and 0 <= x < e.id and events[x].kind == "deciding")
         elif e.kind in ("kept", "breach"):
@@ -4859,7 +5034,7 @@ class MealLedger:
         elif k in ("spoil", "blight"):
             self.stock -= d["market_food_lost"]
         elif k == "store_in":  # Engine 157 K1: the granary buys what would rot off the stall, with the chest's coin
-            self.stock -= d["food"]
+            self.stock -= d.get("food", 0)  # (Engine 158 F-C: a shelf buy of wood or remedies takes no food)
         elif k == "commission":  # K3: each payee's share of a meal sold
             for i, share in d["to"]:
                 self.coin[i] += share
@@ -6331,9 +6506,13 @@ def log_violations(events: list[Event], start: int = 0) -> list[str]:
 
 
 def goods_totals(sim: Sim) -> dict:
-    """economy-1: by good, the units the village holds (asiimov/goods.py: every row, whether or not the world has it)."""
+    """economy-1: by good, the units the village holds (asiimov/goods.py: every row, whether or not the world has it).
+    Engine 158 (F-C): with the village shelf's (state["store"], beside the granary's food), so a shelf buy is a move
+    and a draw from it is the `spent` that burns or doses it."""
     stall = sim.state.get("goods_stall", {})  # step 3a: and what the goods stall holds
-    return {g: sum(a["inv"].get(g, 0) for a in sim.state["agents"]) + stall.get(g, {}).get("stock", 0) for g in GOODS}
+    store = sim.state.get("store", {})
+    return {g: sum(a["inv"].get(g, 0) for a in sim.state["agents"]) + stall.get(g, {}).get("stock", 0)
+            + store.get(g, 0) for g in GOODS}
 
 
 def goods_violations(sim: Sim) -> list[str]:
@@ -6497,7 +6676,8 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
     ladder asks for the stock the stall then holds, never more than the price in force less one, never under one.
     So the stall never pays for a unit more than it then asks for it (Steering 2026-12-10 02:35Z). `prices` and
     `stocks`: those in force and held from `start` on (the Checker's, a tick's; a test's after it set a stall by
-    hand); without them both are followed from the log's first event."""
+    hand); without them both are followed from the log's first event. Engine 158 (F-C): a shelf buy (`store_in` of
+    a good) takes from 1 unit to what the stall holds, at the price in force; a `spent` on "hearth" is one wood."""
     pop = events[0].data["population"]
     cfg, roles = pop.get("stakes", {}).get("goods"), [a["role"] for a in pop["agents"]]
     stall = bool(cfg) and "stall" in cfg
@@ -6520,6 +6700,13 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
     out = []
     for e in events[start if given else 0:]:
         d, bad = e.data, []
+        if e.kind == "store_in" and stall:  # Engine 158 (F-C): the chest's shelf buy takes its units off the stall
+            for g in items:
+                if g in d:
+                    n = d[g] if type(d[g]) is int else 0
+                    if not 1 <= n <= stock[g] or d.get("coin") != n * price[g]:
+                        bad.append(f"event {e.id}: shelf buy {d} (stall {stock[g]}, price {price[g]})")
+                    stock[g] -= n
         if e.kind == "good_price":
             row = items.get(d["good"]) if stall else None
             if row is None or d["was"] != price[d["good"]] or d["price"] == d["was"] \
@@ -6559,6 +6746,9 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
                     bad.append(f"event {e.id}: made {d} by a {roles[e.actor]}")
                 if taken.pop(e.actor, {}) != wear.get(g, {}).get("takes", {}):  # step 3a: made of what it takes
                     bad.append(f"event {e.id}: made {d} without what it is made of")
+            elif e.kind == "spent" and d.get("on") == "hearth":  # Engine 158 (F-C): a winter night's wood, its
+                if g != "wood" or n != 1:  # payer and night held to the rule in keyed_violations (_hearth_violations)
+                    bad.append(f"event {e.id}: spent {d}")
             elif e.kind == "spent" and d.get("on") == "made":  # step 3a: into a unit its maker makes next
                 if n not in made_of.get(roles[e.actor], {}).get(g, ()) or g in taken.get(e.actor, {}):
                     bad.append(f"event {e.id}: spent {d} by a {roles[e.actor]}")
@@ -6774,7 +6964,8 @@ def keyed_violations(sim: Sim, new: list[Event], k: dict) -> list[str]:
     each meal sold pays the stake's commission to the traders on duty as the tick opened, the buyer aside, split
     evenly with the remainder to the lowest ids, in one `commission` citing the buy. The chest gift (give_chest, the
     key civic's `gift`): the player's act at the plaza, its count of coin into the chest or of food into the granary,
-    its receipt citing it."""
+    its receipt citing it. Engine 158 (F-C): the hearth stake's events (the shelf's `store_in` and `store_out` of wood
+    and remedies, a `spent` on "hearth", `cold`, the healers' stipend) are _hearth_violations'."""
     st, out = sim.state, []
     stakes = st.get("stakes", {})
     civic, market = stakes.get("civic"), stakes.get("market")
@@ -6794,7 +6985,9 @@ def keyed_violations(sim: Sim, new: list[Event], k: dict) -> list[str]:
             stall -= d["market_food_lost"]
         elif e.kind == "receipt" and d["action"] == "buy_food" and d["ok"]:
             stall -= d.get("food", 0)
-        if e.kind == "store_in":
+        if e.kind in ("store_in", "store_out") and "food" not in d:
+            pass  # Engine 158 (F-C): the village shelf's wood and remedies (_hearth_violations)
+        elif e.kind == "store_in":
             rot, room = stall - k["cap"], target - store
             paid_from = d.get("chest", 0) + d.get("coin", 0)
             if civic is None or tick % TICKS_PER_DAY != TICKS_PER_DAY - 1 or sim._winter(day) or sim._winter(day + 1):
@@ -6833,7 +7026,9 @@ def keyed_violations(sim: Sim, new: list[Event], k: dict) -> list[str]:
             role = st["agents"][e.actor]["role"]
             if market is not None and role == "trader":
                 out.append(f"event {e.id}: a trader's wage under market")
-            if d.get("from") == "chest":
+            if d.get("from") == "chest" and d.get("for") == "healer":
+                pass  # Engine 158 (F-C): a healer's stipend (_hearth_violations)
+            elif d.get("from") == "chest":
                 shorts = [x for x in new if x.kind == "receipt" and x.data["action"] == "watch" and x.parents == [e.id]]
                 want = 1 if d["coin"] < WORK_WAGE else 0
                 if civic is None or not civic["watch"] or role != "guard" or not 0 <= d["coin"] <= WORK_WAGE \
@@ -6889,6 +7084,265 @@ def keyed_violations(sim: Sim, new: list[Event], k: dict) -> list[str]:
             out.append(f"store ledger: the granary holds {st['store']['food']}, the log gives {store} (target {target})")
     elif "store" in st:
         out.append("a granary in a world without civic")
+    return out + _hearth_violations(sim, new, k)
+
+
+def _hearth_violations(sim: Sim, new: list[Event], k: dict) -> list[str]:
+    """Engine 158 (F-C, Wave D blueprint §3.3.5; Economy._hearth, _shelf_buy, _stipend, _do_light_hearth, _hearth_buy;
+    Sickness._shelf_dose), per event and on the state after the tick. `k` is keyed_violations', with what Checker.after
+    adds as the tick opened: the shelf (`goods_store`, by good), the goods stall's stock, prices and price steps
+    (`good_stocks`, `good_prices`, `good_steps`), the chest (`chest`) and every inventory (`inv`), from which _inv_at
+    gives what each holds at an event (the player's acts land first, at the step's start). Winter and the shelf's days
+    are the year stake's as genesis recorded it, worked out here (not read off Economy._winter or _shelf_day). A world
+    without the stake has none of its events or state. With it: a shelf buy only at the day's last tick on a shelf
+    day, as much as the shelf has room for, the stall holds and the chest pays above its float, at the price in force,
+    citing that price's step where the good stands above its posted price, and one of the stall's buys (PC-7b). At the
+    night's `at` on a winter day each family's hearth is lit exactly once that day (light_hearth from 17:00, or the
+    rule) or goes cold. The rule's payer is the member not held with the most wood (ties lowest id); with none holding
+    any, the shelf's wood (its `store_out` by the lowest-id grown member not held, then the `spent` that names nobody,
+    citing it), else `cold` (no wood on the shelf either), citing at most a failed buy of the household's. A held
+    body's wood goes only by its light_hearth (cited by its `spent`, which its receipt cites). A shelf remedy only at
+    06:00, to a sick villager not held and not dosed this sickness whose household (members not held) holds none and
+    can't buy one, its dose citing it. The healers' stipend: at dusk each well healer in id order while the chest holds
+    more than its float, never past it. The harvest's wood: one buy a household and day, on a winter-stock trip, marked
+    in the household's `stocked`, by its lowest-id grown member not held with a winter-stock order today, of the
+    winter's days of burning less the wood its members not held have (as far as its coin and the stall go), worded
+    "bought" (Wave F Trap 1: "bought good" is the player's buy_at_stall). The shelf's ledger, by good, and its caps.
+    (That a hearth lit by hand is lit at home is presence_violations', which follows where each body stands.)"""
+    from .sim_economy import HEARTH_FROM, STIPEND_AT
+    st, out = sim.state, []
+    stakes = st.get("stakes", {})
+    h, civic = stakes.get("hearth"), stakes.get("civic")
+    if h is None:
+        out += [f"event {e.id}: {e.kind} {e.data} in a world without the hearth stake" for e in new
+                if e.kind in ("store_in", "store_out") and "food" not in e.data or e.kind == "cold"
+                or e.kind == "spent" and e.data.get("on") == "hearth" or e.kind == "produce" and e.data.get("for") == "healer"
+                or e.kind == "receipt" and e.data["action"] == "light_hearth" and e.data["ok"]]
+        if "hearth" in st or set(st.get("store", {})) - {"food"}:
+            out.append("a hearth's state or a village shelf in a world without the hearth stake")
+        return out
+    ag, fams, inv0, sk, events = st["agents"], st["families"], k["inv"], st.get("sick", {}), sim.events
+    tick = k["tick"]
+    day, at = tick // TICKS_PER_DAY, tick % TICKS_PER_DAY
+    yields = (stakes.get("year") or {}).get("yields") or []
+
+    def wintry(d):  # Economy._winter, from the year stake as genesis recorded it
+        return bool(yields) and yields[d % len(yields)] == 0
+
+    def shelf_day(d):  # Economy._shelf_day: winter `lead_days` off or less (today counts), or winter tomorrow
+        ahead = next((j for j in range(len(yields)) if wintry(d + j)), None)
+        return ahead is not None and ahead <= h["lead_days"] or wintry(d + 1)
+    winter = wintry(day)
+    burn = winter and at == h["at"]
+    shelf = h["shelf"]
+    gstore, gstock = {g: k["goods_store"].get(g, 0) for g in shelf}, dict(k["good_stocks"])
+    marks = st.get("hearth", {})
+    cures = [g for g, row in stakes["goods"]["items"].items() if row["use"] == "sick"]
+    n0 = new[0].id if new else len(events)
+    by_id = {e.id: e for e in new}
+
+    def ev(i):
+        return by_id.get(i) or (events[i] if type(i) is int and 0 <= i < len(events) else None)
+
+    def family(f):
+        return fams[f] if type(f) is int and 0 <= f < len(fams) else None
+
+    def have(m, g, upto):  # what m holds of g just before event `upto` of the tick
+        return _inv_at(inv0, events, n0, upto, m, g)
+
+    def chest_at(upto):  # the chest just before event `upto` of the tick (Checker.after's chest ledger's terms)
+        c = k["chest"]
+        for x in new:
+            if x.id >= upto:
+                break
+            if x.kind in ("tithe", "chest_gift"):
+                c += x.data.get("coin", 0)
+            elif x.kind in ("alms", "chest_spent", "store_in") or x.kind == "produce" and x.data.get("from") == "chest":
+                c -= x.data.get("coin", 0)
+        return c
+    held = st.get("player", {}).get("agent")  # the body held as the tick opened, from the state after it, back
+    for e in reversed(new):
+        if e.origin == "player" and e.kind in ("release", "possess"):
+            held = e.actor if e.kind == "release" else None  # (a possess of another body releases the first)
+    seen, stipends, harvest = Counter(), [], Counter()
+    for e in new:
+        d = e.data
+        if e.origin == "player" and e.kind in ("release", "possess"):
+            held = e.actor if e.kind == "possess" else None
+        if e.kind == "receipt" and d["ok"] and d["action"] in STALL_BUYS + STALL_SELLS or e.kind == "sell_good":
+            for g, n in (d.get("goods") or {}).items():
+                gstock[g] = gstock.get(g, 0) + (n if e.kind == "sell_good" or d["action"] in STALL_SELLS else -n)
+        if e.kind == "store_in" and "food" not in d:
+            gs = [g for g in d if g in shelf]
+            g = gs[0] if len(gs) == 1 else None
+            n, price = d.get(g), k["good_prices"].get(g)
+            ok = g is not None and type(n) is int and n > 0 and type(price) is int and price > 0
+            if ok:
+                room, paid_from, step = shelf[g] - gstore[g], chest_at(e.id), k.get("good_steps", {}).get(g)
+                cause = [step] if step is not None and price > stakes["goods"]["items"][g]["price"] else []
+                ok = (at == TICKS_PER_DAY - 1 and h["chest_buy"] and civic is not None and shelf_day(day)
+                      and e.actor is None and e.origin == "rule"
+                      and set(d) == {g, "coin", "price", "room", "chest", "store"} and d["price"] == price
+                      and d["coin"] == n * price and d["room"] == room and d["chest"] == paid_from - n * price
+                      and n == min(room, gstock.get(g, 0), max(0, paid_from - civic["float"]) // price)
+                      and d["store"] == gstore[g] + n and e.id in st["goods_stall"][g]["buys"]
+                      and e.parents == cause and all((p := ev(i)) is not None and p.kind == "good_price"
+                                                     and p.data["good"] == g for i in e.parents))
+                gstore[g] += n
+                gstock[g] = gstock.get(g, 0) - n
+            if not ok:
+                out.append(f"event {e.id}: shelf buy {d} (shelf {gstore}, stall {gstock}, prices {k['good_prices']})")
+        elif e.kind == "store_out" and "food" not in d:
+            gs = [g for g in d if g in shelf]
+            g = gs[0] if len(gs) == 1 else None
+            if g is not None and type(d[g]) is int:
+                gstore[g] -= d[g]
+            ok = False
+            if g == "wood" and d.get("why") == "hearth":
+                fam = family(d.get("household"))
+                free = [m for m in fam["members"] if m != held] if fam else []
+                grown = [m for m in free if ag[m]["role"] not in ("child", "elder")]
+                burned = [x for x in new if x.kind == "spent" and x.parents == [e.id]]
+                ok = (fam is not None and burn and e.origin == "rule" and not e.parents and gstore[g] >= 0
+                      and d == {"wood": 1, "why": "hearth", "household": fam["id"], "store": gstore[g]}
+                      and e.actor == (min(grown) if grown else None) and not any(have(m, g, e.id) > 0 for m in free)
+                      and len(burned) == 1 and burned[0].actor is None and burned[0].data == {
+                          "goods": {"wood": 1}, "on": "hearth", "household": fam["id"], "store": 1})
+            elif g == "remedy" and d.get("why") == "sick" and type(e.actor) is int and 0 <= e.actor < len(ag):
+                a = e.actor
+                house = [m for m in fams[ag[a]["family"]]["members"] if m != held]
+                # (_inv_at follows a dose's `spent` but not the shelf's `store_out` before it: the tick's earlier
+                # draws to the household are added back here)
+                holds = sum(have(m, c, e.id) for m in house for c in cures) + sum(
+                    1 for x in new if x.id < e.id and x.kind == "store_out" and x.data.get("why") == "sick"
+                    and x.data.get("to") in house)
+                price, coin = k["good_prices"]["remedy"], have(a, "coin", e.id)
+                purse = "purse" in stakes["goods"] and any(
+                    have(m, "coin", e.id) >= price - coin + k["price"] for m in house
+                    if m != a and ag[m]["role"] != "child")
+                dose = [x for x in new if x.kind == "spent" and x.data.get("on") == "sick" and e.id in x.parents]
+                src = sk.get("src", {}).get(str(a))
+                ok = (at == 36 and e.origin == "rule" and a != held and gstore[g] >= 0
+                      and d == {"remedy": 1, "why": "sick", "to": a, "store": gstore[g]}
+                      and str(a) in sk.get("ill", {}) and type(src) is int and e.parents == [src] and holds == 0
+                      and not (gstock.get("remedy", 0) > 0 and (coin >= price or purse))
+                      and len(dose) == 1 and dose[0].actor == a and dose[0].data == {"goods": {"remedy": 1}, "on": "sick"}
+                      and not any(x.kind == "spent" and x.data.get("on") == "sick" and x.actor == a  # undosed this
+                                  for x in (events[src:e.id] if 0 <= src < e.id else ())))  # sickness till now
+            if not ok:
+                out.append(f"event {e.id}: shelf draw {d} by {e.actor} (shelf {gstore}, held {held})")
+        elif e.kind == "spent" and d.get("on") == "hearth":
+            fam = family(d.get("household"))
+            if fam is not None:
+                seen[fam["id"]] += 1
+            par = ev(e.parents[0]) if len(e.parents) == 1 else None
+            if "store" in d:  # the shelf's wood, held to its store_out above
+                ok = fam is not None and par is not None and par.kind == "store_out" and e.actor is None \
+                    and par.data.get("why") == "hearth" and par.data.get("household") == fam["id"]
+            elif par is not None and par.kind == "act" and par.origin == "player":  # light_hearth
+                lit = [x for x in new if x.kind == "receipt" and x.data["action"] == "light_hearth" and e.id in x.parents]
+                ok = (fam is not None and winter and HEARTH_FROM <= at < h["at"] and e.origin == "rule"
+                      and par.actor == e.actor == held and par.data.get("action") == "light_hearth"
+                      and ag[e.actor]["family"] == fam["id"]
+                      and d == {"goods": {"wood": 1}, "on": "hearth", "household": fam["id"]}
+                      and len(lit) == 1 and lit[0].parents == [par.id, e.id]
+                      and lit[0].data == {"action": "light_hearth", "ok": True, "why": "lit the hearth"})
+            else:  # the night's rule
+                free = [m for m in fam["members"] if m != held] if fam else []
+                wood = {m: have(m, "wood", e.id) for m in free}
+                payer = max((m for m in free if wood[m] > 0), default=None, key=lambda m: (wood[m], -m))
+                ok = (fam is not None and burn and e.origin == "rule" and not e.parents and payer is not None
+                      and e.actor == payer and d == {"goods": {"wood": 1}, "on": "hearth", "household": fam["id"]})
+            if not ok or marks.get("warm", {}).get(str(d.get("household"))) != day:
+                out.append(f"event {e.id}: a hearth lit {d} by {e.actor} citing {e.parents} (held {held})")
+        elif e.kind == "cold":
+            fam = family(d.get("household"))
+            if fam is not None:
+                seen[fam["id"]] += 1
+            free = [m for m in fam["members"] if m != held] if fam else []
+            if not (fam is not None and burn and e.origin == "rule" and e.actor is None
+                    and d == {"household": fam["id"], "members": fam["members"]} and gstore["wood"] < 1
+                    and not any(have(m, "wood", e.id) > 0 for m in free) and len(e.parents) <= 1
+                    and all((p := ev(i)) is not None and p.kind == "receipt" and p.data["action"] == "stall_buy"
+                            and not p.data["ok"] and ag[p.actor]["family"] == fam["id"] for i in e.parents)
+                    and marks.get("cold", {}).get(str(fam["id"])) == day):
+                out.append(f"event {e.id}: a cold hearth {d} citing {e.parents} (shelf {gstore}, held {held})")
+        elif e.kind == "produce" and d.get("for") == "healer":
+            stipends.append(e)
+        elif e.kind == "receipt" and d["action"] == "light_hearth" and d["ok"] and not (
+                len(e.parents) == 2 and (x := ev(e.parents[1])) is not None and x.kind == "spent"
+                and x.data.get("on") == "hearth"):
+            out.append(f"event {e.id}: light_hearth {d} with no wood burned")
+        elif e.kind == "receipt" and d["action"] == "stall_buy" and e.parents \
+                and (src := ev(e.parents[0])) is not None and src.kind == "stock":  # the harvest's wood (Trap 3)
+            f = ag[e.actor]["family"]
+            harvest[f] += 1
+            members = fams[f]["members"]
+            i, lo, before, ordered = n0 - 1, day * TICKS_PER_DAY, 0, set()  # and none earlier today
+            while i >= 0 and events[i].tick >= lo:
+                x = events[i]
+                if x.kind == "receipt" and x.data["action"] == "stall_buy" and x.parents and x.actor is not None \
+                        and events[x.parents[0]].kind == "stock" and ag[x.actor]["family"] == f:
+                    before += 1
+                elif x.kind == "stock" and x.actor in members:
+                    ordered.add(x.actor)
+                i -= 1
+            ordered |= {x.actor for x in new if x.id < e.id and x.kind == "stock" and x.actor in members}
+            # its buyer the lowest-id grown member not held with a winter-stock order today; its wood the winter's
+            # days of burning less what the members not held have, as far as its coin and the stall go; "bought"
+            free = [m for m in members if m != held]
+            buyer = min((m for m in free if ag[m]["role"] not in ("child", "elder") and m in ordered), default=None)
+            want = next((j for j in range(1, len(yields) + 1) if not wintry(day + j)), 1) - 1 \
+                - sum(have(m, "wood", e.id) for m in free)
+            price, coin = k["good_prices"].get("wood"), have(e.actor, "coin", e.id)
+            n = (d.get("goods") or {}).get("wood")
+            stock = gstock.get("wood", 0) + (n if d["ok"] and type(n) is int else 0)  # as the buy found it
+            if d["ok"]:
+                right = d["why"] == "bought" and set(d["goods"]) == {"wood"} and type(price) is int and price > 0 \
+                    and type(coin) is int and n == min(want, coin // price, stock)
+            else:
+                right = d["why"] == "none to sell" if stock <= 0 else (
+                    d["why"] == "no coin" and type(coin) is int and type(price) is int and coin < price)
+            if harvest[f] + before > 1 or marks.get("stocked", {}).get(str(f)) != day or e.actor != buyer \
+                    or want <= 0 or not right:
+                out.append(f"event {e.id}: a household's winter wood {d} by {e.actor} (held {held}, buyer {buyer}, "
+                           f"want {want}, coin {coin}, stall {stock})")
+    if burn:  # every family's hearth lit once tonight (from 17:00) or cold
+        lo, i, earlier = day * TICKS_PER_DAY + HEARTH_FROM, n0 - 1, Counter()
+        while i >= 0 and events[i].tick >= lo:
+            x = events[i]
+            if x.kind == "spent" and x.data.get("on") == "hearth":
+                earlier[x.data.get("household")] += 1
+            i -= 1
+        out += [f"family {fam['id']}: its hearth lit {earlier[fam['id']]} times before tonight's burn and "
+                f"{seen[fam['id']]} at it" for fam in fams if fam["members"] and earlier[fam["id"]] + seen[fam["id"]] != 1]
+    want = []  # the stipend, at dusk: each well healer in id order while the chest holds more than its float
+    if h["healer_stipend"] and at == STIPEND_AT and civic is not None:
+        # the chest as the rule found it, after the step's acts landed: at its first stipend, or with none paid, as the
+        # tick opened and the gifts of acts that landed then (a late act lands after the rule)
+        chest = chest_at(stipends[0].id) if stipends else k["chest"] + sum(
+            x.data.get("coin", 0) for x in new if x.kind == "chest_gift" and x.parents
+            and (p := ev(x.parents[0])) is not None and not p.data.get("late"))
+        fell, got_over = {e.actor for e in new if e.kind == "sick"}, {e.actor for e in new if e.kind == "recover"}
+        for a in ag:  # (well as the tick opened: not ill, or ill only from this tick's sickness; or over it this tick)
+            if a["role"] != "healer" or (str(a["id"]) in sk.get("ill", {}) and a["id"] not in fell) \
+                    or a["id"] in got_over:
+                continue
+            n = min(h["healer_stipend"], max(0, chest - civic["float"]))
+            if n <= 0:
+                break
+            want.append((a["id"], n))
+            chest -= n
+    if [(e.actor, e.data.get("coin")) for e in stipends] != want or any(
+            e.data != {"coin": e.data.get("coin"), "from": "chest", "for": "healer"} or e.parents or e.origin != "rule"
+            for e in stipends):
+        out.append(f"stipends {[(e.actor, e.data) for e in stipends]}, the rule's {want} (chest {k['chest']})")
+    for g, cap in shelf.items():  # the shelf's ledger and caps
+        have_g = st["store"].get(g, 0)
+        if have_g != gstore[g] or not 0 <= have_g <= cap:
+            out.append(f"shelf ledger: the store holds {have_g} {g}, the log gives {gstore[g]} (cap {cap})")
+    if not set(st["store"]) <= {"food", *shelf} or not set(marks) <= {"warm", "cold", "stocked"}:
+        out.append(f"the village store holds {sorted(st['store'])}, the hearth keeps {sorted(marks)}")
     return out
 
 
@@ -6993,6 +7447,7 @@ class Checker:
         self._goods = goods_totals(sim)
         self._good_prices = {g: sim._good_price(g) for g in (sim._goods() or {}).get("items", {})}  # in force this step
         self._good_stocks = {g: st["stock"] for g, st in sim.state.get("goods_stall", {}).items()}  # held as it starts
+        self._good_steps = {g: st["step"] for g, st in sim.state.get("goods_stall", {}).items()}  # each price's step
         self._src_stocks = {r["id"]: r.get("stock") for r in sim.state.get("sources", {}).get("list", [])}
         self._src_took = {a["id"]: a["src"] for a in sim.state["agents"] if a.get("src") is not None}  # step 5a
         self._worn = {(a["id"], g): n for a in sim.state["agents"] for g, n in a.get("wear", {}).items()}
@@ -7049,7 +7504,11 @@ class Checker:
         want_chest = tithed - spent - alms - watch - granary + gift
         if chest - self._chest != want_chest or chest < 0:
             out.append(f"chest ledger: {chest - self._chest} vs {want_chest}")
-        out += keyed_violations(sim, new, self._keyed)
+        store0 = {g: self._goods[g] - sum(inv.get(g, 0) for inv in self._inv.values()) - self._good_stocks.get(g, 0)
+                  for g in self._goods}  # Engine 158 (F-C): the shelf as the tick opened (goods_totals counts it)
+        out += keyed_violations(sim, new, {**self._keyed, "goods_store": store0, "good_stocks": self._good_stocks,
+                                           "good_prices": self._good_prices, "good_steps": self._good_steps,
+                                           "chest": self._chest, "inv": self._inv})
         out += standing_violations(sim, n0)
         for g, held in goods_totals(sim).items():  # economy-1: a good is made only at work and goes only by use
             want = sum(e.data["goods"].get(g, 0) for e in new if e.kind == "made") \

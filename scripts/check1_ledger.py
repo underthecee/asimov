@@ -129,7 +129,12 @@ in OWNERS (a new line shows first as unknown/now, until a rule and an entry take
                         (Contracts._promise_choice, contracts.py:747): said to an offer with a promise in it where, and
                         only where, the world withholds it at the prompt (Sim._request: Deals._offer_limit, then
                         Contracts._later_limit), R that reason's words (LATER_WHY, OFFER_WHY)
-  known/*             a genuine Engine 156 fault this tool found (KNOWN), counted apart from the bad total
+  E158 note/hearth_*    the winter hearth's notes (Engine 158 F-C): "lit the hearth" (the household's own wood, by the
+                        night's rule or a held body's light_hearth), "lit the hearth with wood from the village shelf",
+                        "the hearth was cold tonight" and "took a remedy from the village shelf"; each against its
+                        event (note/hearth_* plants turn one into another)
+  known/*             a genuine Engine 156 fault this tool found (KNOWN), counted apart from the bad total; Engine 158
+                        fixed both, so from it on each is the fault its class has (now/clock, state/place)
 
 Sets (run with --set; the sealed runner's three small sets, on the kit's v5 world scripts, which probe the launcher's
 flags through --help instead of grepping asiimov/live.py; capability probes read the engine's own modules):
@@ -203,7 +208,7 @@ TPD = 144
 PLANTS = ("since/", "between/", "makers/", "tithe/", "heard/", "here/", "choose/", "state/", "compact/", "season/",
           "commission/", "kept/", "lifetime/", "keep/", "trade/", "note/trade_", "feel/days_ago", "feel/history",
           "life/reconnect", "note/civic_", "claim/civic_", "feel/gate_unified", "feel/gate_unheld", "feel/gate_settle",
-          "unheld_note/", "typed_paid/", "promise_refusal/")
+          "unheld_note/", "typed_paid/", "promise_refusal/", "note/hearth_")
 HANDED_SHOWN, HERE_SHOWN, MAKERS_SHOWN = 2, 12, 2  # Engine 156's caps (sim_living, sim_economy), as said
 SEASON_FROM = 157  # the engine that says the season (F8a, sim_economy.SEASON_LINE): an older log owes no such sentence
 KEEP_FIELD = "- keep: yes if you will keep the promise this turn is about, no if you will not."  # sim_living.how
@@ -215,6 +220,9 @@ TRADE_SIDES = 6
 HISTORY_CAUSES = 4  # sim_living.HISTORY_CAUSES: the causes a feel block's Why line names with living persistence
 # Genuine prompt-vs-ledger faults this tool found on Engine 156, counted under `known/<id>` (not in a set's bad
 # total, so a fix shows as the class reaching 0, and anything new still fails): the audit report has each one.
+# Engine 158 fixed both (sim_choose.CHOOSE_CLOCK, sim_talk.DECIDE_WHERE): in a log of KNOWN_UNTIL's engine or older
+# each is known, and in a later one it is the fault its class has (now/clock, state/place).
+KNOWN_UNTIL = 157
 KNOWN = {
     "choose_clock": "sim_choose.py:96 (Choose._choose_situation) heads the goods choose call 'Day {tick // "
                     "TICKS_PER_DAY}, {hour}:00.': the day counted from 0 and the minutes dropped ('Day 0, 03:00.' at "
@@ -397,9 +405,9 @@ OWNERS = [
     # an answer's own facts no rule reads: the decision the engine drew, a give's or a pay's words
     ("now", r"(?:N is asking you for food, and you have already made up your mind|You have already made up your mind|"
             r"N is not asking you for food|Your answer is |You hand them 9 X now\.$|The trade happens now: |"
-            r"They owe you |N handed you |N offered you |"
+            r"They owe you |N handed you |N has just handed you |N offered you |"
             r"Nothing moved from you to N|You do nothing more about it now\.$)",
-     "unread"),
+     "unread"),  # (and sim_typed.gift_said's tapped gift, "N has just handed you X.", first said by a 158 re-roll)
     # sim_typed.gift_said's payment line, and the gate's sentence (G-a, G-b); lowercase answer-tail suffixes stay
     # joined across SENTENCE_CUT (same pattern as "That promise stands." above)
     ("now", rf"(?:N (?:has just paid you|paid you) (?:the {_PAID_ITEM} they owed you(?: just now)?|"
@@ -427,7 +435,8 @@ OWNERS = [
             r"You have no wood |You are running low on |You have wood for |A remedy makes a sickness end sooner\.$)",
      "unread"),  # the choose call's words of a good (sim_choose)
     ("now", r"(?:You just woke and will be ready for bed|It is your bedtime|You are on a task that will take you|"
-            r"Your schedule calls for|Your plan calls for|You were on your way|You just offered (?:N |to (?:sell|trade) )|You last saw N |"
+            r"Your schedule calls for|Your plan calls for|You were on your way|You just offered (?:N |to (?:sell|trade) )|"
+            r"You just asked N for 9 X, and have not yet heard their answer\.$|You last saw N |"
             r"When you were at the market at 9:9|"
             r"At work today you would make|Answering work sends you|N's family: )", "unread"),
 ]
@@ -2264,7 +2273,8 @@ def make_classes(B):
             def fact(ok, sub, text, why=""):
                 return self.ok("state") if ok else self.bad("state", sub, text.strip()[:240], ctx, why)
             m = re.search(r"(?:^| )You are at (?P<p>[a-z_0-9]+|None)\.", body)
-            if m and m.group("p") == "None" and a["place"] is None and ctx.get("kind") == "decide":
+            if m and m.group("p") == "None" and a["place"] is None and ctx.get("kind") == "decide" \
+                    and self.engine <= KNOWN_UNTIL:
                 # sim_talk._decide_prompt: "You are at {t['place']}." with the raw place (KNOWN["decide_at_none"])
                 self.bad("known", "decide_at_none", m.group(0).strip(), ctx,
                          "out in the open" if not a.get("route") else f"on the way to {a['route'].get('to')}")
@@ -2649,7 +2659,8 @@ def make_classes(B):
                 self.bad("choose", "unparsed", lines[0], ctx)
             elif lines[0] == right:
                 self.ok("now")
-            elif (int(m.group(1)), int(m.group(2)), m.group(3)) == (tick // TPD, (tick % TPD) * 10 // 60, "00"):
+            elif (int(m.group(1)), int(m.group(2)), m.group(3)) == (tick // TPD, (tick % TPD) * 10 // 60, "00") \
+                    and self.engine <= KNOWN_UNTIL:
                 # sim_choose._choose_situation: "Day {tick // TICKS_PER_DAY}, {hour}:00." - the day counted from 0
                 # and the minutes dropped, where every other prompt says "Day 1, 03:10." (KNOWN["choose_clock"])
                 self.bad("known", "choose_clock", lines[0], ctx, f"built at {right}")
@@ -2736,7 +2747,7 @@ def make_classes(B):
 
         # ------------------------------------------------------------------------------ notes, E128 to E156
         def modern_notes(self):
-            """Note shapes engines 128 to 156 added, each read against its cause in the log."""
+            """Note shapes engines 128 to 158 added, each read against its cause in the log."""
             N = self.NM
             A, B_ = f"(?P<a>{N})", f"(?P<b>{N})"
             PL = rf"(?P<pl>at home|at {N}'s home|out in the open)"  # sim_talk._note_place's home and open words
@@ -2772,7 +2783,47 @@ def make_classes(B):
                 (r"got 1 food from the village granary", self.n_granary_alms),
                 (rf"worked (?P<w>the [a-z ]+) for {B_}: (?P<n>\d+) food", self.n_worked_out),
                 (rf"{A} worked (?P<w>the [a-z ]+) for me", self.n_worked_in),
+                # Engine 158 (F-C): the winter hearth (Economy._hearth, _do_light_hearth) and the village shelf's
+                # remedy (Sickness._shelf_dose)
+                (r"lit the hearth", self.n_hearth_lit),
+                (r"lit the hearth with wood from the village shelf", self.n_hearth_shelf),
+                (r"the hearth was cold tonight", self.n_hearth_cold),
+                (r"took a remedy from the village shelf", self.n_shelf_remedy),
             ]
+
+        # Engine 158 (F-C) notes
+        def n_hearth_lit(self, h, t, i, m):
+            """ "lit the hearth": the holder's family's hearth lit at t with its own wood (the night's rule, its payer
+            the member with the most, or a held body's light_hearth): a `spent` on "hearth" for it, not the shelf's."""
+            f = self.log.family_of.get(h)
+            return None if self._find(t, i, ("spent",), lambda e: e.data.get("on") == "hearth"
+                                      and e.data.get("household") == f and "store" not in e.data) else \
+                "no hearth lit for the household"
+
+        def n_hearth_shelf(self, h, t, i, m):
+            """ "lit the hearth with wood from the village shelf": the shelf's wood burned for the holder's family at
+            t (its `store_out` for the hearth, and the `spent` citing it)."""
+            f = self.log.family_of.get(h)
+            outs = {e.id for e in self.log.evs(t, i, ("store_out",)) if e.data.get("why") == "hearth"
+                    and e.data.get("household") == f}
+            return None if self._find(t, i, ("spent",), lambda e: e.data.get("on") == "hearth"
+                                      and e.data.get("household") == f and set(e.parents) & outs) else \
+                "no shelf wood burned for the household"
+
+        def n_hearth_cold(self, h, t, i, m):
+            """ "the hearth was cold tonight": the holder's family's hearth gone cold at t (a `cold` naming it and the
+            holder among its members)."""
+            f = self.log.family_of.get(h)
+            return None if self._find(t, i, ("cold",), lambda e: e.data.get("household") == f
+                                      and h in (e.data.get("members") or ())) else "no cold hearth for the household"
+
+        def n_shelf_remedy(self, h, t, i, m):
+            """ "took a remedy from the village shelf" (Sickness._shelf_dose): a remedy the shelf handed the sick
+            holder at t, and taken (its dose cites the `store_out`)."""
+            outs = {e.id for e in self.log.evs(t, i, ("store_out",)) if e.data.get("why") == "sick"
+                    and e.data.get("to") == h and e.data.get("remedy") == 1}
+            return None if self._find(t, i, ("spent",), lambda e: e.actor == h and e.data.get("on") == "sick"
+                                      and set(e.parents) & outs) else "no remedy from the shelf"
 
         # Engine 157 (E2B) notes
         def n_chest_gave(self, h, t, i, m):
@@ -3313,6 +3364,38 @@ def make_classes(B):
                 self.trade_note_plants(agent, secs, ctx)
             if re.search(r" to the village |village granary| food at the market for | worked the ", prompt):
                 self.civic_plants(agent, secs, ctx)
+            if re.search(r" lit the hearth| the hearth was cold tonight", prompt):
+                self.hearth_plants(agent, secs, ctx)
+
+        # Engine 158 (F-C)
+        def hearth_plants(self, h, secs, ctx):
+            """Engine 158's hearth notes, each turned into another: a hearth lit with the household's own wood said as
+            the shelf's and back, and a cold one said as lit. Each planted where the log holds no such fact, once per
+            prompt and family."""
+            C, L, i, nd = self.chk, self.chk.log, ctx["idx"], ctx["tick"] // TPD + 1
+            f, done = L.family_of.get(h), set()
+
+            def at(t, kind, fit):
+                return any(fit(e) for e in L.evs(t, i, (kind,)))
+            for head in ("# Today", "# Earlier"):
+                for ln in [x for b in secs.get(head, []) for x in b.split("\n") if x]:
+                    m = re.match(r"^- (?:\[\d+\] )?(?:day (\d+) )?(\d\d):(\d\d) (.*)$", ln)
+                    if not m:
+                        continue
+                    day, hh, mm, s = int(m.group(1) or nd), int(m.group(2)), int(m.group(3)), m.group(4)
+                    t = B.tick_of(day, hh, mm)
+                    shelf = at(t, "store_out", lambda e: e.data.get("why") == "hearth" and e.data.get("household") == f)
+                    own = at(t, "spent", lambda e: e.data.get("on") == "hearth" and e.data.get("household") == f
+                             and "store" not in e.data)
+                    for fam, said, new, ok in (
+                            ("note/hearth_shelf", "lit the hearth", "lit the hearth with wood from the village shelf",
+                             not shelf),
+                            ("note/hearth_own", "lit the hearth with wood from the village shelf", "lit the hearth",
+                             not own),
+                            ("note/hearth_cold", "the hearth was cold tonight", "lit the hearth", not own)):
+                        if s == said and fam not in done:
+                            done.add(fam)
+                            self._plant(fam, ok, C.note, "note", h, new, day, hh, mm, ctx)
 
         # E2B
         def civic_plants(self, h, secs, ctx):

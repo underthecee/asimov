@@ -364,7 +364,8 @@ GIFT_ONE_WAY = " Nothing moved from you to {who}; do not claim you handed them a
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "157"  # village chest & granary, standing & market commission keys; work for another, two-good deals & later goods, held food sold by hand, the owed walk to meetings (by rule where causes decide), give to the chest, trade aims; repayments weigh as deeds
+ENGINE_VERSION = "158"  # winter hearth wood, the village shelf & light_hearth (--hearth), a promise of work (contracts key `work`), held food never feeds a dependant by rule; halted listeners inside a place hear, the choose clock & decide's where, a claim heard earlier
+# 157 = village chest & granary, standing & market commission keys; work for another, two-good deals & later goods, held food sold by hand, the owed walk to meetings (by rule where causes decide), give to the chest, trade aims; repayments weigh as deeds
 # 156 = P0 honest unheld replies, give settles promises, narration/question-gift guards, silence isn't refusal & work where you stand; weighted deed memory, aim since-then, today-between, makers/tithe lines & heard-again provenance
 # 155 = Unmuzzle unheld dialogue, context relays & come-over, spoken cap 40, sayback agree chips, goods handover settles & free-aid interpret guard
 # 154 = Playtest-grounded sayback/promise integrity, stall sell_prices & player work priority, sickness care & gossip naturalness
@@ -478,10 +479,28 @@ STANDING = {"kept_heard": 25, "vouch_credit": 125, "aid_need": 600}
 # market (K3): a trader's bench wage is gone; each meal sold pays `commission` coin to the traders on duty at the
 # tick's start (Economy._commission).
 MARKET = {"commission": 2}
+# Engine 158 (F-C, Wave D blueprint §3.3; Wave F §1.1b-§1.2): the `hearth` stake, recorded in genesis only when a
+# world is started with --hearth, which needs --civic (the chest buys the shelf) and the goods stall with wood and
+# remedies. On a winter day at `at` (18:00) each family burns one wood (Economy._hearth): its non-held member with
+# the most wood pays, else the village shelf (state["store"]["wood"]), else its hearth is cold, and that night its
+# home's midnight catch is `cold_home_pm` times the sick stake's. From 17:00 (HEARTH_FROM) a held body at home may
+# light it first (light_hearth). `chest_buy`: at 23:50 on the `lead_days` before winter and through it the chest
+# buys wood and remedies off the goods stall up to `shelf` (Economy._shelf_buy); at 06:00 a sick villager whose
+# household holds no remedy and can't buy one takes one from the shelf (Sickness._shelf_dose). `winter_pm`: the
+# 06:00 sick chance on a winter day (0: the sick stake's own); `healer_stipend`: coin the chest pays each well
+# healer at dusk, from what it holds above its float (0: none). On the harvest day one adult of each household lays
+# in its winter wood at the goods stall (Economy._hearth_want). The shelf's caps are the middle of the blueprint's
+# grid (W 6/9/12, R 2/3/4): its $0 calibration (Wave F scratch, 02-hearth-calibration.md) locked none, as at 100
+# villagers no cap keeps 95% of winter nights warm (the goods stall has no wood to sell); nothing else is tuned.
+HEARTH = {"at": 108, "chest_buy": 1, "shelf": {"wood": 9, "remedy": 3}, "lead_days": 2, "cold_home_pm": 2,
+          "winter_pm": 0, "healer_stipend": 0}
 
 
 def keyed_check(stakes: dict) -> str | None:
-    """Why a world's civic, standing or market stake (Engine 157) can't be its own, or None."""
+    """Why a world's civic, standing or market stake (Engine 157), or its hearth stake (Engine 158), can't be its
+    own, or None."""
+    from .sim_economy import HEARTH_FROM
+
     def whole(v, hi=None):
         return _is_int(v) and v >= 0 and (hi is None or v <= hi)
     c = stakes.get("civic")
@@ -499,6 +518,20 @@ def keyed_check(stakes: dict) -> str | None:
     m = stakes.get("market")
     if m is not None and not (isinstance(m, dict) and set(m) == set(MARKET) and whole(m["commission"])):
         return "market: commission is a whole number of coin a meal"
+    h = stakes.get("hearth")  # Engine 158 (F-C)
+    if h is not None and not (
+            isinstance(h, dict) and set(h) == set(HEARTH) and isinstance(h["shelf"], dict)
+            and set(h["shelf"]) == set(HEARTH["shelf"]) and all(whole(v) for v in h["shelf"].values())
+            and _is_int(h["at"]) and HEARTH_FROM < h["at"] < TICKS_PER_DAY - 1 and whole(h["chest_buy"], 1)
+            and whole(h["lead_days"]) and whole(h["cold_home_pm"]) and whole(h["winter_pm"], 1000)
+            and whole(h["healer_stipend"])):
+        return (f"hearth: at a tick of the day after {HEARTH_FROM} and before the last; chest_buy 0 or 1; shelf, "
+                f"lead_days, cold_home_pm, healer_stipend whole numbers, winter_pm per mille (keys {sorted(HEARTH)}, "
+                f"shelf {sorted(HEARTH['shelf'])})")
+    g = stakes.get("goods") or {}
+    if h is not None and (c is None or not stakes.get("year") or "stall" not in g
+                          or not set(HEARTH["shelf"]) <= set(g.get("items", {}))):
+        return "hearth: needs civic, the year and the goods stall with wood and remedies"
     return None
 
 
@@ -1740,6 +1773,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 self._settle_ask(q, None if self._idle(agents[self.state["player"]["agent"]]) else 0)
         if tick and tick % TICKS_PER_DAY == 0:
             self._tithe()
+        if "hearth" in st.get("stakes", {}):  # Engine 158 (F-C): a winter night's hearth at 18:00, the stipend at dusk
+            self._hearth_tick()
         if "things" in st and tick % TICKS_PER_DAY == DAWN:
             self._grow_things()
         if "sources" in self.state and tick % TICKS_PER_DAY == DAWN:
@@ -1859,6 +1894,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 self.metrics["activity"][(tick // TICKS_PER_DAY, self._hour())][a["activity"]] += 1
         if tick % TICKS_PER_DAY == TICKS_PER_DAY - 1:
             self._granary_buy()  # Engine 157 K1: the chest buys the night's rot into the granary first (civic only)
+            self._shelf_buy()  # Engine 158 (F-C): then wood and remedies for the village shelf (hearth only)
             self._spoil()
             self._spend_chest()
             self._prune_sightings(tick)
@@ -2423,6 +2459,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 return self._end_step(a, author, self.events[rid].data["ok"], self.events[rid].data["why"])
             self._fetch_reached(holder)  # 71: a fetch counts once it reaches the market
             bought = self._buy(a, holder["event"], holder.get("owes", 0))  # contract-1: _fetch
+            if holder.get("stock") and (n := self._hearth_want(a)) > 0:  # Engine 158 (F-C): and its household's
+                self._hearth_buy(a, holder["event"], n)  # winter wood, at the goods stall (hearth only)
             self._fetch_left(a, holder)  # and came back short only if the buy left it short
             return self._end_step(a, author, *bought)
         if do in INSTANT_STEPS:

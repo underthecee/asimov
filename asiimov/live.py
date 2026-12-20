@@ -45,7 +45,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 from . import inhabitant, narrate, persist
-from .contracts import COUNT_MAX, SLOTS, later_ok
+from .contracts import COUNT_MAX, SLOTS, WORK_UNITS_MAX, later_ok
 from .llm import SCHEMAS, role_stats, server_key, validate_server_body
 from .minds import NoisyMind, ScriptMind, StubMind
 from .verbs import BUY_ACTS, CHEST_ACTS, COUNT_ACTS, STALL_ACTS, WORK_ACTS
@@ -267,7 +267,15 @@ class LiveRunner:
                         # over by `due`, a tick at one of the day's slots; counts of food and coin, and (Engine 157,
                         # contracts.LATER_GOODS) of the world's goods
                         **({"later": {"give": list(self.sim._later_counts()), "want": list(self.sim._later_counts()),
-                                      "due": {str(k): v for k, v in sorted(SLOTS.items())}}}
+                                      "due": {str(k): v for k, v in sorted(SLOTS.items())},
+                                      # Engine 158 (F-B): with the contracts key `work` on, `work` {source, units,
+                                      # for} (a plot's id, 1 to WORK_UNITS_MAX units, one of the hirer's household)
+                                      # and `pay_after` 1, the coin falling due a slot after the work
+                                      **({"work": {"source": [0, len(self.sim.state["sources"]["list"]) - 1],
+                                                   "units": [1, WORK_UNITS_MAX], "for": [0, n - 1]},
+                                          "pay_after": [1]}
+                                         if self.sim._work_route() is not None and "sources" in self.sim.state
+                                         else {})}}
                            if "contracts" in self.sim.state.get("stakes", {}) else {}),
                         # Engine 157 (Wave D G3, G4, G5, G12; the act's own args, as sim_player reads them): `for`, the
                         # villager a work_at's yield is for, by id (not the body held); `count`, how much a sell_food
@@ -392,7 +400,8 @@ class LiveRunner:
                      and good in self.sim.state.get("stakes", {}).get("goods", {}).get("items", {})) \
                 and (give is not None or want is not None) == offer \
                 and (later is None or offer and "contracts" in self.sim.state.get("stakes", {})
-                     and later_ok(later, TICKS_PER_DAY, self.sim._later_counts()) and later["due"] <= ID_MAX) \
+                     and later_ok(later, TICKS_PER_DAY, self.sim._later_counts(), self.sim._work_route())
+                     and later["due"] <= ID_MAX and all(v <= ID_MAX for v in later.get("work", {}).values())) \
                 and (fr is None or args.get("action") in WORK_ACTS and _is_int(fr) and 0 <= fr < n
                      and fr != self._held_agent()) \
                 and (count is None or args.get("action") in COUNT_ACTS and _is_int(count) and 1 <= count <= COUNT_MAX) \
@@ -1180,7 +1189,7 @@ class Hub:
             return "away"
         if rest_until(sim.state["tick"]) is None:
             return "day"
-        if inhabitant.view(sim, conn.agent)["asks"]:
+        if inhabitant.open_asks(sim, conn.agent):  # the view's own asks, without building a whole view
             return "ask"
         if any(c is conn for c in self.waiters.values()):
             return "pending"

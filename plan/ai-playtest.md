@@ -141,6 +141,7 @@ whoever sets a session up and reads its report: the tester still learns the game
 - `work_at`: Work here, naming a source; holds the body 1 sim-minute.
 - `sell_food`: Sell food at the market; holds the body 1 sim-minute.
 - `give_chest`: Give to the village chest; holds the body 1 sim-minute.
+- `light_hearth`: Light the hearth (1 wood); holds the body 1 sim-minute.
 
 ## What the report adds from Build 1 (Steering 2026-11-23)
 - After a hail: any errand of a hailed villager that then fails with "time ran out" (reach-1).

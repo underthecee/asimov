@@ -335,6 +335,47 @@ def test_e155_to_e157_kinds_render_filter_and_reach_the_right_timelines(tmp_path
     assert all("<img" not in h for h in [*got["agents"].values(), *got["feeds"]])
 
 
+@needs_node
+def test_e158_hearth_kinds_say_the_shelf_and_the_stipend(tmp_path):
+    """Engine 158 (F-C): the village shelf's buys and draws are store_in and store_out of wood or a remedy (no food),
+    the healers' stipend a produce of coin from the chest "for" "healer", and a cold hearth a `cold` naming the family
+    and its members: each said as itself, never as "undefined food" from the granary or a watch's wage, a cold night
+    on every member's timeline."""
+    events, ids = [], {}
+
+    def ev(name, tick, kind, actor, data, parents=(), origin="rule"):
+        events.append({"id": len(events), "tick": tick, "kind": kind, "origin": origin, "actor": actor,
+                       "data": data, "parents": list(parents), "mind": None})
+        ids[name] = len(events) - 1
+
+    agents = [{"id": i, "name": n, "role": r, "age": 30, "family": i % 2, "traits": {"warmth": 500}}
+              for i, (n, r) in enumerate(ROSTER)]
+    families = [{"id": 0, "surname": "Arden", "home": "home_0", "members": [0, 2, 4]},
+                {"id": 1, "surname": "Brook", "home": "home_1", "members": [1, 3, 5]}]
+    ev("genesis", 0, "genesis", None, {"engine": "158", "seed": 3, "order": "id", "map": None,
+                                       "population": {"agents": agents, "families": families}}, origin="chance")
+    ev("stipend", 108, "produce", 3, {"coin": 18, "from": "chest", "for": "healer"})
+    ev("wood_in", 143, "store_in", None, {"wood": 4, "coin": 4, "price": 1, "room": 9, "chest": 115, "store": 4})
+    ev("remedy_in", 143, "store_in", None, {"remedy": 1, "coin": 3, "price": 3, "room": 3, "chest": 112, "store": 1})
+    ev("remedy_out", 180, "store_out", 3, {"remedy": 1, "why": "sick", "to": 3, "store": 0})
+    ev("wood_out", 252, "store_out", 0, {"wood": 1, "why": "hearth", "household": 0, "store": 3})
+    ev("wood_none", 252, "store_out", None, {"wood": 1, "why": "hearth", "household": 1, "store": 2})
+    ev("cold", 252, "cold", None, {"household": 1, "members": [1, 3, 5]})
+    got = _probe(build(events, "e158"), tmp_path, describe=True)
+    said = {k: got["describe"][str(ids[k])] for k in ids}
+    assert said["stipend"] == "Di #3 was paid 18 coin from the village chest, the healers' stipend"
+    assert said["wood_in"] == "the village shelf bought 4 wood for 4 coin (1 each); it holds 4, the chest 115"
+    assert said["remedy_in"] == "the village shelf bought 1 remedy for 3 coin (3 each); it holds 1, the chest 112"
+    assert said["remedy_out"] == "Di #3 took 1 remedy from the village shelf (sick); it holds 0"
+    assert said["wood_out"] == "Ada #0 took 1 wood from the village shelf for the Arden family's hearth; it holds 3"
+    assert said["wood_none"] == "the village took 1 wood from the village shelf for the Brook family's hearth; it holds 2"
+    assert said["cold"] == "the Brook family's hearth was cold tonight (Bo #1, Di #3, Fen #5)"
+    assert not [k for k, v in said.items() if "undefined" in v or "granary" in v], said
+    on = {k: {a for a, evs in enumerate(got["timelines"]) if ids[k] in evs} for k in ids}
+    assert on["cold"] == {1, 3, 5} and on["wood_out"] == {0} and on["wood_none"] == set()
+    assert got["cats"][str(ids["cold"])] == "world" and got["cats"][str(ids["wood_in"])] == "civic"
+
+
 # A log's own fields, not only a mind's words, can carry markup (a hand-made or foreign log): before this they reached
 # the page raw where an event's id became a row's data-open, an unknown parent id the inspector's "(not in log)" line,
 # an event's tick its header, a villager's age and trait values their pane, and the end event's tick the feed's

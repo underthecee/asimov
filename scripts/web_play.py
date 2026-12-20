@@ -1854,7 +1854,8 @@ class Observer:
             return None
         for x, ok in (("at", safe_tick), ("place", lambda v: clean_str(v, 40) is not None),
                       ("time", lambda v: clean_str(v, 40) is not None), ("mine", lambda v: type(v) is bool or safe_id(v)),
-                      ("tw", lambda v: clean_str(v, 40) is not None), ("owner", safe_id)):
+                      ("tw", lambda v: clean_str(v, 40) is not None), ("owner", safe_id),
+                      ("after", safe_id)):  # Engine 158 (F-B): a pay clause dated after the work clause it names
             if c.get(x) is not None:
                 if not ok(c[x]):
                     return None
@@ -1943,8 +1944,8 @@ class Observer:
             if rec is None or i >= len(rec["clauses"]):
                 return lambda: None  # a contract or clause this observer never saw (it joined late): valid, nothing to change
             if k == "missed":
-                due = d.get("due")
-                if due is not None and not safe_tick(due):
+                due, pay_due = d.get("due"), d.get("pay_due")  # Engine 158 (F-B): the coin dated after work moves too
+                if due is not None and not safe_tick(due) or pay_due is not None and not safe_tick(pay_due):
                     return None
                 c = rec["clauses"][i]
                 if isinstance(c.get("due"), int) and isinstance(due, int):
@@ -1952,10 +1953,11 @@ class Observer:
                         return None
                     if isinstance(c.get("at"), int) and not safe_tick(c["at"] + due - c["due"]):
                         return None
-                return lambda: self._missed(rec, c, due)
+                return lambda: self._missed(rec, c, due, i, pay_due)
             if k == "breach" and (not safe_id(eid) or not (actor is None or safe_id(actor))
                                   or not (d.get("to") is None or safe_id(d.get("to")))
-                                  or not (d.get("voids") is None or safe_id(d.get("voids")))):
+                                  or not (d.get("voids") is None or safe_id(d.get("voids")))
+                                  or not (d.get("pay_void") is None or safe_id(d.get("pay_void")))):
                 return None
             return lambda: self._ended(rec, cid, i, k, eid, actor, d)
         if k == "mended":
@@ -2001,7 +2003,7 @@ class Observer:
         self.held, self.held_since = held, since
 
     @staticmethod
-    def _missed(rec: dict, c: dict, due):
+    def _missed(rec: dict, c: dict, due, i: int | None = None, pay_due=None):
         if isinstance(c.get("at"), int) and isinstance(due, int) and isinstance(c.get("due"), int):
             c["at"] += due - c["due"]  # plans-1: the same hour, a day on
         for x in rec["clauses"]:  # plans-2a: the player's half follows the villager's hour
@@ -2009,6 +2011,8 @@ class Observer:
                 if "at" in c:
                     x["at"] = c["at"]
                 x["due"] = due
+            if pay_due is not None and x is not c and x.get("after") == i and x["state"] == "open":
+                x["due"] = pay_due  # Engine 158 (F-B): the coin promised after the work, a slot after it again
         c["due"] = due
 
     def _ended(self, rec: dict, cid: int, i: int, k: str, eid, actor, d: dict):
@@ -2016,9 +2020,10 @@ class Observer:
         c["state"] = "done" if k == "kept" else "broken"
         if k == "breach":
             self.breaches[eid] = {"by": actor, "to": d.get("to"), "mended": False}
-            j = d.get("voids")  # the player's half of the meeting this breach leaves void: owed no more
-            if type(j) is int and 0 <= j < len(rec["clauses"]):
-                rec["clauses"][j]["state"] = "void"
+            for j in (d.get("voids"), d.get("pay_void")):  # the player's half of the meeting this breach leaves
+                # void, and (Engine 158, F-B) the coin promised after broken work: owed no more
+                if type(j) is int and 0 <= j < len(rec["clauses"]):
+                    rec["clauses"][j]["state"] = "void"
         if not any(x["state"] == "open" for x in rec["clauses"]):
             del self.contracts[cid]
 

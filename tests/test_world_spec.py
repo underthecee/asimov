@@ -27,7 +27,7 @@ CORE_V2 = {**SANDBOX, "goods_work": True, "goods_wear": True, "goods_split": Tru
            "contracts_cause": True, "memory_today": True, "talk_acts": True,
            "interpret": True, "twoway": True, "sayback": True, "talk_declare": True}
 CHOICES = {"consent": ["nature", "mind", "private"], "think": [1, 2],
-           "living_triggers": ["self", "clock", "both", "wants"]}
+           "living_triggers": ["self", "clock", "both", "wants"], "contracts_work": ["hirer", "for"]}
 DEFAULTS = {f.name: f.default for f in fields(WorldSpec) if f.name not in ("seed", "agents", "order")}
 
 
@@ -49,7 +49,8 @@ def test_world_arguments(launcher, agents):
     shared = argparse.ArgumentParser(add_help=False)
     world.add_flags(shared)
     defaults = {**DEFAULTS, "sandbox": False, "core_v2": False}
-    assert len(DEFAULTS) == 50 and vars(shared.parse_args([])) == defaults  # Engine 157: civic, standing, market, aim_trade
+    assert len(DEFAULTS) == 52 and vars(shared.parse_args([])) == defaults  # Engine 157: civic, standing, market,
+    # aim_trade; Engine 158: hearth, contracts_work
     parser = launcher.parser()
     actions = {a.dest: a for a in parser._actions}
     for name, default in defaults.items():
@@ -120,7 +121,11 @@ def world_options(flags: dict) -> dict:
                 civic={"float": 60, "granary": {"days": 1, "kin": 1, "alms": 1}, "watch": 1, "gift": 1}
                 if get("civic") else None,
                 standing={"kept_heard": 25, "vouch_credit": 125, "aid_need": 600} if get("standing") else None,
-                market={"commission": 2} if get("market_commission") else None)
+                market={"commission": 2} if get("market_commission") else None,
+                # Engine 158's keys, as the blueprint states them (Wave F 01 §1.2; F-B's `work` route)
+                hearth={"at": 108, "chest_buy": 1, "shelf": {"wood": 9, "remedy": 3}, "lead_days": 2,
+                        "cold_home_pm": 2, "winter_pm": 0, "healer_stipend": 0} if get("hearth") else None,
+                work=get("contracts_work"))
 
 
 @given(st.fixed_dictionaries({}, optional={
@@ -171,6 +176,14 @@ def test_start_kwargs_match_the_old_launcher(flags):
     ("--living-aim-trade", "--living-aim-trade requires --living --living-triggers wants --living-aim-on"),
     ("--living --living-aim-trade", "--living-aim-trade requires --living --living-triggers wants --living-aim-on"),
     ("--memory-records --mind-memory fastweight", "--memory-records replaces --mind-memory: use --mind-memory off"),
+    ("--hearth", "--hearth goes with --civic and --goods --goods-stall: the chest buys its shelf off the goods stall"),
+    ("--core-v2 --hearth", "--hearth goes with --civic and --goods --goods-stall: the chest buys its shelf off the "
+                           "goods stall"),
+    ("--contracts-work hirer", "--contracts-work goes with --contracts and --goods-work --goods-side: the work is at a "
+                               "source, and a hand that is not a farmer's works its units by the side rule"),
+    ("--sandbox --contracts-work for", "--contracts-work goes with --contracts and --goods-work --goods-side: the work "
+                                       "is at a source, and a hand that is not a farmer's works its units by the side "
+                                       "rule"),
 ])
 def test_dependencies(flags, message):
     args = live.parser().parse_args(flags.split())
@@ -203,7 +216,9 @@ def test_reopen_messages(tmp_path):
                  "contracts-plans", "contracts-plans-mine", "contracts-plans-bring", "contracts-cause",
                  "memory-days", "memory-today", "memory-records", "contracts-between", "typed", "typed-answers",
                  "typed-hands", "typed-buy", "interpret", "sayback", "twoway", "talk-declare", "talk-acts",
-                 "civic", "standing", "market-commission", "living-aim-trade"):  # Engine 157's keys
+                 "civic", "standing", "market-commission", "living-aim-trade",  # Engine 157's keys
+                 "hearth"):  # Engine 158's
+
         spec = WorldSpec.from_flags({flag.replace("-", "_"): True})
         assert spec.reopen_problems(sim, out) == [f"{out} was started without --{flag}; it applies to a new world"]
     for part in ("stall", "purse", "choose", "work", "wear", "split", "side"):
@@ -217,6 +232,9 @@ def test_reopen_messages(tmp_path):
         f"{out} was started without --living --living-triggers wants --living-aim-on; it applies to a new world"]
     assert WorldSpec(hold_stride=7).reopen_problems(sim, out) == [
         f"{out} was started without --hold-stride 7; it applies to a new world"]
+    for route in ("hirer", "for"):  # Engine 158 (F-B): the contracts key `work`, as the world was started with it
+        assert WorldSpec(contracts_work=route).reopen_problems(sim, out) == [
+            f"{out} was started without --contracts-work {route}; it applies to a new world"]
     assert WorldSpec(consent="private").reopen_problems(sim, out) == [
         f"{out} was started with consent 'nature'; --consent applies to a new world"]
     for name, spec in PRESETS.items():

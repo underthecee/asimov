@@ -148,6 +148,7 @@ function involved(e) {
   for (const x of [...payeeIds(d.payees), ...(e[2] === "commission" ? payeeIds(d.to) : [])]) out.add(x);
   if (e[2] === "sayback_closed" && askedOf(e) !== null) out.add(askedOf(e));
   if (e[2] === "fire" && V.families[d.family]) for (const m of V.families[d.family].members) out.add(m);
+  if (e[2] === "cold" && Array.isArray(d.members)) for (const m of d.members) if (Number.isInteger(m)) out.add(m);  // E158
   if (e[2] === "talk" && Array.isArray(d.gossip)) for (const g of d.gossip) if (Array.isArray(g)) out.add(g[0]);
   const o = parseRaw(e[7]); if (o && Number.isInteger(o.target)) out.add(o.target);
   return out;
@@ -161,7 +162,7 @@ const CAT = {
   civic: e => CIVIC.includes(e[2]) || (!!e[5] && ((e[2] === "produce" && (e[5].from === "chest" || Number.isInteger(e[5].for)))
     || (e[2] === "eat" && !!e[5].granary))),
   acts: e => ["receipt", "displaced", "intent_set", "intent_done", "intent_failed", "intent_dropped", "plan_receipt"].includes(e[2]),
-  world: e => ["fire", "spoil", "genesis", "end", "checkpoint"].includes(e[2]),
+  world: e => ["fire", "spoil", "genesis", "end", "checkpoint", "cold"].includes(e[2]),
   routine: e => ["activity", "wake", "sleep", "eat", "produce", "sell", "intent_step", "day_rhythm"].includes(e[2]),
 };
 const catOf = e => Object.keys(CAT).find(c => CAT[c](e)) || "acts";
@@ -184,7 +185,9 @@ function describe(e) {
     case "activity": return `${a}: ${esc(d.activity)} at ${esc(d.place)}`;
     case "eat": return `${a} ate${d.granary ? " from the village granary" : Number.isInteger(d.household) ? ` from ${who(d.household)}'s household food` : ""}`;
     case "produce":
-      if (d.from === "chest") return `${a} was paid ${esc(d.coin)} coin from the village chest for the watch`;
+      if (d.from === "chest") return d.for === "healer"  // Engine 158 (F-C): the healers' stipend, as the watch's wage
+        ? `${a} was paid ${esc(d.coin)} coin from the village chest, the healers' stipend`
+        : `${a} was paid ${esc(d.coin)} coin from the village chest for the watch`;
       return `${a} made ${d.food ? esc(d.food) + " food" : esc(d.coin) + " coin"}${Number.isInteger(d.for) ? ` working for ${who(d.for)}` : ""}`;
     case "sell": return `${a} sold ${esc(d.food)} food to the market`;
     case "tithe": return `${a} paid ${esc(d.coin)} coin to the village chest`;
@@ -192,10 +195,31 @@ function describe(e) {
     case "chest_gift": return d.food ? `${a} gave ${esc(d.food)} food to the village granary (it holds ${esc(d.store)})`
       : `${a} gave ${esc(d.coin)} coin to the village chest (it holds ${esc(d.chest)})`;
     case "chest_spent": return `the village chest spent ${esc(d.coin)} coin${d.for ? ` on ${esc(d.for)}` : ""}; it keeps ${esc(d.chest)}`;
-    case "store_in": return `the village granary bought ${esc(d.food)} food that would rot, for ${esc(d.coin)} coin (${esc(d.price)} a meal); ` +
-      `it holds ${esc(d.store)}, the chest ${esc(d.chest)}`;
-    case "store_out": return d.why === "kin" ? `${a} was fed from the village granary (kin); it holds ${esc(d.store)}`
-      : `${a} got ${esc(d.food)} food from the village granary (${esc(d.why)}); it holds ${esc(d.store)}`;
+    case "store_in": {
+      // Engine 158 (F-C): the village shelf's buy, keyed by its good (wood or a remedy) as the granary's is by food
+      const g = d.food === undefined ? ["wood", "remedy"].find(x => d[x] !== undefined) : undefined;
+      if (g) return `the village shelf bought ${esc(d[g])} ${esc(g)} for ${esc(d.coin)} coin (${esc(d.price)} each); ` +
+        `it holds ${esc(d.store)}, the chest ${esc(d.chest)}`;
+      return `the village granary bought ${esc(d.food)} food that would rot, for ${esc(d.coin)} coin (${esc(d.price)} a meal); ` +
+        `it holds ${esc(d.store)}, the chest ${esc(d.chest)}`;
+    }
+    case "store_out": {
+      // Engine 158 (F-C): the shelf's wood for a family's hearth (by its free grown member, or nobody's) and its remedy
+      // for the sick
+      const fam = Number.isInteger(d.household) && V.families[d.household];
+      if (d.food === undefined && d.wood !== undefined)
+        return `${actor === null || actor === undefined ? "the village" : a} took ${esc(d.wood)} wood from the village shelf ` +
+          `for ${fam ? `the ${esc(fam.surname)} family's` : "a"} hearth; it holds ${esc(d.store)}`;
+      if (d.food === undefined && d.remedy !== undefined)
+        return `${a} took ${esc(d.remedy)} remedy from the village shelf (${esc(d.why)}); it holds ${esc(d.store)}`;
+      return d.why === "kin" ? `${a} was fed from the village granary (kin); it holds ${esc(d.store)}`
+        : `${a} got ${esc(d.food)} food from the village granary (${esc(d.why)}); it holds ${esc(d.store)}`;
+    }
+    case "cold": {  // Engine 158 (F-C): a winter night with no wood for a family's hearth
+      const fam = Number.isInteger(d.household) && V.families[d.household];
+      return `the ${fam ? esc(fam.surname) + " family's" : "a family's"} hearth was cold tonight` +
+        (Array.isArray(d.members) && d.members.length ? ` (${d.members.map(who).join(", ")})` : "");
+    }
     case "commission": {
       const paid = [d.to, d.payees].find(xs => Array.isArray(xs) && xs.length) || [];  // the first that names anyone
       return `market commission: ${esc(d.coin)} coin on ${esc(d.meals)} meal(s), to ` +

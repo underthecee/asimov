@@ -283,10 +283,11 @@ class Player:
             give, want = act.get("give"), act.get("want")  # deal-1: the two sides of an offer
             later = act.get("later")  # contract-1: what each side promises for later, and when it falls due
             if later is not None and not (action in OFFER_ACTS and self._contract_params() is not None
-                                          and later_ok(later, TICKS_PER_DAY, self._later_counts())):
+                                          and later_ok(later, TICKS_PER_DAY, self._later_counts(), self._work_route())):
                 raise ValueError("act: later goes only on an offer, in a world whose stakes hold contracts: "
                                  f"{{give, want, due}}, counts of food and coin (Engine 157: and of the world's goods), "
-                                 f"due at noon or dusk ({later!r})")
+                                 f"due at noon or dusk (Engine 158: and work, with the contracts key `work` on) "
+                                 f"({later!r})")
             if (action in OFFER_ACTS) != (give is not None or want is not None) or action in OFFER_ACTS and not (
                     _is_int(target) and offer_side_ok(give, self._counts()[2:]) and offer_side_ok(want, self._counts()[2:])
                     and not (offer_empty(give) and offer_empty(want) and later is None)):

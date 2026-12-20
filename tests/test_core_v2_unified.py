@@ -266,8 +266,8 @@ def test_engine_130_controls(tmp_path, monkeypatch, before_139):
     sandbox.run(3)
     if before_139:
         assert digest(sandbox) == "58986e81045b88ab575f6bfc01a5d7a73dc836023834f659b327f573e0232334"
-    else:
-        assert digest(sandbox) == "37d8cd9d7cb5fd814531a7236a683fff1c38f9f574f15c0fb01dbf563cc5739c"
+    else:  # Engine 158: its prompts re-roll the stub's replies (157's, as no_engine_158 gives: 37d8cd9d...)
+        assert digest(sandbox) == "024b916e2e8407e1043cc84b595da72c5931de3014253ca39c680990ff0a579a"
 
 
 def test_batch_and_live_start_the_same_world(tmp_path, monkeypatch):

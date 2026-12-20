@@ -34,8 +34,9 @@ from .sim import ENGINE_VERSION, TICKS_PER_DAY, Sim
 
 KEEP = 50
 # Engine 157: the keyed events a day's line counts (civic's granary buys and draws and gifts to the village, market's
-# commissions), so a keyed soak shows its keys at work as well as its ledgers balanced
-KEYED_KINDS = ("store_in", "store_out", "chest_gift", "commission")
+# commissions), so a keyed soak shows its keys at work as well as its ledgers balanced; Engine 158 (F-C): and the
+# hearth's cold nights (its shelf's buys and draws are store_in and store_out)
+KEYED_KINDS = ("store_in", "store_out", "chest_gift", "commission", "cold")
 
 
 def max_rss_mb() -> int:
@@ -182,12 +183,24 @@ def main():
     ap.add_argument("--standing", action="store_true", help="K2: kept words heard of, vouching and aid")
     ap.add_argument("--market-commission", action="store_true", help="K3: traders paid a commission a meal, no wage")
     ap.add_argument("--living-aim-trade", action="store_true", help="F3b, with --core-v2: trade intentions end settled")
+    # Engine 158's keys (world.add_flags has their words), with --core-v2
+    ap.add_argument("--hearth", action="store_true",
+                    help="F-C, with --core-v2 --civic: the winter hearth's wood, the village shelf and light_hearth")
+    ap.add_argument("--contracts-work", choices=["hirer", "for"], default=None,
+                    help="F-B, with --core-v2: a held body's offer may promise coin for work at a plot (a soak holds "
+                         "no body, so it makes none: the key's world is started and checked as one)")
     args = ap.parse_args()
     if args.talk_declare and not args.core_v2:
         ap.error("--talk-declare requires --core-v2")
     if args.living_aim_trade and not args.core_v2:
         ap.error("--living-aim-trade requires --core-v2 (its living wants and aim_on)")
-    keys = {k: True for k in ("civic", "standing", "market_commission", "living_aim_trade") if getattr(args, k)}
+    if args.hearth and not (args.core_v2 and args.civic):
+        ap.error("--hearth requires --core-v2 --civic (the chest buys its shelf off the goods stall)")
+    if args.contracts_work and not args.core_v2:
+        ap.error("--contracts-work requires --core-v2 (contracts, with goods work and side work)")
+    keys = {k: True for k in ("civic", "standing", "market_commission", "living_aim_trade", "hearth") if getattr(args, k)}
+    if args.contracts_work:
+        keys["contracts_work"] = args.contracts_work
     if args.check:
         res = check(args.check, args.out)
         print(json.dumps({k: v for k, v in res.items() if k != "per_day"}, indent=1))

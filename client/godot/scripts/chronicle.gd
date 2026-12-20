@@ -219,9 +219,17 @@ static func ranked_events(evs: Array, me_id: int, names: Dictionary, tbl, ctx: D
 				item = _item(e, "recovered", "%s got well." % _who(names, who, true), pd)
 		elif kind == "store_out":
 			if inside and (actor == me_id or kin.has(actor)):
-				var n := maxi(1, _int(d.get("food"), 1))
-				item = _item(e, "granary", ("You drew %d food from the village granary." % n) if actor == me_id
-						else "%s drew %d food from the village granary." % [_who(names, actor, true), n], pd)
+				# Engine 158 (F-C): the village shelf's wood for a household's hearth (why "hearth") and its remedy for
+				# the sick (why "sick") leave the village store by the same event as the granary's food
+				var who := "You" if actor == me_id else _who(names, actor, true)
+				if _int(d.get("wood"), 0) > 0:
+					item = _item(e, "granary", "%s took %d wood from the village shelf for the hearth." % [who, _int(d["wood"])], pd)
+				elif _int(d.get("remedy"), 0) > 0:
+					item = _item(e, "granary", "%s took a remedy from the village shelf." % who, pd)
+				else:
+					var n := maxi(1, _int(d.get("food"), 1))
+					item = _item(e, "granary", ("You drew %d food from the village granary." % n) if actor == me_id
+							else "%s drew %d food from the village granary." % [_who(names, actor, true), n], pd)
 		if not item.is_empty():
 			out.append(item)
 	# a household's first sign: the earliest of each household's in the span (signs are the view's, each citing its event)

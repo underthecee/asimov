@@ -12,6 +12,10 @@ from .sim_base import DEFAULT_STEP_TICKS, IDLE_TICKS, SUB, WORKPLACE, _is_int
 # can be planned: at engine 6 it took a hunger crisis, and 13 of 22 4B guard-days had none.
 # verbs-1 (B4): these lists are read from the verb table (verbs.py), each the literal it was, in its order.
 ACTIVITY_PLACE = {"socialize": "plaza", "shop": "market", "explore": "woods"}  # work: WORKPLACE; else home
+# Engine 158 (playtest P1, §3.1): a walker the player's line stopped inside the player's place is with the player while
+# it waits there, so its answer is in reach (not `apart`) and a hand-over to it lands. A seam: False for 157, and the
+# presence check (invariants.presence_violations) reads it here too.
+HEAR_INSIDE = True
 
 
 class Movement:
@@ -130,12 +134,25 @@ class Movement:
     def _near(self, a: dict, b: dict) -> bool:
         """reach-1 (B1.3): whether a person act, a line or a handover between the two can happen. With the
         player's body on either side it is reach at the act's own time: one place, or one of them in the open
-        and their tiles at most REACH apart, so a walker can be reached on its way. Between two villagers it
-        is `_together`, as ever, so a world with no player is untouched."""
+        and their tiles at most REACH apart, so a walker can be reached on its way, or (Engine 158) a walker halted
+        inside the player's place (_waits_inside). Between two villagers it is `_together`, as ever, so a
+        world with no player is untouched."""
         held = self.state.get("player", {}).get("agent")
         if held is None or held not in (a["id"], b["id"]):
             return self._together(a, b)
-        return self._within(a, b, REACH)
+        return self._within(a, b, REACH) or self._waits_inside(a, b)
+
+    def _waits_inside(self, a: dict, b: dict) -> bool:
+        """Engine 158 (P1): the player's body stands at a place and the other side is a walker halted (_halted) on a
+        tile of it (_inside): while it waits there, the two are together. Built on _inside, so a test that switches
+        that off switches this off too."""
+        if not HEAR_INSIDE:
+            return False
+        held = self.state.get("player", {}).get("agent")
+        if held is None or held not in (a["id"], b["id"]):
+            return False
+        x, y = (a, b) if a["id"] == held else (b, a)
+        return self._halted(y) and self._inside(x, y)
 
     def _halted(self, a: dict) -> bool:
         """Standing on its way because the player stopped it (a `halt` re-based its route) and not yet off again."""

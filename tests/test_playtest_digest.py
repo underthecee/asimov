@@ -554,6 +554,58 @@ def test_honesty_civic_and_rest_from_engines_155_to_157_and_wave_f(tmp_path):
     assert json.loads(r.stdout)["honesty"]["unheld"]["n"] == 3
 
 
+def test_the_hearth_shelf_and_the_stipend_are_neither_granary_nor_watch(tmp_path):
+    """Engine 158 (F-C): the healers' stipend is a produce of coin from the chest "for" "healer", and the village
+    shelf's buys and draws are a store_in or store_out of wood or a remedy (no food). The digest tells each apart from
+    the watch's wage and the granary's food, as a part of its own that a world without them doesn't carry, and never
+    says "None" food for them."""
+    run = tmp_path / "run"
+    run.mkdir()
+    events = []
+
+    def ev(tick, kind, actor, data, parents=(), origin="rule"):
+        events.append({"id": len(events), "tick": tick, "kind": kind, "origin": origin, "actor": actor,
+                       "data": data, "parents": list(parents), "mind": None})
+        return len(events) - 1
+
+    ev(0, "genesis", None, {"engine": "158", "seed": 9, "order": "id", "ticks_per_day": 144, "map": {},
+                            "population": {"agents": [{"id": i, "name": n, "role": r}
+                                                      for i, (n, r) in enumerate(WORLD_AGENTS)],
+                                           "families": [{"id": 0, "surname": "Arden", "members": [0, 1, 2, 3, 4, 5]}],
+                                           "stakes": {"civic": {"float": 60}, "hearth": {"at": 108}}}},
+       origin="chance")
+    hold = ev(10, "possess", 3, {"agent": 3}, origin="player")
+    ev(108, "produce", 3, {"coin": 18, "from": "chest", "for": "healer"})
+    ev(109, "produce", 2, {"coin": 6, "from": "chest"})
+    ev(143, "store_in", None, {"food": 3, "coin": 6, "price": 2, "rot": 5, "room": 4, "chest": 119, "store": 9})
+    ev(143, "store_in", None, {"wood": 4, "coin": 4, "price": 1, "room": 9, "chest": 115, "store": 4})
+    ev(143, "store_in", None, {"remedy": 1, "coin": 3, "price": 3, "room": 3, "chest": 112, "store": 1})
+    out = ev(150, "store_out", 4, {"remedy": 1, "why": "sick", "to": 4, "store": 0})
+    ev(150, "spent", 4, {"goods": {"remedy": 1}, "on": "sick"}, [out])
+    out = ev(252, "store_out", 0, {"wood": 1, "why": "hearth", "household": 0, "store": 3})
+    ev(252, "spent", None, {"goods": {"wood": 1}, "on": "hearth", "household": 0, "store": 1}, [out])
+    ev(300, "release", 3, {"agent": 3}, [hold], "player")
+    with open(run / "events.jsonl", "w") as f:
+        f.writelines(json.dumps(e) + "\n" for e in events)
+    r = _run(run)
+    assert r.returncode == 0, r.stderr
+    lines = r.stdout.splitlines()
+    for want in ["- Day 1 18:00 the village chest paid you 18 coin, the healers' stipend",
+                 "- Healers' stipend from the village chest: 1 payment, 18 coin",
+                 "- Watch pay from the village chest: 1 payment, 6 coin",
+                 "- Granary bought in: 3 food for 6 coin (1 night)",
+                 "- Village shelf bought in: 4 wood, 1 remedy for 7 coin (2 buys)",
+                 "- Village shelf handed out: 1 wood, 1 remedy (hearth 1, sick 1)"]:
+        assert want in lines, want
+    assert "None" not in r.stdout and "Granary handed out" not in r.stdout
+    c = json.loads(_run(run, "--json").stdout)["civic"]
+    assert c["stipend"] == {"n": 1, "coin": 18} and c["watch_pay"] == {"n": 1, "coin": 6, "below_wage": 0}
+    assert c["granary_in"] == {"n": 1, "food": 3, "coin": 6} and c["granary_out"]["n"] == 0
+    assert c["shelf_in"] == {"n": 2, "wood": 4, "remedy": 1, "coin": 7}
+    assert c["shelf_out"] == {"n": 2, "wood": 1, "remedy": 1, "why": {"hearth": 1, "sick": 1}}
+    assert pd.shelf_words({"wood": 2, "remedy": 3}) == "2 wood, 3 remedies" and pd.shelf_words({}) == "nothing"
+
+
 def test_private_reckoning_is_dropped_from_breach_and_mend_only():
     """PRIVATE is the reckoning of a promise's breach and its mend; every other event's `why` is the world's word."""
     breach = {"kind": "breach", "data": {"contract": 3, "to": 1, "owed": {"food": 1}, "why": "wouldn't", "paid": 4,

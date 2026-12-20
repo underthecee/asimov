@@ -22,7 +22,8 @@ A row:
            the player's body's; "cooldown" holds a player's rolled act to the deliberation cooldown; the rest
            say what the handler checks: "reach" (the target at one place with the body, or within a tile),
            "sight", "kin", "market", "coin", "food", "ask" (an ask aimed at the body), "walker", "beside" (the
-           thing on the body's tile or the next one), "carried" (the thing in its hands), "hands" (a hand free).
+           thing on the body's tile or the next one), "carried" (the thing in its hands), "hands" (a hand free),
+           "home" (the body at its own home; Engine 158's light_hearth).
   cost     sim-minutes the act holds the player's body (B2.3). 0: words, answers, a walk, a call.
   kind     how it runs. "now": it settles where the body is when it applies. "ask": the same, and its
            target may say no. "reach": the body goes to its
@@ -235,6 +236,12 @@ VERBS = {
                        reasons=("gave to the village", "not at plaza", "no coin to give", "no food to give",
                                 "not offered"),
                        label="Give to the village chest", doing="give to the village chest"),
+    # Engine 158 (F-C, the key `hearth`): at home on a winter day, from 17:00 until the night's burn (18:00), the
+    # player's body lights its family's hearth with one wood it holds (Economy._do_light_hearth), as no rule spends a
+    # held body's wood; the burn then finds the family warm. The client asks it (PD7), never a rule.
+    "light_hearth": _row(("player",), "_do_light_hearth", needs=BODY + ("home",),
+                         reasons=("lit the hearth", "not at home", "already lit", "no wood", "not offered"),
+                         label="Light the hearth (1 wood)", doing="light the hearth"),
     # A plan's block or an intent's step, never an action on the menu (go_market is).
     "shop": _row(("mind",), "_do_step", needs=("coin",), kind="activity", step=6,
                  reasons=("heading to market", "bought", "had enough", "no coin", "no stock", "time ran out"),
@@ -421,6 +428,11 @@ REASONS = {
     "not at plaza": {"you": "you aren't at the plaza"},
     # Engine 157 K1 (--civic): a guard's watch the chest paid short (Economy._wage's failed `watch` receipt)
     "chest short": {"you": "the village chest couldn't pay all of your wage"},
+    # Engine 158 (F-C): light_hearth
+    "lit the hearth": {"you": "the hearth is lit for the night"},
+    "not at home": {"you": "you aren't at home"},
+    "already lit": {"you": "your hearth is already lit tonight"},
+    "no wood": {"you": "you have no wood"},
 }
 
 
@@ -466,8 +478,10 @@ PLAYER_STEPS = ("go", "roam") + WORK_ACTS
 SELL_FOOD_ACTS = _names(lambda r: r["handler"] == "_do_sell_food")      # Engine 157 (P1-4): a held body's sale of food
 CHEST_ACTS = _names(lambda r: r["handler"] == "_do_give_chest")          # Engine 157: a gift to the village chest
 COUNT_ACTS = SELL_FOOD_ACTS + CHEST_ACTS                                 # an act that may name how many (`count`)
+HEARTH_ACTS = _names(lambda r: r["handler"] == "_do_light_hearth")       # Engine 158 (F-C): a winter night's hearth
+# economy-1: the player's own buy and dose, its acts at the goods stall; Engine 157's sale and gift; Engine 158's hearth
 GOODS_ACTS = _names(lambda r: r["handler"] in ("_do_buy_good", "_do_take_remedy")) + STALL_ACTS + WORK_ACTS \
-    + COUNT_ACTS  # economy-1: the player's own buy and dose, its acts at the goods stall; Engine 157's sale and gift
+    + COUNT_ACTS + HEARTH_ACTS
 NO_TARGET = [name for name in DELIBERATE_ACTIONS if VERBS[name]["takes"] is None]   # the reply schema's lists
 PERSON_ACTIONS = tuple((name, VERBS[name]["among"]) for name in DELIBERATE_ACTIONS if VERBS[name]["takes"] == "person")
 MENU = {name: VERBS[name]["words"]["menu"] for name in DELIBERATE_ACTIONS}

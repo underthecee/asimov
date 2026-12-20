@@ -3,7 +3,7 @@ import json
 from dataclasses import dataclass, fields
 
 from .goods import stake as goods_stake
-from .sim import CIVIC, CONSENTS, MARKET, STANDING, STRIDE, TALK_DEFAULTS
+from .sim import CIVIC, CONSENTS, HEARTH, MARKET, STANDING, STRIDE, TALK_DEFAULTS
 from .things import DEFAULTS as THING_DEFAULTS
 
 
@@ -89,7 +89,11 @@ def world_options(flags: dict) -> dict:
                 # civic endowment on the generated population
                 civic=json.loads(json.dumps(CIVIC)) if get("civic") else None,
                 standing=dict(STANDING) if get("standing") else None,
-                market=dict(MARKET) if get("market_commission") else None)
+                market=dict(MARKET) if get("market_commission") else None,
+                # Engine 158's keys, off unless asked for (never in CORE_V2 or SANDBOX): F-C's hearth (sim.HEARTH,
+                # with civic) and F-B's contracts key `work` (contracts.WORK_ROUTES: "hirer" or "for")
+                hearth=json.loads(json.dumps(HEARTH)) if get("hearth") else None,
+                work=get("contracts_work"))
 
 
 def core_v2_stakes(living_who: int = 0, **flags) -> dict:
@@ -173,6 +177,8 @@ class WorldSpec:
     standing: bool = False           # Engine 157 K2
     market_commission: bool = False  # Engine 157 K3 (the stake is `market`)
     living_aim_trade: bool = False   # Engine 157 F3b (a living row: aim_trade)
+    hearth: bool = False             # Engine 158 F-C (the stake is `hearth`)
+    contracts_work: str | None = None  # Engine 158 F-B (the contracts key `work`: "hirer" or "for")
 
     @classmethod
     def from_flags(cls, m):
@@ -259,6 +265,12 @@ class WorldSpec:
             problems.append(f"--living-{experiments[0].replace('_', '-')} requires --living --living-triggers wants")
         if self.living_aim_trade and not (self.living and self.living_triggers == "wants" and self.living_aim_on):
             problems.append("--living-aim-trade requires --living --living-triggers wants --living-aim-on")
+        if self.hearth and not (self.civic and self.goods and self.goods_stall):  # Engine 158 (F-C)
+            problems.append("--hearth goes with --civic and --goods --goods-stall: the chest buys its shelf off the "
+                            "goods stall")
+        if self.contracts_work and not (self.contracts and self.goods_work and self.goods_side):  # Engine 158 (F-B)
+            problems.append("--contracts-work goes with --contracts and --goods-work --goods-side: the work is at a "
+                            "source, and a hand that is not a farmer's works its units by the side rule")
         return problems
 
     def reopen_problems(self, sim, out, preset_name=None) -> list[str]:
@@ -336,6 +348,11 @@ class WorldSpec:
                 problems.append(f"{out} was started without --{name}; it applies to a new world")
         if self.living_aim_trade and not (sim._life() or {}).get("aim_trade"):
             problems.append(f"{out} was started without --living-aim-trade; it applies to a new world")
+        if self.hearth and "hearth" not in sim.state.get("stakes", {}):  # Engine 158
+            problems.append(f"{out} was started without --hearth; it applies to a new world")
+        if self.contracts_work and (sim.state.get("stakes", {}).get("contracts") or {}).get("work") != self.contracts_work:
+            problems.append(f"{out} was started without --contracts-work {self.contracts_work}; it applies to a new "
+                            f"world")
         params = sim._talk_params()
         consent = params["consent"]
         if self.consent and self.consent != consent:
@@ -553,6 +570,17 @@ def add_flags(ap):
     ap.add_argument("--market-commission", action="store_true",
                     help="Engine 157 K3, a new world only: traders get no bench wage; each meal sold at the market pays "
                          "a commission (2 coin) to the traders at work there. Not part of --sandbox or --core-v2")
+    ap.add_argument("--hearth", action="store_true",
+                    help="Engine 158 (F-C), a new world only, with --civic and the goods stall: on a winter night each "
+                         "family burns a wood at 18:00 or its hearth goes cold (its home's midnight catch doubles); the "
+                         "chest stocks a village shelf of wood and remedies before and through winter; one adult a "
+                         "household lays in the winter's wood on the harvest day. Not part of --sandbox or --core-v2")
+    ap.add_argument("--contracts-work", choices=["hirer", "for"], default=None,
+                    help="Engine 158 (F-B), a new world only, with --contracts and --goods-work --goods-side: an offer "
+                         "you make may promise coin for work at a field plot (its later's work: the plot, 1 to 3 "
+                         "units, one of your household it is for), and pay_after dates the coin a slot after it; the "
+                         "food the work makes is promised on to you (hirer) or to whom it was for (for). Not part of "
+                         "--sandbox or --core-v2")
     ap.add_argument("--core-v2", action="store_true",
                     help="sandbox plus living wants, persistent aims, plan steps, reconnects, promise causes, "
                          "today's memory, ledger decisions and typed confirmation of promises")

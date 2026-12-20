@@ -125,6 +125,13 @@ def main(argv=None):
     if args.mind is None:
         args.mind = (persist.config(args.out).get("mind") if args.resume else None) or "stub"
     options = spec.start_kwargs()
+    if args.resume:  # Engine 158: a key a new world takes, which a resume can't add (run.json records the world's)
+        cfg = persist.config(args.out)
+        if spec.hearth and "hearth" not in cfg:
+            raise SystemExit(f"{args.out} was started without --hearth; it applies to a new world")
+        if spec.contracts_work and (cfg.get("contracts") or {}).get("work") != spec.contracts_work:
+            raise SystemExit(f"{args.out} was started without --contracts-work {spec.contracts_work}; it applies to a "
+                             f"new world")
     goods = options["goods"]
     if goods is not None:
         if args.goods_coin_pct is not None:

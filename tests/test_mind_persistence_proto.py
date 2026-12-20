@@ -136,8 +136,8 @@ def test_key_off_matches_core_queue_bytes(tmp_path, monkeypatch, before_139):
     digest = log_digest_as((tmp_path / "original.jsonl").read_bytes(), "135")
     if before_139:
         assert digest == "0bc77ffed8e38b816e398d2de1adddcc12407d6f5ed69c2a67770bd509e8437c"
-    else:
-        assert digest == "bf1bab0f1944546915a6c77b5898684d1dafe116708fa6b572cb18edf39e696c"
+    else:  # Engine 158: its prompts re-roll the stub's replies (157's, as no_engine_158 gives: bf1bab0f...)
+        assert digest == "9b983b9ae76cf348fe9dfffbea9fbdc545dd7d30ed40df74e76d38685d462478"
 
 
 def test_persistence_needs_wants_but_not_ledger_sides():

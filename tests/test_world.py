@@ -346,6 +346,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "155": "9e6dd483e7ac1ec4649085f764b225ca7687a0aaa2bfca61843c070a917f4c4f",  # unmuzzle unheld dialogue, context relays & come-over, spoken cap 40, sayback agree chips, goods handover settles & free-aid interpret guard (name only here)
           "156": "299f6de989eb5ee8d87c83eef539ff86419c37248dfdfd62e6dc7f2e2dc1508d",  # P0 honest unheld replies, give settles promises, narration/question-gift guards, silence isn't refusal & work where you stand; weighted deed memory, aim since-then, today-between, makers/tithe lines & heard-again: this world differs from 155 by the tithe sentence `_economy` ends with (F5) and its supply sales weighing as deeds at bedtime (F1) (checked: with every 156 seam off, conftest `no_engine_156`, and the name set back it hashes 155's)
           "157": "f79f573a10ff2720f1c0b252acf58abfd8a3b9a75d4a17729101669482eafbff",  # village chest & granary, standing & market commission keys (off by default); work for another, two-good deals & later goods, held food sold by hand, the owed walk to meetings, give to the chest, trade aims; repayments weigh as deeds: this world differs from 156 by Today's repeated talks shown as one line (F7, TODAY_COMPACT) and the season sentence `_economy` ends with (F8a, SEASON_LINE) (checked: with every 157 seam off, conftest `no_engine_157`, and the name set back it hashes 156's)
+          "158": "f44ce90f7f66b56cd536c9b588877d8ef71f5d9e56d9c9b0ef2d59e8c6f5e148",  # winter hearth wood, the village shelf & light_hearth (--hearth) and a promise of work (contracts key `work`), both off by default; held food never feeds a dependant by rule; halted listeners inside a place hear, the choose clock & decide's where, a claim heard earlier: this world asks none of those prompts and holds no body, so only the name differs from 157 (checked: with the name set back it hashes 157's, with the seams on and with every 158 seam off, conftest `no_engine_158`)
           "144": "c438035e3aaa7f3ca23f2e90e058dc95e0bd896d88718a96795a5e93b9716930",  # full-goods typed gifts, untimed co-visits, and zero-blindfold unified answer prompts (name only here)
           "138": "e64d58e27de9638c348f709f62987099e03db9fc26111e8140c4b9d50412dd0f",  # declare off: name only
           "137": "91cb82567c0cfd009bf26cefb1d3430ac3dba9606ff16335fe82a583bb5d4330",  # records off: name only
@@ -650,6 +651,22 @@ GOLDEN_CORE_V2 = {
                                        "6a6de716d70f5551154ff3a35d6d1914d9ba2ce35db1ad5517488a38fac5af1a",
                                        "ea60115804afd416ba9e980cd9ccb162757b3c06e008720d9ed73db800f2ad71"),
     },
+    # (checked: with every 158 seam off, conftest `no_engine_158`, each of these hashes 157's, name set back; with the
+    # seams on, sim_voice.HEARD_EARLIER's heard-again prompts move the logs and the prompt chains, never the state)
+    "158": {
+        "core-v2": ("4d63fc44d3083475671a28ccfcdaeb49769e4ed7e7ae6b8e76deefa28b4f37ad",
+                    "844b3de7456aad811046c98c5c1888d695457a0dca4a422a547145be0d52b112",
+                    "e671b0dbd11f58dbc5af57fe88b1264e0434aeb2c14083df40d9e7c6c18824bc"),
+        "core-v2+records": ("48fc614f2f99661b92a57e50d41283b8c3e4c0ac5465773f1154c09cbd7fdc3e",
+                            "63613e61aaffd8c3d2168cb0e0e43582f080fd95aa91a730fb558039113b4c3f",
+                            "e9bbfe49a48e6631f6a02feb8ad2d37ded43a71cfcb78f1c629a812030839926"),
+        "core-v2:no-declare": ("bb0590f73a0ae2ec49405430afcd44caade9e3d4fab49da1a28282d3b3689f7f",
+                               "135830b3ac5bfa8d44487c43e8184f49d47cb09c20532ed82f84067857daa024",
+                               "caeb41299970eddb2951bdb1d8444fa4651440999e64aef95a2f142d4c9922bb"),
+        "core-v2+records:no-declare": ("7b5de76b6392886dadd6e55293104f7c20337d10a7aae7270b9f5e9246a41e13",
+                                       "fa2b51270beb8a5271664aadd1cedeefcec99108420644bc18880d73023930ee",
+                                       "ea60115804afd416ba9e980cd9ccb162757b3c06e008720d9ed73db800f2ad71"),
+    },
 }
 # Engine 157: the same scripted world with the three keys (civic, standing, market commission) on, as a new world asks
 # for them (persist.start records them in genesis); pinned from 157 on, the keys having no world before it
@@ -657,6 +674,11 @@ GOLDEN_KEYED = {
     "157": {
         "core-v2+civic+standing+market": ("bdc382d9f1786cf5eea62530daf9fd6ab538175e59f310ac6d19d1ca1af6a965",
                                           "5a2fa87e1ede76c94c350eecb842f846a8131cdcf5a9a39f2dfaacc9c37b2ea1",
+                                          "2318c35d58998e02e2592df99104914a8951754f4fbc4b0ec9f6284ca0e49ab5"),
+    },
+    "158": {  # (checked: with every 158 seam off, conftest `no_engine_158`, it hashes 157's, name set back)
+        "core-v2+civic+standing+market": ("8862fe74313aa94c06345cbc62961afcb28e33259ffd0f5f8609ee064b09b168",
+                                          "d3c5f2808fa1c1df4788f0522b52fb48466480d5ef41ef88f8ab1ff14efe5aef",
                                           "2318c35d58998e02e2592df99104914a8951754f4fbc4b0ec9f6284ca0e49ab5"),
     },
 }
