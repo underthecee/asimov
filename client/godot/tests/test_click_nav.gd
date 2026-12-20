@@ -4,9 +4,12 @@
 # browser's first press, which only gives the page the keys.
 # Lane 7 slice B: the goods stall as something to click (after people and things), arriving at it as soon as you stand
 # at the market, and the words by the pointer that say what a click would do.
+# 2026-12-19: the notice board at the plaza the same way (after the stall; map_view.notice_board_rect, drawn while the
+# view reads the chest), arrived at as soon as the view reads it or beside it. A click is the act: there is no list.
 extends SceneTree
 
 const ClickNav := preload("res://scripts/click_nav.gd")
+const MapView := preload("res://scripts/map_view.gd")
 
 var bad := []
 
@@ -93,6 +96,41 @@ func _init() -> void:
 	check(nav.arrived(Vector2i(7, 0), [], [])["kind"] == "goods_stall", "beside the stall")
 	nav.cancel()
 
+	# the notice board: under people, things, work sources and the stall, over the ground; arrived at as soon as the
+	# view reads the chest (at the plaza: `at_board`), or beside it
+	var board := Rect2(Vector2(400, 120), Vector2(60, 64))
+	p = ClickNav.pick(Vector2(430, 150), frame, 1, [4, 5], things, stall, [], board)
+	check(p["kind"] == "notice_board" and p["id"] == -1 and p["tile"] == ClickNav.tile_at(board.get_center(), frame),
+			"a click on the notice board: %s" % [p])
+	p = ClickNav.pick(Vector2(300, 230), frame, 1, [4, 5], things, Rect2(), [], Rect2(Vector2(280, 200), Vector2(60, 64)))
+	check(p["kind"] == "person" and p["id"] == 5, "someone before the board: %s" % [p])
+	p = ClickNav.pick(Vector2(105, 95), frame, 1, [4, 5], things, Rect2(), [], Rect2(Vector2(80, 60), Vector2(60, 64)))
+	check(p["kind"] == "thing" and p["id"] == 30, "a thing before the board: %s" % [p])
+	var framed := frame.duplicate()
+	framed["sources"] = {9: Vector2(430, 180)}
+	p = ClickNav.pick(Vector2(430, 178), framed, 1, [4, 5], things, Rect2(), [{"id": 9, "kind": "plot", "pos": [20, 14]}], board)
+	check(p["kind"] == "source" and p["id"] == 9, "a plot before the board: %s" % [p])
+	p = ClickNav.pick(Vector2(430, 150), frame, 1, [4, 5], things, board, [], board)
+	check(p["kind"] == "goods_stall", "the stall before the board: %s" % [p])
+	p = ClickNav.pick(Vector2(500, 60), frame, 1, [4, 5], things, stall, [], board)
+	check(p["kind"] == "ground", "the ground beside the board: %s" % [p])
+	check(ClickNav.pick(Vector2(430, 150), frame, 1, [], things)["kind"] == "ground", "a board away from the plaza")
+	nav.set_goal({"kind": "notice_board", "id": -1, "tile": Vector2i(8, 0)})
+	check(nav.active() and nav.step_dir(Vector2i(0, 0)) == Vector2i(1, 0), "walking to the board")
+	check(nav.arrived(Vector2i(0, 0), [], []).is_empty(), "at the board from afar")
+	check(nav.arrived(Vector2i(3, 0), [], [], false, true)["kind"] == "notice_board", "the chest read, not at the board")
+	check(nav.arrived(Vector2i(3, 0), [], [], true, false).is_empty(), "at the market is at the board")
+	check(nav.arrived(Vector2i(7, 0), [], [])["kind"] == "notice_board", "beside the board")
+	nav.cancel()
+	# where the map draws it: at the top of the plaza, a tile and a half wide and 1.6 tall, its foot 2 tiles in
+	var to_screen := func(t: Vector2) -> Vector2: return (t - Vector2(10, 10)) * 40.0
+	var br := MapView.notice_board_rect({"plaza": {"rect": [0, 0, 10, 8]}}, to_screen, 40.0)
+	check(br.is_equal_approx(Rect2(Vector2(-230, -384), Vector2(60, 64))), "the board's rect: %s" % [br])
+	var small := MapView.notice_board_rect({"plaza": {"rect": [0, 0, 4, 4]}}, to_screen, 40.0)
+	check(small.is_equal_approx(Rect2(Vector2(-344, -424), Vector2(48, 64))), "a small plaza's board: %s" % [small])
+	check(MapView.notice_board_rect({}, to_screen, 40.0) == Rect2() and MapView.notice_board_rect({"plaza": {"rect": [0, 0]}}, to_screen, 40.0) == Rect2(),
+			"a board with no plaza")
+
 	# what a click would do, by the pointer
 	var names := {4: "Ari Kaor", 5: "Bo Lin", 6: "Cy Moss"}
 	var tl := [{"id": 30, "kind": "berries", "pos": [1, 1]}, {"id": 31, "kind": "bench", "pos": [2, 1]}, {"id": 32, "kind": "kite_new", "pos": [3, 1]}]
@@ -104,6 +142,7 @@ func _init() -> void:
 	check(ClickNav.hover_label({"kind": "thing", "id": 31}, names, [], [], tl) == "Click to use · Your bench", "hover on a bench")
 	check(ClickNav.hover_label({"kind": "thing", "id": 32}, names, [], [], tl) == "Click to use · Kite new", "hover on a new kind")
 	check(ClickNav.hover_label({"kind": "goods_stall", "id": -1}, names, [], [], tl) == "Click to trade · Goods stall", "hover on the stall")
+	check(ClickNav.hover_label({"kind": "notice_board", "id": -1}, names, [], [], tl) == "Click to read · Notice board", "hover on the board")
 	for none in [{"kind": "self", "id": 1}, {"kind": "ground", "id": -1}, {}]:
 		check(ClickNav.hover_label(none, names, [4], [5], tl) == "", "hover words for %s" % [none])
 
@@ -123,7 +162,8 @@ func _init() -> void:
 	check(not desk_intro.consume_web_focus(false), "a desktop press after the vignette was swallowed")
 
 	if bad.is_empty():
-		print("click nav: ok (you, someone, a thing, the goods stall, the ground; x then y; arriving beside them or at the market;"
+		print("click nav: ok (you, someone, a thing, the goods stall, the notice board, the ground; x then y; arriving beside"
+				+ " them, at the market or where the chest is read; the board's rect;"
 				+ " the words by the pointer; the browser's first press, and none swallowed after the vignette)")
 	else:
 		for b in bad:

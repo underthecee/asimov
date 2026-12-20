@@ -2,11 +2,12 @@
 # economy-1 step 1 on the client: the welcome's goods as a table (a list of rows or a map of them; none in a world
 # without goods), the words for made, spent, a supply buy and "none to sell", the pockets' badges (a picture where
 # art.gd has one, a labelled pill for a good from tomorrow, nothing at all without goods) and where the strip sits
-# on a narrow screen; the journal's log lines and its People tab's key; the stage's goods lines and E heading;
-# the recap's count of goods made and bought.
+# on a narrow screen; the journal's log lines and its People tab's key; the stage's goods lines; the recap's count
+# of goods made and bought.
 # Engine 157 (P1-4): the goods stall's food row (stall_ui.gd), which sells a held body's spare food: when it shows,
-# its numbers and words, its keys and chips (which emit sell_food and send nothing), its receipts in the foot, the
-# E list's nudge, and a page without the offer (E156) laid out as before.
+# its numbers and words, its keys and chips (which emit sell_food and send nothing), its receipts in the foot, and a
+# page without the offer (E156) laid out as before. (The E list's "Sell your spare food" nudge is gone with the list,
+# 2026-12-19: the page opens on a click on the goods stall.)
 extends SceneTree
 
 const GoodsTable := preload("res://scripts/goods_table.gd")
@@ -163,7 +164,7 @@ func _init() -> void:
 		for want in [120.0, 300.0, 600.0]:
 			var r: Rect2 = Pockets.layout_rect(vp, want, keys_w)
 			check(r.position.y >= vp.y - 52 and r.end.y <= vp.y and r.end.x <= vp.x - 14.0 and r.position.x >= keys_w, "the strip at %s: %s" % [vp, r])
-			check(not r.intersects(Rect2(vp - Vector2(330, 290), Vector2(316, 230))), "the strip enters the E list's corner at %s: %s" % [vp, r])
+			check(not r.intersects(Rect2(vp - Vector2(330, 290), Vector2(316, 230))), "the strip enters the lower right corner at %s: %s" % [vp, r])
 	for vp in [Vector2(640, 360), Vector2(640, 480), Vector2(720, 400)]:
 		for want in [140.0, 260.0]:
 			var r: Rect2 = Pockets.layout_rect(vp, want, keys_w)
@@ -193,14 +194,11 @@ func _init() -> void:
 	check(JSON.stringify(Journal.people_key(j.people_rows(me))) != k1, "the People tab's key missed a new place")
 	j.free()
 
-	# the stage: a buy from them or their shortage is in the thread; the E list says whom it is with; narrow screens
+	# the stage: a buy from them or their shortage is in the thread; narrow screens
 	var seen := [evs[2], {"id": 20, "tick": 85, "kind": "receipt", "actor": 1, "data": {"action": "trade", "ok": true, "why": "supplied", "to": 4, "coin": 1, "goods": {"tools": 1}}},
 			{"id": 21, "tick": 86, "kind": "receipt", "actor": 1, "data": {"ok": true, "target": 5, "goods": {"tools": 1}}},
 			{"id": 22, "tick": 86, "kind": "receipt", "actor": 1, "data": {"ok": true, "action": "walk"}}]
 	check(ConvoStage.goods_events(seen, 1, 4).map(func(e): return int(e["id"])) == [12, 20], "the stage's goods lines with Ari")
-	check(ConvoStage.e_heading([{"target": 4}, {"target": 4}], 4, -1, names) == "With Ari Kaor (1–2, E to close)", "E heading: %s" % ConvoStage.e_heading([{"target": 4}, {"target": 4}], 4, -1, names))
-	check(ConvoStage.e_heading([{"target": 9}], 4, 9, {}) == "Here (1, E to close)" and ConvoStage.e_heading([{"label": "x"}], 4, 4, names) == "Here (1, E to close)",
-			"E heading with nobody named")
 	check(ConvoStage.width_for(1280.0) == clampf(1280.0 * 0.46, 420.0, 620.0) and is_equal_approx(ConvoStage.width_for(960.0), 441.6), "the stage's width on a wide screen")
 	for vw in [480.0, 640.0, 720.0, 759.0]:
 		check(vw - 14.0 - ConvoStage.width_for(vw) >= 216.0 and ConvoStage.width_for(vw) >= 250.0, "the stage covers the status plate at %s: %s" % [vw, ConvoStage.width_for(vw)])
@@ -226,7 +224,7 @@ func _init() -> void:
 
 	if bad.is_empty():
 		print("goods ui: ok (the table either way, the words, the pockets' badges and pills, the narrow strip, the journal, the stage, the recap; economy-1: the engine's fixture, the stall, its pay, the body's note, receipts, floats, sounds, offers of goods;"
-				+ " a loss in plain words, a gain in green; Engine 157's food row: its numbers, words, keys, chips, receipts, the nudge, and E156's page as it was)")
+				+ " a loss in plain words, a gain in green; Engine 157's food row: its numbers, words, keys, chips, receipts, and E156's page as it was)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
@@ -436,11 +434,6 @@ func _food_words() -> void:
 	var jv: Dictionary = JSON.parse_string(JSON.stringify(e157))
 	var jf := StallUI.food_sell_of(jv)
 	check(jf == {"have": 9, "keep": 4, "surplus": 5, "price": 2} and jf.values().all(func(x): return typeof(x) == TYPE_INT), "off the engine's JSON: %s" % [jf])
-	# the E list's nudge: only with the row
-	check(StallUI.market_surplus_nudge(e157) == "Sell your spare food (5)" and StallUI.market_surplus_nudge(told) == "Sell your spare food (5)",
-			"the nudge: %s" % StallUI.market_surplus_nudge(e157))
-	check(StallUI.market_surplus_nudge(E156_AT_MARKET) == "" and StallUI.market_surplus_nudge(unasked) == "" and StallUI.market_surplus_nudge(spent) == ""
-			and StallUI.market_surplus_nudge(_offering(E156_AT_MARKET, {"sell_food": [0]})) == "" and StallUI.market_surplus_nudge({}) == "", "a nudge with no row")
 
 	# the row's words: what you hold and keep, a chip for 1 and one for the whole surplus (only one with 1 to spare)
 	var w := StallUI.food_texts(StallUI.food_sell_of(e157))

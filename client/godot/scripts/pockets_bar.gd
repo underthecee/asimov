@@ -1,10 +1,10 @@
 # Lane 4 slice C: your pockets, a small warm strip at the foot of the clean view: your food and coin, and each thing
-# in your hands (--things worlds), from the view the server sent your body. A thing is a chip: with a conversation
-# open on someone the server lets you hand things to, a press hands it to them (C3's second press still gives it);
-# otherwise it opens the E list on that thing. In a --goods world (economy-1) your goods follow your coin, each its
-# picture and count from the welcome's table (goods_table.gd; a good with no picture yet is a labelled badge); a
-# world without goods shows exactly what it did. The strip keeps to the bottom 50 pixels, right of the keys' plate,
-# so the lower right stays clear for the E list (check_frame.py --clean); on a narrow screen it slides left over the
+# in your hands (--things worlds), from the view the server sent your body. A thing is a chip, and a click on it puts
+# it down, or uses it where the server offers only that (pocket_act, 2026-12-19): never a hand-over, which is said in
+# words to whom you are talking with, and never a list. In a --goods world (economy-1) your goods follow your coin,
+# each its picture and count from the welcome's table (goods_table.gd; a good with no picture yet is a labelled
+# badge); a world without goods shows exactly what it did. The strip keeps to the bottom 50 pixels, right of the
+# keys' plate, so the lower right stays clear (check_frame.py --clean); on a narrow screen it slides left over the
 # keys' plate's tail and packs tighter rather than run off the right edge.
 # Lane 7 slice B: in a goods world the body's own state follows its goods: a sick badge while it is sick, and a
 # faded badge for each good its work lacks today (the view's `need`: its work goes at half pace).
@@ -22,9 +22,8 @@ const LEFT_MIN := 180.0   # never left of this (the keys' plate, check_frame.py'
 const WANT_W := 380.0
 const NARROW := 760.0     # a screen narrower than this: a 10 px right margin and tighter padding
 const SLIDE_ROOM := 200.0 # less room than this right of the keys' plate: the strip slides over its tail
-# the widest the keys' plate at the bottom left gets in the clean view (map_view._draw_game_hud): the strip starts right of it.
-# §1.5 #4: E's word there is game_rules.e_label's, of which "work" is the widest (tests/test_game.gd measures them)
-const KEY_HINTS := [["Enter", "say your kept line"], ["WASD", "walk"], ["E", "work"], ["M", "map"], ["J", "journal"]]
+# the widest the keys' plate at the bottom left gets in the clean view (map_view.game_hints): the strip starts right of it
+const KEY_HINTS := [["Enter", "say your kept line"], ["WASD", "walk"], ["M", "map"], ["J", "journal"]]
 
 var ctl = null            # ctl_inhabitant
 var _row: HBoxContainer
@@ -39,11 +38,12 @@ var _narrow := false
 static func layout_rect(viewport: Vector2, want_w := WANT_W, left_min := LEFT_MIN) -> Rect2:
 	## Where the strip goes in a viewport of this size: centred along the foot, never left of `left_min` (nor of
 	## LEFT_MIN), kept on the screen, its top 50 pixels above the bottom edge. Where `left_min` leaves it less than
-	## SLIDE_ROOM (a narrow screen), it slides left over the keys' plate's tail as far as its want needs, never
-	## left of LEFT_MIN, rather than run off the right edge and cut its counts.
+	## SLIDE_ROOM, or less than its want on a narrow screen (under NARROW: 2026-12-19, the keys' plate is shorter by
+	## E's key, and a 720 px screen leaves 225 px beside it), it slides left over the keys' plate's tail as far as its
+	## want needs, never left of LEFT_MIN, rather than run off the right edge and cut its counts.
 	var lo := maxf(left_min, LEFT_MIN)
 	var right := viewport.x - (10.0 if viewport.x < NARROW else 14.0)
-	if right - lo < minf(want_w, SLIDE_ROOM):
+	if right - lo < minf(want_w, SLIDE_ROOM) or (viewport.x < NARROW and right - lo < want_w):
 		lo = maxf(LEFT_MIN, minf(lo, right - want_w))
 	var w := clampf(want_w, 120.0, maxf(120.0, right - lo))
 	var x := maxf(lo, (viewport.x - w) / 2.0)
@@ -159,10 +159,9 @@ func _process(_delta: float) -> void:
 	if narrow != _narrow:
 		_narrow = narrow
 		_pad(narrow)
-	var words_only := bool(ctl.get("words_only"))
 	var wear = v.get("wear", {})
 	var key := JSON.stringify([int(v.get("food", 0)), int(v.get("coin", 0)), carried, goods,
-			tbl.rows.size() if tbl != null else 0, int(v.get("sick", 0)), v.get("need", []), wear, words_only])
+			tbl.rows.size() if tbl != null else 0, int(v.get("sick", 0)), v.get("need", []), wear])
 	if key != _key:
 		_key = key
 		_food.text = str(int(v.get("food", 0)))
@@ -175,7 +174,7 @@ func _process(_delta: float) -> void:
 		for it in items(carried):
 			var b := Look.chip("%s%s" % [str(it["kind"]), " ×%d" % int(it["n"]) if int(it["n"]) > 1 else ""])
 			b.icon = thing_texture(str(it["kind"]))
-			b.tooltip_text = "See what you can do with it." if words_only else "Hand it to whom you are talking with, or see what you can do with it."
+			b.tooltip_text = "Click to put it down, or to use it."
 			b.pressed.connect(_on_item.bind(int(it["id"]), str(it["kind"])))
 			_row.add_child(b)
 	var want := 0.0
@@ -341,22 +340,26 @@ func _pad(narrow: bool) -> void:
 	_row.add_theme_constant_override("separation", 5 if narrow else 8)
 
 
-static func can_hand(words_only: bool, convo_open: bool, target_id: int, offer: Dictionary) -> bool:
-	## Whether pressing a carried thing hands it to the conversation partner: off under --words-only 1.
-	if words_only or not convo_open or target_id < 0:
-		return false
-	var hand = offer.get("hand", [])
-	return hand is Array and hand.any(func(x): return int(x) == target_id)
+static func pocket_act(offer, id: int) -> String:
+	## What a click on carried thing `id` does, from what the server offers now: "drop" where it may be put down, else
+	## "use" where it may be used, else "". Never "hand": a thing goes to someone in words (2026-12-19).
+	if not (offer is Dictionary):
+		return ""
+	for act in ["drop", "use"]:
+		if WorkUI.has_id((offer as Dictionary).get(act, []), id):
+			return act
+	return ""
 
 
 func _on_item(id: int, kind: String) -> void:
-	## A thing pressed: handed to whom you are talking with, where the server lets you (unless --words-only 1); else its E list.
+	## A thing pressed: put down or used at once (pocket_act), as the engine's own `drop` or `use`; else a word why not.
 	if ctl == null:
 		return
-	var convo = ctl.get("convo")
-	var to: int = int(convo.target_id) if convo != null and convo.visible else -1
-	if can_hand(bool(ctl.get("words_only")), convo != null and convo.visible, to, ctl.client.view.get("offer", {})):
-		var label := str(Words.THING_HAND.get(kind, "Hand %s to %%s" % kind)) % str(ctl.names.get(to, "them"))
-		ctl._choose("hand", to, "", label, id)
-		return
-	ctl._e_for_thing(id)
+	var act := pocket_act(ctl.client.view.get("offer", {}), id)
+	match act:
+		"drop":
+			ctl._choose("drop", -1, "", str(Words.THING_DROP.get(kind, "Put down the %s" % kind)), id)
+		"use":
+			ctl._choose("use", -1, "", str(Words.THING_USE.get(kind, "Use the %s" % kind)), id)
+		_:
+			ctl._chat_note("Nothing to do with that here.")

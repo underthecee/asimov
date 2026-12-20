@@ -1,5 +1,6 @@
 # A web build's launch arguments, read from the page's address: ?inhabit=3&panels=1 as --inhabit 3 --panels 1, and
-# ?brief=0 as --brief 0 (the clean view's arrival card, onboard_card.gd, off).
+# ?brief=0 as --brief 0 (the arrival beat off, session_arc.beat_enabled). ?words-only= is no longer read: the clean
+# view is words only (2026-12-19).
 # Only the keys in KEYS are read; a url, a token, a log or a screenshot path never comes from a link (preventing a
 # crafted link from pointing a gateway-hosted build at another server). With no query the arguments are the command
 # line's, unchanged (desktop, and web_smoke.js on a bare /). A live launch joins the page's own host at /ws (wss on
@@ -7,7 +8,7 @@
 # Engine.get_singleton, so a desktop or CI parse never depends on it.
 extends RefCounted
 
-const KEYS := ["live", "inhabit", "panels", "ui-scale", "brief", "sfx", "words-only", "intro"]  # never "url", "token", "log", "screenshot"
+const KEYS := ["live", "inhabit", "panels", "ui-scale", "brief", "sfx", "intro"]  # never "url", "token", "log", "screenshot"
 
 
 static func location() -> Dictionary:

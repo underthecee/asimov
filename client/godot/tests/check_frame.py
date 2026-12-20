@@ -3,7 +3,8 @@ with its art and the state, plan and talk panels, not merely a non-blank frame.
 
     python client/godot/tests/check_frame.py SHOT.png
     python client/godot/tests/check_frame.py SHOT.png --clean    the clean view (the default launch): the map is the
-                                                                 whole frame, with a status line and no panels
+                                                                 whole frame, with a status line, no panels and no
+                                                                 list (talk is typed, the world is clicked)
 
 Regions are the client's fixed layout at its default 1280x800 window: the map at the left, "What's happening"
 and "Said near you" in the middle, "You" / "Today's plan" / "Here with you" at the right."""
@@ -25,10 +26,10 @@ def colours(img, box) -> int:
     return len(_counts(img, box))
 
 
-def clean(path: str, deal: bool = False) -> int:
+def clean(path: str) -> int:
     """The clean view (joon 2026-12-07): art in every quarter of the frame, the grass and the status line at the top
     left on its plate, the keys as keycaps at the bottom left, and no panel: the panels' grey background fills no
-    column of the frame."""
+    column of the frame. Nor a list (2026-12-19): no plate of picks at the lower right, where the E list once was."""
     img = Image.open(path).convert("RGB")
     w, h = img.size
     fails = []
@@ -52,18 +53,16 @@ def clean(path: str, deal: bool = False) -> int:
     grey = sum(n for n, (r, g, b) in _counts(img, (w * 2 // 3, 0, w, h)) if abs(r - g) < 4 and abs(g - b) < 4 and 60 < r < 90)
     if grey > (w // 3) * h // 2:
         fails.append("the right of the frame is the panels' grey background")
-    # --deal (a frame taken with the client's --deal 1): the E list is open on a deal's terms, a plate at the lower
-    # right with its picks as keycaps, and the foot's keys say Backspace goes back (a wider plate than the usual three)
+    # no list: the clean view has no E list, deal terms or chips (2026-12-19), so no plate with picks as keycaps at
+    # the lower right, where the E list was drawn
     side = (w - 330, h - 290, w - 14, h - 60)
     side_caps = sum(n for n, (r, g, b) in _counts(img, side) if r > 225 and g > 220 and 200 < b < 235)
     side_dark = dark(side)
-    if deal and (side_dark < 30000 or side_caps < 600 or text_pixels(img, side) < 300):
-        fails.append(f"no deal list at the lower right ({side_dark} dark, {side_caps} cap pixels)")
-    if not deal and side_dark > 30000 and side_caps > 600:
-        fails.append("a list is open at the lower right of a frame that should show none")
+    if side_dark > 30000 and side_caps > 600:
+        fails.append(f"a list is open at the lower right ({side_dark} dark, {side_caps} cap pixels)")
     for f in fails:
         print("FAIL:", f)
-    print(("clean frame ok" + (", with the deal list" if deal else "")) if not fails else f"{len(fails)} checks failed", f"({w}x{h})")
+    print("clean frame ok" if not fails else f"{len(fails)} checks failed", f"({w}x{h})")
     return 1 if fails else 0
 
 
@@ -88,4 +87,4 @@ def main(path: str) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(clean(sys.argv[1], "--deal" in sys.argv[2:]) if "--clean" in sys.argv[2:] else main(sys.argv[1]))
+    sys.exit(clean(sys.argv[1]) if "--clean" in sys.argv[2:] else main(sys.argv[1]))

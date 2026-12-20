@@ -173,9 +173,9 @@ static func task_source(v: Dictionary, table: Dictionary, role: String, place: S
 
 
 static func offer_items(v: Dictionary, table: Dictionary, include_for: bool = false) -> Array:
-	## E-list items for `view.offer.work_at`: [{label, action: "work_at", target: -1, source: sid}], in offer order.
-	## `include_for` defaults to false so work-for items stay off the E list until C-EI routes `for` through
-	## `act_args("work_at", ...)` and opts in.
+	## Items for `view.offer.work_at`: [{label, action: "work_at", target: -1, source: sid}], in offer order (the E
+	## list's, before the clean view stopped listing, 2026-12-19: a click on a source works it). `include_for` defaults
+	## to false so work-for items stay off until `for` is routed through `act_args("work_at", ...)`.
 	var offer = v.get("offer", {})
 	if not (offer is Dictionary):
 		return []

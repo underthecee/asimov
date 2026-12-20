@@ -1,23 +1,28 @@
 # Against a running live server, a new world held until the inhabitant comes and started at a waking hour:
 #   Engine 157:  python -m asiimov.live --out OUT --agents 25 --core-v2 --civic --start-tick 50 --tps 3 --hold-until-inhabit --port P
 #     godot --headless --path client/godot --script res://tests/test_e157_live.gd -- --url ws://127.0.0.1:P/ --inhabit 15 --e157
-#   Engine 156:  the same server with no --civic (an engine before 157 has none), and the client with no --e157
+#   Engine 156:  the same server run from an Engine 156 checkout (main before #310, e.g. e2abcd03: today's engine is 157
+#     with or without --civic), with no --hold-until-inhabit (it has none), and the client with no --e157
 # Seed 1's villager 15 is a farmer with a hoe: a unit of the field's work is done well inside the 18 ticks a work_at
 # holds the body (a weak body, villager 3, leaves its unit half done when the step ends, and nothing is made).
 # Wave E C-EI in the real client (main.tscn, ctl_inhabitant.gd) on the real engine's own welcome, views and events,
-# the body walked by the client's own go_to and click walk. What goes out is read from the client as it sends it.
-#  - Engine 157 (welcome.verbs.act's `for`, `count`, `what`): at a field plot the work-for picks send work_at with
-#    `for`, its start in the chat and its yield in the feed's words (never "gave"); at the market food_sell is there,
-#    the nudge leads E while there is food to spare and its food row's key 0 sends sell_food (count 1), the stall's
-#    foot and the chat say the sale (a refusal in plain words where there is none to sell); at the plaza the board's
-#    first chip and key 1 send give_chest (coin 1), the engine gives it and the foot and the chat say so; the board
-#    and the stage are one at a time.
-#  - Engine 156: no act field; nothing of Engine 157's offered or on E, no food row, a board with no chips that takes
-#    no digit key, no work-for pick.
-#  - Both: no act rejected (a field the world doesn't take is "bad_args"), no drop.
+# the body walked by the client's own go_to and click walk, and the world done by a click on what the map drew
+# (2026-12-19: the clean view has no E list or chips: talk is typed, the world is clicked). What goes out is read
+# from the client as it sends it.
+#  - Engine 157 (welcome.verbs.act's `for`, `count`, `what`): at a field plot a click walks up beside it and sends
+#    work_at on it (its source alone: working for someone is no click), the body at work by its view and its yield in
+#    the feed, and a second click on it sends nothing; at the market food_sell is there, a click on the goods stall
+#    opens its page with the food row while there is food to spare, whose key 0 sends sell_food (count 1), the stall's
+#    foot and the chat say the sale (a refusal in plain words where there is none to sell); at the plaza a click on
+#    the notice board opens it, its first chip and key 1 send give_chest (coin 1), the engine gives it and the foot and
+#    the chat say so; the board and the stage are one at a time, each opened by a click.
+#  - Engine 156: no act field; nothing of Engine 157's offered, no food row on the stall, a board with no chips that
+#    takes no digit key (where the plaza's view reads a chest), the plot's work with no `for`.
+#  - Both: E is no key (no list, nothing sent), no act rejected (a field the world doesn't take is "bad_args"), no drop.
 # Exits 1 on any failure or timeout.
 extends SceneTree
 
+const ClickNav := preload("res://scripts/click_nav.gd")
 const Inhabitant := preload("res://scripts/ctl_inhabitant.gd")
 const NoticeBoard := preload("res://scripts/notice_board.gd")
 const StallUI := preload("res://scripts/stall_ui.gd")
@@ -145,6 +150,95 @@ func _settled() -> bool:
 	return await _until(func(): return ctl.pending.is_empty(), 20000, "the last act landing")
 
 
+func _click_at(pos: Vector2) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = true
+	ev.position = pos
+	ctl._game_input(ev)
+
+
+func _spot(kind: String, id := -1):
+	## A point on the screen where a click is on `kind` (and `id`), as the map drew its last frame (click_nav.pick on
+	## map_view.frame), or null where nothing of it is drawn there. `off`: the point may be off the screen.
+	return _spot_any(kind, id, false)
+
+
+func _spot_any(kind: String, id: int, off: bool):
+	var map = main.get("map")
+	if map == null or not (map.frame is Dictionary):
+		return null
+	var f: Dictionary = map.frame
+	var k := float(f.get("k", 1.0))
+	var box := Rect2()
+	if kind == "source" and (f.get("sources", {}) as Dictionary).has(id):
+		box = Rect2(f["sources"][id] - Vector2(0.4, 0.4) * k, Vector2(0.8, 0.8) * k)
+	elif kind == "person":
+		for fid in f.get("feet", {}):
+			if int(fid) == id:
+				var at: Vector2 = f["feet"][fid]
+				box = Rect2(at - Vector2(0.4 * k, 1.0 * k), Vector2(0.8 * k, 1.1 * k))
+	elif kind in ["goods_stall", "notice_board"]:
+		box = f.get(kind, Rect2())
+	if box.size.x <= 0.0:
+		return null
+	var screen := Rect2(Vector2(8, 8), Vector2(root.size) - Vector2(16, 16))
+	var v: Dictionary = ctl.client.view
+	for fx in [0.5, 0.3, 0.7, 0.15, 0.85]:
+		for fy in [0.5, 0.3, 0.7, 0.15, 0.85]:
+			var p := box.position + box.size * Vector2(fx, fy)
+			if not off and not screen.has_point(p):
+				continue
+			var got := ClickNav.pick(p, f, int(ctl.client.me["id"]), ctl.hearers(), v.get("things", []),
+					f.get("goods_stall", Rect2()), v.get("sources", []), f.get("notice_board", Rect2()))
+			if str(got["kind"]) == kind and (id < 0 or int(got["id"]) == id):
+				return p
+	return null
+
+
+func _click_on(kind: String, id := -1) -> bool:
+	## A click where the map draws `kind` (and `id`) on the screen this frame; false (and no click) where it doesn't.
+	var p = _spot(kind, id)
+	if p == null:
+		return false
+	_click_at(p)
+	return true
+
+
+func _seen_spot(kind: String, id := -1):
+	## _spot once the map has drawn the view as it is now (a few frames). Where it is drawn off the screen (the map
+	## follows your body), the body walks toward it first, as a player walks until they see it (30 s at most); null
+	## where it is never drawn, or never comes on screen.
+	for i in 6:
+		await process_frame
+	var p = _spot(kind, id)
+	if p != null:
+		return p
+	var far = _spot_any(kind, id, true)
+	if far == null:
+		return null
+	ctl.nav.set_goal({"kind": "ground", "id": -1, "tile": ClickNav.tile_at(far, main.get("map").frame)})
+	var t0 := Time.get_ticks_msec()
+	while p == null and Time.get_ticks_msec() - t0 < 30000 and ctl.nav.active():
+		await process_frame
+		p = _spot(kind, id)
+	ctl.nav.cancel()
+	if not await _settled():
+		return null
+	for i in 6:
+		await process_frame
+	return _spot(kind, id)
+
+
+func _e_does_nothing(where: String) -> void:
+	## E is no key in the clean view: no list, nothing sent, no page.
+	var out0: int = ctl.client.out_log.size()
+	var board_was: bool = ctl.board.is_open()
+	ctl._game_input(_key(KEY_E))
+	check(ctl.e_items.is_empty() and _acts(out0).is_empty() and not ctl.stall.is_open() and ctl.board.is_open() == board_was,
+			"E did something %s: list %s, sent %s" % [where, ctl.e_items, _acts(out0)])
+
+
 func _go(place: String) -> bool:
 	## Walk the body to `place` as a click on its name on the map does (go_to), and wait for it there.
 	if str(ctl.client.view.get("place", "")) == place:
@@ -165,6 +259,11 @@ func _run() -> void:
 	ctl.client.acked.connect(func(m): acks.append(m))
 	ctl.client.failed.connect(func(r): fails.append(r))
 	_tap(ctl.client)
+	# the playtest's 1024x640 window at the default --ui-scale 1.25 (819 x 512 of the layout's units): a headless run
+	# has no screen, and the map must draw what is clicked
+	root.size = Vector2i(819, 512)
+	main._layout()
+	await process_frame
 	check(ctl.game, "no clean view")
 	for f in ["for", "count", "what"]:
 		check(ctl.client.supports_act_field(f) == e157, "act field %s: %s in %s" % [f, ctl.client.supports_act_field(f),
@@ -187,10 +286,12 @@ static func _is_e157_act(a: Dictionary) -> bool:
 
 func _done() -> void:
 	if bad.is_empty():
-		var what := "no act field, nothing of Engine 157's offered, on E, on the board or the stall; nothing rejected"
+		var what := ("no act field, nothing of Engine 157's offered on the board or the stall; the plot's click works it"
+				+ " with no for; E no key; nothing rejected")
 		if e157:
-			what = ("work_at for, its start and its yield; food_sell, the nudge, the food row's sale and its foot; the"
-					+ " board's gift by chip and key, its foot and the chat; board and stage one at a time; nothing rejected")
+			what = ("the plot's click, its work_at, the body at work and its yield, a second click sending nothing; food_sell,"
+					+ " the stall's click, the food row's sale and its foot; the board's click, its gift by chip and key, its foot"
+					+ " and the chat; board and stage one at a time by clicks; E no key; nothing rejected")
 		var said := (" -- notes: " + "; ".join(notes)) if not notes.is_empty() else ""
 		print("e157 live: ok on %s (%s)%s" % ["Engine 157" if e157 else "Engine 156", what, said])
 	else:
@@ -205,9 +306,16 @@ func _plaza() -> void:
 	if not await _go("plaza"):
 		return
 	var v: Dictionary = ctl.client.view
+	_e_does_nothing("at the plaza")
+	var read := not NoticeBoard.civic_of(v).is_empty()
+	var spot = await _seen_spot("notice_board")
+	check((spot != null) == read, "the board drawn %s with the plaza's reading %s" % [spot != null, NoticeBoard.civic_of(v)])
 	if not e157:
 		check(not _offer().has("give_chest"), "Engine 156 offers give_chest: %s" % [_offer()])
-		ctl._read_board()
+		if spot == null:
+			notes.append("no chest read at the Engine 156 plaza: no board to click")
+			return
+		_click_on("notice_board")
 		check(ctl.board.is_open() and ctl.board.chips_now().is_empty(), "an Engine 156 board: open %s, chips %s"
 				% [ctl.board.is_open(), ctl.board.chips_now()])
 		check(not ctl.board.key(_key(KEY_1)), "an Engine 156 board took key 1")
@@ -220,8 +328,11 @@ func _plaza() -> void:
 			% [_offer().has("give_chest"), coin, v.get("food")])
 	if not await _settled():
 		return
-	ctl._read_board()
-	check(ctl.board.is_open(), "the board didn't open at the plaza")
+	if spot == null:
+		return
+	var out_open: int = ctl.client.out_log.size()
+	_click_on("notice_board")
+	check(ctl.board.is_open() and _acts(out_open).is_empty(), "a click on the board: open %s, sent %s" % [ctl.board.is_open(), _acts(out_open)])
 	var chips: Array = ctl.board.chips_now()
 	if coin < 1:
 		notes.append("no coin to give at the plaza (chips %s)" % [chips.map(func(c): return c["label"])])
@@ -247,19 +358,27 @@ func _plaza() -> void:
 				var cv = ctl.client.view.get("chest")
 				notes.append("chest %s -> %s after the gift (gift event says %s)" % [(chest as Dictionary).get("coin") if chest is Dictionary
 						else null, cv.get("coin") if cv is Dictionary else null, g["data"].get("chest") if not g.is_empty() else null])
-	# the board and the stage, one at a time, on whoever is in earshot
+	# the board and the stage, one at a time, each opened by a click: on whoever is in earshot, then on the board
 	var hear: Array = ctl.hearers()
 	if hear.is_empty():
 		notes.append("nobody in earshot at the plaza: the stage's exclusion is left to test_e157_integration")
 	else:
-		if not ctl.board.is_open():
-			ctl._read_board()
-		ctl.convo.open(int(hear[0]), false)
-		check(ctl.convo.is_open() and not ctl.board.is_open(), "the stage over the board: stage %s, board %s"
-				% [ctl.convo.is_open(), ctl.board.is_open()])
-		ctl._read_board()
-		check(ctl.board.is_open() and not ctl.convo.visible, "the board over the stage: board %s, stage %s"
-				% [ctl.board.is_open(), ctl.convo.visible])
+		if not ctl.board.is_open() and await _seen_spot("notice_board") != null:
+			_click_on("notice_board")
+		var who := int(hear[0])
+		var them = await _seen_spot("person", who)
+		if them == null:
+			notes.append("villager %d in earshot is not drawn clear of the others: the stage's exclusion is left to test_e157_integration" % who)
+		else:
+			_click_on("person", who)
+			check(ctl.convo.is_open() and int(ctl.convo.target_id) == who and not ctl.board.is_open(),
+					"a click on %d over the board: stage %s, board %s" % [who, ctl.convo.is_open(), ctl.board.is_open()])
+			var b = await _seen_spot("notice_board")
+			if b != null:
+				_click_on("notice_board")
+			check(b != null and ctl.board.is_open() and not ctl.convo.visible, "a click on the board over the stage: board %s, stage %s"
+					% [ctl.board.is_open(), ctl.convo.visible])
+	ctl.nav.cancel()
 	ctl.board.close()
 
 
@@ -267,16 +386,16 @@ func _market() -> void:
 	if not await _go("market"):
 		return
 	var v: Dictionary = ctl.client.view
+	_e_does_nothing("at the market")
+	var spot = await _seen_spot("goods_stall")
+	check((spot != null) == v.has("stall"), "the goods stall drawn %s, the view's stall %s" % [spot != null, v.has("stall")])
 	if not e157:
 		check(not v.has("food_sell") and not _offer().has("sell_food"), "Engine 156 sends food_sell or sell_food: %s / %s"
 				% [v.get("food_sell"), _offer()])
-		ctl._e_key()
-		check(not ctl.e_items.any(func(x): return x.get("nudge", false)), "a nudge on an Engine 156 market: %s"
-				% [ctl.e_items.map(func(x): return x["label"])])
-		ctl.e_items = []
-		if v.has("stall"):
-			ctl.stall.open()
-			check(ctl.stall.is_open() and ctl.stall.find_child("FoodRow", true, false) == null, "a food row on an Engine 156 stall")
+		if spot != null:
+			_click_on("goods_stall")
+			check(ctl.stall.is_open() and ctl.stall.find_child("FoodRow", true, false) == null, "an Engine 156 stall's click: open %s, food row %s"
+					% [ctl.stall.is_open(), ctl.stall.find_child("FoodRow", true, false) != null])
 			ctl.stall.close()
 		return
 	var fs = v.get("food_sell")
@@ -287,23 +406,18 @@ func _market() -> void:
 	check(_offer().has("sell_food") == (surplus > 0), "sell_food offered %s with %d to spare" % [_offer().has("sell_food"), surplus])
 	if not await _settled():
 		return
+	if spot == null:
+		return
 	var n0: int = ctl.client.seen_events.size()
 	var out0: int = ctl.client.out_log.size()
 	var c0: int = ctl.chat_lines.size()
-	ctl._e_key()
-	var nudge: int = ctl.e_items.map(func(x): return x.get("nudge", false)).find(true)
+	_click_on("goods_stall")
+	var row = ctl.stall.find_child("FoodRow", true, false)
+	check(ctl.stall.is_open() and (row != null) == (surplus > 0) and _acts(out0).is_empty(),
+			"the stall's click with %d to spare: page %s, food row %s, sent %s" % [surplus, ctl.stall.is_open(), row != null, _acts(out0)])
 	if surplus > 0:
-		check(nudge == 0, "the nudge doesn't lead E with %d to spare: %s" % [surplus, ctl.e_items.map(func(x): return x["label"])])
-		if nudge != 0:
-			ctl.e_items = []
-			return
-		ctl._e_pick(0)
-		check(ctl.stall.is_open() and ctl.stall.find_child("FoodRow", true, false) != null and _acts(out0).is_empty(),
-				"the nudge's pick: page %s, sent %s" % [ctl.stall.is_open(), _acts(out0)])
 		ctl._game_input(_key(KEY_0))
 	else:
-		check(nudge < 0, "a nudge with none to spare: %s" % [ctl.e_items.map(func(x): return x["label"])])
-		ctl.e_items = []
 		notes.append("no food to spare at the market (keep %s, food %s): the act sent as the food row would" % [fs.get("keep"), v.get("food")])
 		ctl._sell_food(1)
 	check(_same(_acts(out0), [{"action": "sell_food", "count": 1}]), "the sale went out as %s" % [_acts(out0)])
@@ -331,58 +445,59 @@ static func _plot_with_room(s) -> bool:
 	return s is Dictionary and str(s.get("kind", "")) == "plot" and int(s.get("working", 0)) < max(1, int(s.get("room", 1)))
 
 
+func _not_walk(a: Dictionary) -> bool:
+	return str(a.get("action", "")) != "walk"
+
+
 func _field() -> void:
 	if not await _go("field"):
 		return
+	_e_does_nothing("at the field")
 	var plots: Array = (ctl.client.view.get("sources", []) as Array).filter(_plot_with_room)
 	if plots.is_empty():
 		check(false, "no plot with room at the field: %s" % [ctl.client.view.get("sources")])
 		return
-	var p: Dictionary = plots[0]
-	var sid := int(p["id"])
-	ctl.nav.set_goal({"kind": "ground", "id": -1, "tile": Vector2i(int(p["pos"][0]), int(p["pos"][1]))})
-	if not await _until(func(): return WorkUI.work_at_ids(ctl.client.view).has(sid), 60000, "plot %d in reach" % sid):
-		return
-	ctl.nav.cancel()
 	if not await _settled():
 		return
-	ctl._e_key()
-	var labels: Array = ctl.e_items.map(func(x): return str(x["label"]))
-	var at := -1
-	for i in ctl.e_items.size():
-		if str(ctl.e_items[i].get("action", "")) == "work_at" and ctl.e_items[i].get("for") != null:
-			at = i
+	var p: Dictionary = {}
+	var spot = null
+	for pl in plots:  # the first plot drawn clear of anyone standing on it
+		spot = await _seen_spot("source", int(pl["id"]))
+		if spot != null:
+			p = pl
 			break
+	if p.is_empty():
+		check(false, "no plot with room drawn where a click finds it: %s" % [plots])
+		return
+	var sid := int(p["id"])
 	if not e157:
-		check(at < 0 and not _offer().has("work_for"), "a work-for pick on Engine 156: %s / %s" % [labels, _offer()])
-		ctl.e_items = []
-		return
-	check(_offer().has("work_for") and at >= 0, "no work-for pick at plot %d: offer %s, E %s" % [sid, _offer(), labels])
-	if at < 0:
-		ctl.e_items = []
-		return
-	var for_id := int(ctl.e_items[at]["for"])
-	var picked_sid := int(ctl.e_items[at]["source"])
+		check(not _offer().has("work_for"), "Engine 156 offers work_for: %s" % [_offer()])
+	elif _offer().has("work_for"):
+		notes.append("the field offers work_for %s: no click sends it" % [_offer()["work_for"]])
 	var n0: int = ctl.client.seen_events.size()
 	var out0: int = ctl.client.out_log.size()
-	var c0: int = ctl.chat_lines.size()
-	ctl._e_pick(at)
-	check(_same(_acts(out0), [{"action": "work_at", "for": for_id, "source": picked_sid}]), "the work-for pick sent %s" % [_acts(out0)])
+	_click_on("source", sid)  # walk up beside it, and work it on arriving
+	if not await _until(func(): return not _acts(out0).filter(_not_walk).is_empty(), 60000, "the click's work on plot %d" % sid):
+		return
+	check(_same(_acts(out0).filter(_not_walk), [{"action": "work_at", "source": sid}]), "the plot's click sent %s" % [_acts(out0)])
 	if not await _until(func(): return not _receipt_of("work_at", n0).is_empty(), 20000, "the work's receipt"):
 		return
 	var r := _receipt_of("work_at", n0)
 	var d: Dictionary = r["data"]
-	check(d.get("ok", false) and str(d.get("why", "")) == "started" and d.get("for") != null and int(d["for"]) == for_id,
-			"the work's receipt: %s" % [d])
-	var start := WorkUI.work_for_start_line(r, ctl.names)
-	if await _settled():
-		check(start != "" and _chat_has(start, c0), "the start '%s' not in the chat %s" % [start, ctl.chat_lines.slice(c0)])
-	# the yield, in the feed's words: the field worked for them, the food in your own pack, never "gave"
-	if await _until(func(): return not _mine(n0, func(e): return str(e.get("kind", "")) == "produce" and e["data"].get("for") != null).is_empty(),
-			120000, "the work-for's yield"):
-		var pr := _mine(n0, func(e): return str(e.get("kind", "")) == "produce" and e["data"].get("for") != null)
-		check(int(pr["data"]["for"]) == for_id, "the yield's for: %s" % [pr["data"]])
-		var line := WorkUI.produce_for_feed_line(pr, ctl.names)
+	check(d.get("ok", false) and str(d.get("why", "")) == "started" and d.get("for") == null, "the work's receipt: %s" % [d])
+	if not await _until(func(): return Inhabitant.works_at(ctl.client.view, sid), 20000, "the body at work on plot %d" % sid):
+		return
+	# at work on it, a click on it again sends nothing (its bar is the progress)
+	var out1: int = ctl.client.out_log.size()
+	var again = await _seen_spot("source", sid)
+	if again != null:
+		_click_on("source", sid)
 		await process_frame
-		check(line != "" and not line.to_lower().contains("gave") and _chat_has(line, c0) and not _chat_has("You gave", c0)
-				and not _chat_has("What you carry changed", c0), "the yield's line '%s' in the chat %s" % [line, ctl.chat_lines.slice(c0)])
+		check(_acts(out1).is_empty(), "a click on the plot it works sent %s" % [_acts(out1)])
+	# the yield, in the feed's words, the food in your own pack
+	if await _until(func(): return not _mine(n0, func(e): return str(e.get("kind", "")) == "produce").is_empty(), 120000, "the work's yield"):
+		var pr := _mine(n0, func(e): return str(e.get("kind", "")) == "produce")
+		check(pr["data"].get("for") == null, "the yield was for someone: %s" % [pr["data"]])
+		await process_frame
+		var feed := str(ctl.ui["feed"].get_parsed_text())
+		check(feed.contains("You harvest") or feed.contains("You earn"), "the yield's line isn't in the feed: %s" % feed.right(300))

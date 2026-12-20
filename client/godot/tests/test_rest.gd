@@ -1,17 +1,19 @@
-# "Rest until morning" (P2-A, Wave D 02 §3.1.6). First with no server: when E offers it (the world's welcome.rest, at
-# your own home, on no route, 21:00 to 06:00, no ask waiting), where it goes on the list, the words for its start, end
-# and refusals (never "slept": a held body stays awake at home), the keys that end it, and how the client reads the
-# welcome, the status and cant_rest (a refusal, not a drop). Then, against a live server started with a fresh world held
-# until the hello:
+# "Rest until morning" (P2-A, Wave D 02 §3.1.6). First with no server: when a click on your bed rests until morning
+# (the world's welcome.rest, at your own home, on no route, 21:00 to 06:00, no ask waiting; else the bed is only used,
+# and a thing is never handed: ctl_inhabitant.thing_act, 2026-12-19), the words for its start, end and refusals (never
+# "slept": a held body stays awake at home), the keys that end it, and how the client reads the welcome, the status
+# and cant_rest (a refusal, not a drop). Then, against a live server started with a fresh world held until the hello:
 #   python -m asiimov.live --out OUT --agents 25 --core-v2 --tps 1 --rest-tps 8 --hold-until-inhabit --port 8781
 #   godot --headless --path client/godot --script res://tests/test_rest.gd -- --url ws://127.0.0.1:8781/ --inhabit 3
-# the real client (main.tscn) at home past midnight: E lists it last, its pick starts the rest (the clock at the night's
-# pace, the map dimmed, the night's line), a key gets you up; again, and dawn ends it; by day E has no such pick and the
-# server's refusal is a line in the chat with the connection still open. Exits 1 on any failure or timeout.
+# the real client (main.tscn) at home past midnight: a click on your bed (no list, no menu) starts the rest (the clock
+# at the night's pace, the map dimmed, the night's line), a key gets you up; again, and dawn ends it; by day the bed
+# is only used and the server's refusal is a line in the chat with the connection still open. Exits 1 on any failure
+# or timeout.
 extends SceneTree
 
 const LiveClient := preload("res://scripts/live_client.gd")
 const Game := preload("res://scripts/game_rules.gd")
+const Inhabitant := preload("res://scripts/ctl_inhabitant.gd")
 const FONT_HAS := "·…—–“”−’›×•"   # tests/test_client_glyphs.py
 const OFFER := {"from": 126, "to": 36, "tps": 8.0}
 
@@ -48,8 +50,8 @@ func _init() -> void:
 
 func _finish() -> void:
 	if bad.is_empty():
-		print("rest: ok (when E offers it, where, the words, the keys, the client's reading%s)"
-				% (", and the real client resting against the server: E, the night's pace, the dim, a key, dawn, a refusal by day" if live else ""))
+		print("rest: ok (when a click on the bed rests, the words, the keys, the client's reading%s)"
+				% (", and the real client resting against the server: a click on the bed, the night's pace, the dim, a key, dawn, a refusal by day" if live else ""))
 	else:
 		for x in bad.slice(0, 40):
 			printerr("FAIL: ", x)
@@ -73,20 +75,24 @@ func _test_rules() -> void:
 	check(not Game.rest_ok(v, me, {}), "a rest offered where the world offers none (an older server: no dead pick)")
 	check(not Game.rest_ok({}, me, OFFER) and not Game.rest_ok(v, {}, OFFER), "a rest offered with no view or no welcome")
 	check(Game.rest_ok(v.merged({"tick": 100}, true), me, {"from": 96, "to": 30, "tps": 8.0}), "the window isn't the offer's own")
-	# on the E list: last, once, and on the list's nine
-	var picks := [{"label": "Give Ari Kaor food", "action": "give_food", "target": 4}, {"label": "Work", "action": "work", "target": -1}]
-	var listed := Game.with_rest(picks)
-	check(listed.map(func(x): return x["action"]) == ["give_food", "work", "rest_night"] and listed[2]["label"] == "Rest until morning"
-			and int(listed[2]["target"]) == -1, "rest on the E list: %s" % [listed])
-	check(Game.with_rest(listed) == listed, "rest twice on the E list")
-	check(Game.with_rest([]).map(func(x): return x["action"]) == ["rest_night"], "rest alone on the E list")
-	var full := []
-	for i in 9:
-		full.append({"label": "Do %d" % i, "action": "work", "target": -1})
-	var full_r := Game.with_rest(full)
-	check(full_r.size() == 9 and full_r[8]["action"] == "rest_night" and full_r[7]["label"] == "Do 7", "rest on a full list: %s" % [full_r.map(func(x): return x["label"])])
-	check(Game.with_rest(Game.with_board(picks)).map(func(x): return x["action"]) == ["give_food", "notice_board", "work", "rest_night"],
-			"rest after the notice board")
+	# what a click on a thing does (ctl_inhabitant.thing_act): your bed by night, where the world offers it, rests until
+	# morning; else what the server offers for it, picked up before used; never a hand-over, which is said in words
+	var bed := {"id": 12, "kind": "bed", "pos": [3, 4], "reach": true}
+	var flower := {"id": 13, "kind": "flower", "pos": [4, 4], "reach": true}
+	var night := v.merged({"things": [bed, flower], "carried": [{"id": 14, "kind": "flower"}],
+			"offer": {"use": [12], "take": [13], "hand": [4]}}, true)
+	check(Inhabitant.thing_act(night, me, 12, OFFER, 144) == "rest_night", "a click on the bed by night: %s" % Inhabitant.thing_act(night, me, 12, OFFER, 144))
+	check(Inhabitant.thing_act(night, me, 12, {}, 144) == "use", "the bed where the world offers no rest: %s" % Inhabitant.thing_act(night, me, 12, {}, 144))
+	check(Inhabitant.thing_act(night.merged({"tick": 60}, true), me, 12, OFFER, 144) == "use", "the bed by day")
+	check(Inhabitant.thing_act(night.merged({"asks": [{"from": 4, "action": "ask_food"}]}, true), me, 12, OFFER, 144) == "use",
+			"the bed rested with an ask waiting")
+	check(Inhabitant.thing_act(night.merged({"offer": {}}, true), me, 12, {}, 144) == "", "the bed with nothing offered")
+	check(Inhabitant.thing_act(night, me, 13, OFFER, 144) == "take", "a flower on the ground isn't picked up")
+	check(Inhabitant.thing_act(night.merged({"offer": {"take": [13.0], "use": [13.0]}}, true), me, 13, OFFER, 144) == "take",
+			"picked up before used (JSON's floats)")
+	check(Inhabitant.thing_act(night, me, 14, OFFER, 144) == "" and Inhabitant.thing_act(night.merged({"offer": {"hand": [14]}}, true), me, 14, OFFER, 144) == "",
+			"a thing only handed did something")
+	check(Inhabitant.thing_act(night, me, 99, OFFER, 144) == "", "a thing the view doesn't have did something")
 
 
 func _test_words() -> void:
@@ -180,19 +186,29 @@ func _chat_has(text: String) -> bool:
 	return ctl.chat_lines.any(func(l): return text in str(l))
 
 
-func _e_rest() -> int:
-	## E's list, opened now: the index of "Rest until morning", or -1 (the list put away again).
-	ctl.e_items = []
-	ctl._e_key()
-	var at := -1
-	for i in ctl.e_items.size():
-		if str(ctl.e_items[i].get("action", "")) == "rest_night":
-			at = i
-	if at >= 0 and at != ctl.e_items.size() - 1:
-		check(false, "rest isn't last on the E list: %s" % [ctl.e_items.map(func(x): return x["label"])])
-	if at < 0:
-		ctl.e_items = []
-	return at
+func _bed() -> int:
+	## Your bed, as the view has it at home ({kind: "bed"} among view.things), or -1.
+	for t in ctl.client.view.get("things", []):
+		if t is Dictionary and str(t.get("kind", "")) == "bed":
+			return int(t["id"])
+	return -1
+
+
+func _click_bed(bed: int) -> bool:
+	## A click where the map drew your bed (map_view.frame.things), as a player's: the clean view's own input. False when
+	## the map hasn't drawn it.
+	var map = main.get("map")
+	if map == null or not (map.frame.get("things") is Dictionary):
+		return false
+	for k in map.frame["things"]:
+		if int(k) == bed:
+			var click := InputEventMouseButton.new()
+			click.button_index = MOUSE_BUTTON_LEFT
+			click.pressed = true
+			click.position = map.frame["things"][k]
+			ctl.unhandled_input(click)
+			return true
+	return false
 
 
 func _process(_delta: float) -> bool:
@@ -214,7 +230,7 @@ func _process(_delta: float) -> bool:
 		return false
 	var tick := int(v["tick"])
 	match phase:
-		0:  # past midnight at home, in a world that offers it: E lists it last; its pick starts it
+		0:  # past midnight at home, in a world that offers it: a click on your bed starts it, with no list or menu
 			if not ctl.game or ctl.client.rest_offer.is_empty():
 				check(false, "no clean view, or no rest offered: game %s, offer %s" % [ctl.game, ctl.client.rest_offer])
 				_finish()
@@ -223,17 +239,16 @@ func _process(_delta: float) -> bool:
 				check(false, "not at home by night: tick %d at %s" % [tick, v.get("place")])
 				_finish()
 				return true
-			var offer: Dictionary = ctl.client.rest_offer
-			ctl.client.rest_offer = {}  # a world that offers none (an older server): no such pick on E
-			check(_e_rest() < 0, "rest on E where the world offers none")
-			ctl.client.rest_offer = offer
-			var at := _e_rest()
-			if at < 0:
-				check(false, "no rest on E at home at night: %s" % [ctl.e_items.map(func(x): return x["label"])])
+			var bed := _bed()
+			var tpd: int = ctl.client.ticks_per_day()
+			if bed < 0 or Inhabitant.thing_act(v, ctl.client.me, bed, ctl.client.rest_offer, tpd) != "rest_night":
+				check(false, "no bed to rest in at home at night: %s, %s" % [v.get("things"), v.get("offer")])
 				_finish()
 				return true
-			ctl._e_pick(at)
-			check(ctl.e_items.is_empty(), "the E list stayed up after the pick")
+			check(Inhabitant.thing_act(v, ctl.client.me, bed, {}, tpd) != "rest_night", "the bed rests where the world offers none")
+			if not _click_bed(bed):
+				return false  # the map hasn't drawn the bed yet
+			check(ctl.e_items.is_empty() and not ctl.convo.visible, "a click on the bed opened a list or a conversation")
 			phase = 1
 		1:  # the night passes: the clock at the night's pace, the map dimmed, the night's line; a key gets you up
 			if not ctl.client.resting:
@@ -253,20 +268,18 @@ func _process(_delta: float) -> bool:
 				check(false, "dawn came before the second rest could start: tick %d" % tick)
 				_finish()
 				return true
-			var at := _e_rest()
-			if at < 0:
-				check(false, "no rest on E again: %s" % [ctl.e_items.map(func(x): return x["label"])])
+			if not _click_bed(_bed()):
+				check(false, "no bed to click again: %s" % [v.get("things")])
 				_finish()
 				return true
-			ctl._e_pick(at)
 			phase = 3
 		3:  # again, and dawn ends it
 			if ctl.client.resting or not _chat_has("You rest until morning."):
 				return false
 			check(tick % 144 == 36, "dawn's end at tick %d" % tick)
 			check(not ctl.chat_lines.any(func(l): return "slept" in str(l)), "the chat says you slept: %s" % [ctl.chat_lines])
-			check(_e_rest() < 0, "rest on E by day: %s" % [ctl.e_items.map(func(x): return x["label"])])
-			ctl.e_items = []
+			check(Inhabitant.thing_act(v, ctl.client.me, _bed(), ctl.client.rest_offer, ctl.client.ticks_per_day()) != "rest_night",
+					"a click on the bed rests by day")
 			ctl.client.rest()  # by day the server refuses it: a line, and the connection stays open
 			phase = 4
 		4:

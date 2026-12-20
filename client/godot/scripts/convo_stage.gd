@@ -1,23 +1,17 @@
-# Lane 4 slice C: the conversation stage, the clean view's centerpiece. Enter (or a click on someone) opens a page of
-# warm paper at the right of the screen on the one you talk with: their face (its look from art.gd, its expression
-# from what stands between you), their name, role and what they were last seen doing; the promises between the
-# two of you (promise_list.gd's own lines); everything your body witnessed pass between you, as a scrolling thread;
-# "<Name> is thinking…" while your line or your offer waits on them; and chips for what the server offers you to do
-# with them now (yes or no to their ask, hand a thing, give, make good, a deal), each sent through the controller's
-# own _choose, so a give still asks for its second press (C3). The chat line moves into the stage's foot while it
-# is open (the same LineEdit: a line typed there goes where Enter's always goes, game_rules.aim).
-# Lane 9 slice C: over the chat line, two or three quiet starters, a line to begin with (about their ask, what one
-# of you owes, a broken word, a trade, or just how their day goes); a click or 1 to 3 (the line empty, no E list
-# open) says it to them at once, through the controller's own say (say_to_target).
-# Wave E C-E1 (Aorangi Wave D 02 §2.2): a say-back (their ask that reads your line back to you, "Do you mean you'll
-# bring me 2 food by noon tomorrow?") words its chips "Yes, that's it" and "No, not that" under a muted
-# Asked: “<their question>” (still agree and decline, through the same pending path), and the prompt closes as its
-# entry leaves view.asks (C7: no close event names you). A line of yours that held nothing is tagged in the thread
-# "not taken as a promise", with why in words: your own `unheld {to, why, line}` (sent since Engine 156), or, with G2,
-# their reply marked `held` "unheld"; one tag a turn, and never on a line without one of the two.
-# C-E1b: the thread's last THREAD_MAX rows are lines that show (an unheld, which only tags, takes none of them); a new
-# welcome's reset narrows the verbs column the question widened; the reasons are inhabit_ui.gd's (the feed says them too).
-# What is shown came to this body: the view, the events and the words the server sent it.
+# Lane 4 slice C: the conversation stage, the clean view's centerpiece. Enter (or a click on someone) opens a dock at
+# the foot of the screen on the one you talk with: their face (its look from art.gd, its expression from what stands
+# between you), their name, role and what they were last seen doing; the promises between the two of you, read only
+# and only while there are any (promise_list.gd's own lines); everything your body witnessed pass between you, as a
+# scrolling thread; "<Name> is thinking…" while your line or your offer waits on them; and the chat line, which moves
+# into the stage's foot and takes the keys as it opens (the same LineEdit: a line typed there goes where Enter's always
+# goes, game_rules.aim; Enter sends it, Esc leaves).
+# Talk is typed (2026-12-19): the stage has no buttons, no starters and no list. An ask is answered, a gift offered or a
+# deal struck in your own words, and the thread shows what came of it.
+# Wave E C-E1 (Aorangi Wave D 02 §2.2): a line of yours that held nothing is tagged in the thread "not taken as a
+# promise", with why in words: your own `unheld {to, why, line}` (sent since Engine 156), or, with G2, their reply marked
+# `held` "unheld"; one tag a turn, and never on a line without one of the two. C-E1b: the thread's last THREAD_MAX rows
+# are lines that show (an unheld, which only tags, takes none of them); the reasons are inhabit_ui.gd's (the feed says
+# them too). What is shown came to this body: the view, the events and the words the server sent it.
 extends PanelContainer
 
 const Art := preload("res://scripts/art.gd")
@@ -25,7 +19,6 @@ const Look := preload("res://scripts/game_look.gd")
 const Words := preload("res://scripts/inhabit_ui.gd")
 const Promises := preload("res://scripts/promise_list.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
-const StoryThread := preload("res://scripts/story_thread.gd")
 const LedgerCue := preload("res://scripts/ledger_cue.gd")
 
 const TALK_KINDS := ["said", "reply", "voiced", "ask", "offered", "deal", "contract", "kept", "breach", "missed", "mended",
@@ -34,8 +27,7 @@ const STRIP_MAX := 3          # promise lines on the stage; the rest are in the 
 const GONE_S := 2.0           # they are out of earshot this long: the stage closes
 const HAPPY_TICKS := 18       # a word kept or a gift within three hours of village time: they look happy
 const THREAD_MAX := 80        # thread lines kept
-const LANDMARKS := ["plaza", "market", "workshop", "field", "woods"]
-const GIVE_ACTS := ["give_food", "give_coin", "hand"]
+const GIVE_ACTS := ["give_food", "give_coin", "hand"]  # a gift between you just now: they look happy (expr_for)
 const FACE := 92.0
 const DOCK_MARGIN_MIN := 16.0
 const DOCK_MARGIN_MAX := 124.0
@@ -46,16 +38,7 @@ const PORTRAIT_LIFT := 40.0    # 3B portrait popup: portrait rises cleanly above
 const NARROW := 760.0          # a screen narrower than this: kept for width_for() compatibility
 const ECHO_TICKS := 3          # your own line shows early for at most this many ticks while its tick is on the way
 const FULL_S := 0.5            # with nothing seen to change, the stage still looks again this often
-const STARTERS_MAX := 3        # starter lines over the chat line, and the keys 1 to 3 that say them
-const SAYBACK := "sayback"     # C-E1: the ask that reads your own line back to you (G1 sends it; Engine 156 never does)
-const SAYBACK_YES := "Yes, that's it"
-const SAYBACK_NO := "No, not that"
-const ASKED_LINES := 2         # the say-back's question over its chips: at most this many lines
-const ASKED_FS := Look.FS_SMALL - 1
-const ASKED_MAX := 64          # ...or this many characters, where no width is known
-const ASKED_PAD := 14.0        # room the verbs column keeps beside it (its scroll bar)
-const ASKED_COL := 250.0       # the verbs column's widest while the question shows (two rows of 152 hold "Do you mean you'll…")
-const ASKED_SHARE := 0.25      # ...as a share of the dock's width, so a small screen keeps its thread
+const HINT := "Enter to talk  ·  Esc to leave"  # under the chat line while it doesn't have the keys
 const UNHELD_TAG := "not taken as a promise"    # your line that held nothing, tagged in the thread
 const UNHELD_REPLY_TAG := "nothing was agreed"  # G2: their reply marked `held` "unheld", where no line of yours is tagged
 # Why a line held nothing, by its `unheld` event's `why` (every key of sim_twoway.UNHELD_SAY and "released"): the
@@ -71,7 +54,6 @@ var _face: Control
 var _face_anchor: Control
 var _cols: HBoxContainer
 var _left: VBoxContainer
-var _right: VBoxContainer
 var _name: Label
 var _role: Label
 var _doing: Label
@@ -79,20 +61,12 @@ var _strip: RichTextLabel
 var _strip_box: PanelContainer
 var _thread: RichTextLabel
 var _thinking: Label
-var _deal_head: Label
-var _deal_scroll: ScrollContainer
-var _deal_chips: HFlowContainer
-var _chips: VBoxContainer
-var _starter_row: HFlowContainer
-var starter_provider: Callable # optional: (target_id, them_name, sub, asks, offer, view, me_id) -> [{label, text}]
-var starters := []             # the starters shown now, [{label, text}] (empty while the row is hidden)
 var _slot: Control
 var _hint: Label
 var _saved := {}               # the chat's anchors, offsets and row style, put back as the stage closes
 var _saved_row_sb: StyleBox = null
 var _gone_at := -1.0
 var _thread_key := ""
-var _chip_key := ""
 var _strip_key := ""
 var _was_thinking := false
 var _their_n := -1           # their words to you in the thread, as last counted (-1: not yet, since it opened)
@@ -102,8 +76,6 @@ var _sig := []                # what _refresh last ran on (_signature): a frame 
 var _sig_view = null
 var _sig_at := -1.0
 var _face_key := ""
-var _had_e := false
-var _asked_wide := false      # C-E1: the verbs column is widened for a say-back's question over its chips
 
 
 # ---------------------------------------------------------------- what the stage shows (pure, tests/test_convo.gd)
@@ -318,136 +290,6 @@ static func expr_for(waiting: bool, sub: Dictionary, asks: Array, events: Array,
 	return "neutral"
 
 
-static func _offers(offer: Dictionary, act: String, them: int) -> bool:
-	var to = offer.get(act, [])
-	return to is Array and to.any(func(x): return int(x) == them)
-
-
-static func ask_from(asks: Array, them: int) -> Dictionary:
-	## Their ask waiting on your answer: the first from `them` in the view's asks, the one a yes or no answers (the
-	## engine settles the first, Talk._answer), or {}.
-	for q in asks:
-		if q is Dictionary and _id_of(q.get("from")) == them and them >= 0:
-			return q
-	return {}
-
-
-static func asked_question(asks: Array, them: int) -> String:
-	## The question their say-back asks, on one line ("" for none, or for an ask that isn't a say-back): the first ask
-	## from them, read as the HUD reads it (inhabit_ui.sayback_question).
-	return Words.sayback_question(ask_from(asks, them))
-
-
-static func wrap_rows(text: String, room: float, fs: int, font: Font = null) -> Array:
-	## `text` broken between words into rows no wider than `room` at size `fs` (a word wider than that alone is a row).
-	var f := font if font != null else ThemeDB.fallback_font
-	var rows := []
-	var row := ""
-	for w in text.split(" ", false):
-		var next: String = w if row == "" else row + " " + w
-		if row != "" and f.get_string_size(next, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > room:
-			rows.append(row)
-			row = w
-		else:
-			row = next
-	if row != "":
-		rows.append(row)
-	return rows
-
-
-static func asked_line(asks: Array, them: int, room := 0.0, fs := ASKED_FS, font: Font = null) -> String:
-	## The muted line over a say-back's chips: Asked: “<their question>”, cut between words, its … inside the closing
-	## quote, to fit ASKED_LINES rows `room` wide (no room: ASKED_MAX characters). "" when their ask isn't a say-back
-	## or has no question: never a pair of empty quotes.
-	var question := asked_question(asks, them)
-	if question == "":
-		return ""
-	var fits := func(s: String) -> bool:
-		return s.length() <= ASKED_MAX if room <= 0.0 else wrap_rows(s, room, fs, font).size() <= ASKED_LINES
-	var line := "Asked: \u201c%s\u201d" % question
-	var words := question.split(" ", false)
-	var n := words.size()
-	while n > 1 and not fits.call(line):
-		n -= 1
-		line = "Asked: \u201c%s\u2026\u201d" % " ".join(words.slice(0, n)).rstrip(",;:-")
-	return line
-
-
-static func chips_for(offer: Dictionary, carried: Array, asks: Array, sub: Dictionary, them: int, me: int, hearing := true,
-		buy_label := "", person_buttons := true) -> Array:
-	## The chips under the thread: {label, act[, thing]}, only what the server offers with `them` now. Yes and No
-	## to their ask ("Yes, that's it" and "No, not that" to a say-back, C-E1: the same agree and decline); a thing in
-	## your hands; food or coin; buying a unit of what they make (economy-1, `buy_label` its words, where the server
-	## offers it); making good a word you broke to them; a deal; and, while they can hear you, suggesting a meeting
-	## (it fills the chat line, and sends nothing). When `person_buttons` is false (--words-only 1), no action chips
-	## are shown; quiet starter lines stay because they are words.
-	if not person_buttons:
-		return []
-	var out := []
-	var q := ask_from(asks, them)
-	if not q.is_empty():
-		var back := str(q.get("action", "")) == SAYBACK
-		out.append({"label": SAYBACK_YES if back else "Yes", "act": "agree"})
-		out.append({"label": SAYBACK_NO if back else "No", "act": "decline"})
-	if _offers(offer, "hand", them):
-		var had := {}
-		for c in carried:
-			var kind := str(c.get("kind", ""))
-			if kind != "" and not had.has(kind):
-				had[kind] = true
-				out.append({"label": "Hand %s" % kind, "act": "hand", "thing": int(c["id"])})
-	if _offers(offer, "give_food", them):
-		out.append({"label": "Give food", "act": "give_food"})
-	if _offers(offer, "give_coin", them):
-		out.append({"label": "Give coin", "act": "give_coin"})
-	if buy_label != "" and _offers(offer, "buy_good", them):
-		out.append({"label": buy_label, "act": "buy_good"})
-	if _offers(offer, "settle", them):
-		var broke := false
-		for cid in sub:
-			for c in sub[cid]:
-				broke = broke or (str(c.get("state", "")) == "broken" and int(c.get("by", -1)) == me)
-		if broke:
-			out.append({"label": "Make good", "act": "settle"})
-	if _offers(offer, "offer", them):
-		out.append({"label": "Trade\u2026", "act": "offer"})
-	if hearing:
-		out.append({"label": "Suggest meeting", "act": "suggest"})
-	return out
-
-
-static func default_starters(sub: Dictionary, asks: Array, offer: Dictionary, them: int, me: int) -> Array:
-	## The starters when no provider gives them: StoryThread.starters' own, with no thread and no name (one
-	## source for their words), what stands between you first, then small talk.
-	return StoryThread.starters({}, them, "", sub, asks, offer, {}, me)
-
-
-static func buy_label_for(v: Dictionary, role: String, tbl) -> String:
-	## The buy chip's words for a maker of `role`: "Buy 1 tools · 3 coin" at today's price; "Buy goods" for a
-	## trade the table doesn't name; "" without goods.
-	var t = tbl if tbl != null else GoodsTable.current
-	if t == null or t.is_empty():
-		return ""
-	var gid: String = t.maker_good(role)
-	if gid == "":
-		return "Buy goods"
-	return "Buy 1 %s · %d coin" % [t.label(gid, 1), GoodsTable.price(v, gid, t)]
-
-
-static func suggest_line(places: Dictionary, me_pos: Vector2) -> String:
-	## A meeting to suggest, at the landmark nearest your body: "Meet me at the plaza at dusk?"
-	var best := "plaza"
-	var far := INF
-	for name in LANDMARKS:
-		if places.has(name):
-			var a: Array = places[name].get("anchor", places[name]["rect"])
-			var d := me_pos.distance_to(Vector2(float(a[0]), float(a[1])))
-			if d < far:
-				far = d
-				best = name
-	return "Meet me %s at dusk?" % str(Promises.PLACES.get(best, "at the " + best))
-
-
 static func strip_lines(lines: Array) -> Array:
 	## The promise strip: at most STRIP_MAX lines, then how many more the journal has; or a quiet line for none.
 	if lines.is_empty():
@@ -525,7 +367,8 @@ func build() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
 
-	# Three-column airy bottom dock: [portrait popup + identity] | [thread + starters + input] | [bare right verbs]
+	# Two-column airy bottom dock: [portrait popup + identity] | [promises + thread + the line you type], the second
+	# given all the width there is (talk is typed: no buttons, starters or list beside or over it)
 	_cols = HBoxContainer.new()
 	_cols.clip_contents = false
 	_cols.add_theme_constant_override("separation", 28)
@@ -572,7 +415,7 @@ func build() -> void:
 	_doing.max_lines_visible = 1
 	_left.add_child(_doing)
 
-	# Center column: promise strip (only when open promises exist), scrollable dialogue, starters, underlined input
+	# The talk: promise strip (only when open promises exist), scrollable dialogue, underlined input
 	var mid := VBoxContainer.new()
 	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mid.add_theme_constant_override("separation", 7)
@@ -599,31 +442,6 @@ func build() -> void:
 	_thinking.add_theme_font_size_override("font_size", Look.FS_SMALL)
 	_thinking.visible = false
 	mid.add_child(_thinking)
-	_deal_head = Label.new()
-	_deal_head.add_theme_color_override("font_color", Look.DOCK_BRACKET)
-	_deal_head.add_theme_font_override("font", Look.bold())
-	_deal_head.add_theme_font_size_override("font_size", Look.FS_SMALL + 1)
-	_deal_head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_deal_head.visible = false
-	mid.add_child(_deal_head)
-	_deal_scroll = ScrollContainer.new()
-	_deal_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_deal_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	_deal_scroll.custom_minimum_size = Vector2(0.0, 62.0)
-	_deal_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_deal_scroll.visible = false
-	mid.add_child(_deal_scroll)
-	_deal_chips = HFlowContainer.new()
-	_deal_chips.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_deal_chips.add_theme_constant_override("h_separation", 14)
-	_deal_chips.add_theme_constant_override("v_separation", 4)
-	_deal_chips.visible = false
-	_deal_scroll.add_child(_deal_chips)
-	_starter_row = HFlowContainer.new()  # directly above _slot (test_convo.gd: get_index() == _slot.get_index() - 1)
-	_starter_row.add_theme_constant_override("h_separation", 18)
-	_starter_row.add_theme_constant_override("v_separation", 2)
-	_starter_row.visible = false
-	mid.add_child(_starter_row)
 	_slot = Control.new()  # the chat line sits over this while the stage is open
 	_slot.custom_minimum_size = Vector2(0, 34)
 	_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -631,64 +449,12 @@ func build() -> void:
 		_slot.draw_line(Vector2(0.0, _slot.size.y - 1.0), Vector2(_slot.size.x, _slot.size.y - 1.0), Look.DOCK_LINE, 1.0))
 	mid.add_child(_slot)
 	_hint = Label.new()
-	_hint.text = "Enter to talk  ·  Esc to leave"
+	_hint.text = HINT
 	_hint.add_theme_color_override("font_color", Look.DOCK_DIM)
 	_hint.add_theme_font_size_override("font_size", Look.FS_SMALL)
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
 	_hint.offset_left = 2
 	_slot.add_child(_hint)
-
-	# Right column: quiet close button + right-aligned bare verbs (scrollable if many acts offered)
-	_right = VBoxContainer.new()
-	_right.custom_minimum_size = Vector2(152.0, 0.0)
-	_right.add_theme_constant_override("separation", 4)
-	_cols.add_child(_right)
-	var close_b := Look.verb_button("×", false, HORIZONTAL_ALIGNMENT_RIGHT)
-	close_b.add_theme_font_size_override("font_size", Look.FS + 2)
-	close_b.tooltip_text = "Leave the conversation (Esc)"
-	close_b.size_flags_horizontal = Control.SIZE_SHRINK_END
-	close_b.pressed.connect(close)
-	_right.add_child(close_b)
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	_right.add_child(scroll)
-	_chips = VBoxContainer.new()
-	_chips.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_chips.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_chips.alignment = BoxContainer.ALIGNMENT_CENTER
-	_chips.add_theme_constant_override("separation", 5)
-	scroll.add_child(_chips)
-
-
-static func _starter_box(hover: bool) -> StyleBoxFlat:
-	## A starter: completely borderless bare text, gently lit on hover (quieter than Look.chip).
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(Look.DOCK_BRACKET, 0.08 if hover else 0.0)
-	sb.set_border_width_all(0)
-	sb.content_margin_left = 2
-	sb.content_margin_right = 4
-	sb.content_margin_top = 1
-	sb.content_margin_bottom = 2
-	return sb
-
-
-static func starter_chip(i: int, label: String) -> Button:
-	## Starter `i` (0-based) as quiet bare text, its key before its words: "1  Check in".
-	var b := Button.new()
-	b.text = "%d  %s" % [i + 1, label]
-	b.focus_mode = Control.FOCUS_NONE
-	for st in ["normal", "disabled", "focus"]:
-		b.add_theme_stylebox_override(st, _starter_box(false))
-	for st in ["hover", "pressed"]:
-		b.add_theme_stylebox_override(st, _starter_box(true))
-	b.add_theme_color_override("font_color", Look.DOCK_MUTED)
-	b.add_theme_color_override("font_hover_color", Look.DOCK_TEXT)
-	b.add_theme_color_override("font_pressed_color", Look.DOCK_BRACKET)
-	b.add_theme_color_override("font_focus_color", Look.DOCK_MUTED)
-	b.add_theme_font_size_override("font_size", Look.FS_SMALL)
-	return b
 
 
 func _rich(expand: bool) -> RichTextLabel:
@@ -721,30 +487,11 @@ static func dock_rect(view: Vector2) -> Rect2:
 	return Rect2(Vector2(x, y), Vector2(w, h))
 
 
-static func verbs_width(dock_w: float, compact: bool, words_only := false, asked := false) -> float:
-	## The verbs column's width: bare for --words-only 1; else 152 (116 on a narrow screen); and while a say-back's
-	## question stands over its chips (C-E1), ASKED_SHARE of the dock up to ASKED_COL, never narrower than without it.
-	if words_only:
-		return 36.0
-	var w := 116.0 if compact else 152.0
-	return clampf(dock_w * ASKED_SHARE, w, maxf(w, ASKED_COL)) if asked else w
-
-
 static func width_for(view_w: float) -> float:
 	## Legacy side-sheet width helper (kept for callers & tests).
 	if view_w < NARROW:
 		return minf(maxf(300.0, view_w * 0.52), view_w - 230.0)
 	return minf(clampf(view_w * 0.46, 420.0, 620.0), maxf(view_w - 28.0, 200.0))
-
-
-static func e_heading(e_items: Array, them: int, near_to: int, names: Dictionary) -> String:
-	## The heading over a plain E list on the stage: whom it is with, when its first pick is on whom you talk with
-	## (or the one nearest), and its keys.
-	var keys := "1\u2013%d, E to close" % e_items.size() if e_items.size() > 1 else "1, E to close"
-	var on := int(e_items[0].get("target", -1)) if not e_items.is_empty() and typeof(e_items[0].get("target")) in [TYPE_INT, TYPE_FLOAT] else -1
-	if on >= 0 and (on == them or on == near_to) and names.has(on):
-		return "With %s (%s)" % [str(names[on]), keys]
-	return "Here (%s)" % keys
 
 
 func relayout() -> void:
@@ -768,9 +515,6 @@ func relayout() -> void:
 		_face_anchor.custom_minimum_size = Vector2(lw, fbox - PORTRAIT_LIFT - 10.0)
 	if _face != null:
 		_face.position = Vector2((lw - fbox) / 2.0, -pad_y - PORTRAIT_LIFT)
-	if _right != null:
-		var words_only := ctl != null and bool(ctl.get("words_only"))
-		_right.custom_minimum_size = Vector2(verbs_width(r.size.x, compact, words_only, _asked_wide), 0.0)
 	anchor_left = 0.0
 	anchor_right = 0.0
 	anchor_top = 0.0
@@ -786,9 +530,9 @@ func is_open() -> bool:
 	return visible and target_id >= 0
 
 
-func open(id: int, focus_input: bool) -> void:
-	## The stage on villager `id`. focus_input: the chat line takes the keys (Enter); else they stay with your
-	## feet (a click), and Enter starts the line.
+func open(id: int, focus_input := true) -> void:
+	## The stage on villager `id`, its chat line taking the keys so a line can be typed at once (Enter, or a click on
+	## them). focus_input false: they stay where they are (the stage only turns to whom a sent line named).
 	if id < 0 or ctl == null:
 		return
 	var fresh := not visible or id != target_id
@@ -797,7 +541,7 @@ func open(id: int, focus_input: bool) -> void:
 		stall.close()  # slice B: the stall's page and the stage share the right of the screen; one at a time
 	var board = ctl.get("board")
 	if board != null and board.is_open():
-		board.close()  # Wave E C-EI: and the notice board's, whose keys 1 to 4 would otherwise take the starters' 1 to 3
+		board.close()  # Wave E C-EI: and the notice board's (_read_board puts the stage away in turn)
 	target_id = id
 	_gone_at = -1.0
 	if ctl.get("unprompted_by") != null and int(ctl.unprompted_by) == id:
@@ -810,7 +554,6 @@ func open(id: int, focus_input: bool) -> void:
 			ctl.sfx.play("talk_open")
 	if fresh:
 		_thread_key = ""
-		_chip_key = ""
 		_strip_key = ""
 		_sig = []
 		_was_thinking = false
@@ -838,7 +581,6 @@ func reset() -> void:
 	sent.clear()
 	_sent_ver += 1
 	_thread_key = ""
-	_chip_key = ""
 	_strip_key = ""
 	_face_key = ""
 	_sig = []
@@ -846,12 +588,7 @@ func reset() -> void:
 	_sig_at = -1.0
 	_was_thinking = false
 	_their_n = -1
-	starters = []
 	_gone_at = -1.0
-	var was_wide := _asked_wide
-	_asked_wide = false
-	if was_wide and visible:
-		relayout()  # C-E1b: the verbs column narrows with the question (else _build_chips, seeing it narrow, never does)
 	if _thread != null:
 		_thread.text = ""
 	if _strip != null:
@@ -941,9 +678,9 @@ func _process(_delta: float) -> void:
 		return
 	_place_chat()
 	_hint.visible = not ctl.chat_open
-	# Only when something it shows could have changed (a WebGL frame spent on rebuilding the same thread and chips
-	# sixty times a second was the talk's jank): a new view, tick, event, line, promise, wait or list; and twice a
-	# second whatever happens, for anything the signature misses.
+	# Only when something it shows could have changed (a WebGL frame spent on rebuilding the same thread sixty times
+	# a second was the talk's jank): a new view, tick, event, line, promise or wait; and twice a second whatever
+	# happens, for anything the signature misses.
 	var v: Dictionary = ctl.client.view
 	var sig := _signature()
 	if sig != _sig or not is_same(v, _sig_view) or now - _sig_at >= FULL_S:
@@ -965,9 +702,8 @@ func _welcome_ver() -> int:
 func _signature() -> Array:
 	var v: Dictionary = ctl.client.view
 	return [target_id, int(v.get("tick", -1)), ctl.client.seen_events.size(), heard.size(), ctl.promises_at,
-			str(ctl.pending.get("id", "")), ctl.pending.is_empty(), ctl.offer_out.size(), _awaiting().has(target_id), ctl.e_items.size(), ctl.e_head,
-			ctl.e_sofar, str(ctl.armed.get("action", "")), int(ctl.armed.get("target", -2)), ctl.hearers().has(target_id),
-			str(ctl.doing.get(target_id, "")), _sent_ver, bool(ctl.get("words_only")), _welcome_ver()]
+			str(ctl.pending.get("id", "")), ctl.pending.is_empty(), ctl.offer_out.size(), _awaiting().has(target_id),
+			ctl.hearers().has(target_id), str(ctl.doing.get(target_id, "")), _sent_ver, _welcome_ver()]
 
 
 func _awaiting() -> Dictionary:
@@ -1024,63 +760,6 @@ func _refresh() -> void:
 	if fkey != _face_key:  # the face is drawn again only when it changes
 		_face_key = fkey
 		_face.queue_redraw()
-	var buy := buy_label_for(v, str(ctl.roles.get(them, "")), ctl.get("goods_tbl"))
-	var chips := chips_for(v.get("offer", {}), v.get("carried", []), v.get("asks", []), sub, them, me_id, ctl.hearers().has(them),
-			buy, not bool(ctl.get("words_only")))
-	# C-E1: a say-back's question over its chips, while its entry stands in view.asks (C7: its leaving closes it)
-	var room := _asked_room()
-	var asked := asked_line(v.get("asks", []), them, room) if chips.any(func(c): return str(c["act"]) == "agree") else ""
-	var has_e: bool = not ctl.e_items.is_empty()
-	starters = starters_for(v, sub, me_id) if ctl.hearers().has(them) and not waiting and ctl.pending.is_empty() and not has_e else []
-	var typing := bool(ctl.get("chat_open"))
-	var ckey := JSON.stringify([chips, has_e, ctl.e_items.map(func(x): return str(x["label"])) if has_e else [],
-			ctl.e_head, ctl.e_sofar, ctl.armed, ctl.pending.is_empty(), starters, typing, asked, room])
-	if ckey != _chip_key:
-		_chip_key = ckey
-		_build_chips(chips, has_e, asked)
-
-
-func starters_for(v: Dictionary, sub: Dictionary, me_id: int) -> Array:
-	## The starters for whom the stage is open on: the provider's, when one is set, else default_starters; at most
-	## STARTERS_MAX, each with words to say.
-	var asks: Array = v.get("asks", [])
-	var offer: Dictionary = v.get("offer", {})
-	var got = []
-	if starter_provider.is_valid():
-		got = starter_provider.call(target_id, str(ctl.names.get(target_id, "")), sub, asks, offer, v, me_id)
-	else:
-		got = default_starters(sub, asks, offer, target_id, me_id)
-	if not (got is Array):
-		return []
-	var out := []
-	for x in got:
-		if typeof(x) == TYPE_DICTIONARY and str(x.get("text", "")).strip_edges() != "" and out.size() < STARTERS_MAX:
-			out.append({"label": str(x.get("label", x["text"])), "text": str(x["text"])})
-	return out
-
-
-func starter(i: int) -> bool:
-	## Says starter `i` (0-based) to them now, through the controller's say. False with no such starter shown.
-	if not is_open() or i < 0 or i >= starters.size():
-		return false
-	ctl.say_to_target(target_id, str(starters[i]["text"]))
-	_chip_key = ""
-	_sig = []
-	return true
-
-
-func starter_key(ev: InputEvent, line_text: String) -> bool:
-	## 1, 2 or 3 says that starter while the stage is open, the chat line empty and no E list (a deal's picks keep
-	## their 1 to 9). True when the key was taken.
-	if not (ev is InputEventKey and ev.pressed and not ev.echo) or ev.ctrl_pressed or ev.meta_pressed or ev.alt_pressed or ev.shift_pressed:
-		return false
-	var i := -1
-	for k in STARTERS_MAX:
-		if ev.keycode in [KEY_1 + k, KEY_KP_1 + k]:
-			i = k
-	if i < 0 or line_text != "" or not ctl.e_items.is_empty():
-		return false
-	return starter(i)
 
 
 static func shown_events(evs: Array, me: Dictionary, names: Dictionary, kinds: Dictionary, cues: Dictionary) -> Array:
@@ -1160,117 +839,6 @@ static func row_stamp(tick: int, now: int, per_day: int) -> String:
 	if ago == 1:
 		return "Yesterday " + hm
 	return "Day %d %s" % [floori(float(maxi(0, tick)) / pd) + 1, hm]
-
-
-func _asked_room() -> float:
-	## How wide the say-back's question may run: the verbs column as it is while the question shows, less its scroll bar.
-	var vp := get_viewport_rect().size if is_inside_tree() else Vector2.ZERO
-	var w := verbs_width(dock_rect(vp).size.x, vp.x < 720.0, false, true) if vp.x > 0.0 and vp.y > 0.0 else ASKED_COL
-	return maxf(48.0, w - ASKED_PAD)
-
-
-func _build_chips(chips: Array, has_e: bool, asked := "") -> void:
-	for box in [_chips, _deal_chips]:
-		for c in box.get_children():
-			box.remove_child(c)
-			c.queue_free()
-	if (asked != "") != _asked_wide:  # C-E1: the verbs column widens for the question, and narrows again as it goes
-		_asked_wide = asked != ""
-		if visible:
-			relayout()
-	if asked != "":  # C-E1: muted, over the say-back's Yes and No, in at most ASKED_LINES rows (asked_line cut it)
-		var head := Label.new()
-		head.name = "Asked"
-		head.text = "\n".join(wrap_rows(asked, _asked_room(), ASKED_FS))
-		head.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		head.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS  # a row the column can't hold ends in …, never widens it
-		head.max_lines_visible = ASKED_LINES
-		head.add_theme_color_override("font_color", Look.DOCK_MUTED)
-		head.add_theme_font_size_override("font_size", ASKED_FS)
-		head.tooltip_text = asked_question(ctl.client.view.get("asks", []), target_id)
-		head.mouse_filter = Control.MOUSE_FILTER_PASS  # its tooltip; it takes no keys
-		_chips.add_child(head)
-	_deal_head.visible = has_e
-	_deal_scroll.visible = has_e
-	_deal_chips.visible = has_e
-	if has_e != _had_e:
-		_had_e = has_e
-		if visible:
-			relayout()
-	if has_e:  # any active E list (deal terms or plain Here list) renders in the stage so it is never hidden under it
-		var is_deal := str(ctl.e_head) != ""
-		if is_deal:
-			_deal_head.text = (str(ctl.e_sofar) + "\n" if str(ctl.e_sofar) != "" else "") + str(ctl.e_head)
-		else:
-			var near = ctl.get("near_to")
-			_deal_head.text = e_heading(ctl.e_items, target_id, int(near) if near != null else -1, ctl.names)
-		for i in ctl.e_items.size():
-			var b := Look.verb_button("%d  %s" % [i + 1, str(ctl.e_items[i]["label"])], i == 0, HORIZONTAL_ALIGNMENT_LEFT)
-			b.pressed.connect(func(): ctl._e_pick(i))
-			_deal_chips.add_child(b)
-		if is_deal:
-			var back := Look.verb_button("Back", false, HORIZONTAL_ALIGNMENT_LEFT)
-			back.pressed.connect(func(): ctl._deal_back())
-			_deal_chips.add_child(back)
-		else:
-			var done := Look.verb_button("Close", false, HORIZONTAL_ALIGNMENT_LEFT)
-			done.pressed.connect(func():
-				ctl.e_items = []
-				_chip_key = ""
-				_sig = [])
-			_deal_chips.add_child(done)
-	var busy: bool = not ctl.pending.is_empty()
-	var primary_idx := 0
-	for i in chips.size():
-		if str(chips[i].get("act", "")) in ["agree", "settle", "offer"]:
-			primary_idx = i
-			break
-	for i in chips.size():
-		var c: Dictionary = chips[i]
-		var act := str(c["act"])
-		var label := str(c["label"])
-		if act in GIVE_ACTS and str(ctl.armed.get("action", "")) == act and int(ctl.armed.get("target", -2)) == target_id \
-				and int(ctl.armed.get("thing", -1)) == int(c.get("thing", -1)):
-			label += "  (press again)"  # C3: armed, the second press gives
-		var b := Look.verb_button(label, i == primary_idx, HORIZONTAL_ALIGNMENT_RIGHT)
-		b.size_flags_horizontal = Control.SIZE_SHRINK_END
-		b.disabled = busy and act != "suggest" and act != "offer"
-		b.pressed.connect(_chip.bind(c))
-		_chips.add_child(b)
-	for c in _starter_row.get_children():
-		_starter_row.remove_child(c)
-		c.queue_free()
-	_starter_row.visible = not starters.is_empty()
-	var show_keys := not starters.is_empty() and not bool(ctl.get("chat_open"))
-	var keys := "" if not show_keys else ("1" if starters.size() == 1 else "1\u2013%d" % starters.size()) + " to start  ·  "
-	_hint.text = "Enter to talk  ·  %sEsc to leave" % keys
-	for i in starters.size():
-		var b := starter_chip(i, str(starters[i]["label"]))
-		b.tooltip_text = str(starters[i]["text"])
-		b.pressed.connect(starter.bind(i))
-		_starter_row.add_child(b)
-
-
-func _chip(c: Dictionary) -> void:
-	## A chip pressed: the act goes through the controller's own paths, as a key or a button would send it.
-	var them := target_id
-	var who := str(ctl.names.get(them, "them"))
-	match str(c["act"]):
-		"agree", "decline":
-			ctl._answer_ask(str(c["act"]) == "agree", them)
-		"offer":
-			ctl.deal = {"to": them}
-			ctl._deal_show()
-		"suggest":
-			ctl.ui["talk_line"].text = suggest_line(ctl.client.places, ctl.me_tiles())
-			ctl._chat_focus()
-		"hand":
-			ctl._choose("hand", them, "", str(Words.THING_HAND.get(str(c["label"]).trim_prefix("Hand "), "Hand it to %s")) % who,
-					int(c.get("thing", -1)))
-		_:
-			ctl._choose(str(c["act"]), them, "", Words.action_label(str(c["act"]), who))
-	_chip_key = ""
-	_sig = []
 
 
 func _draw_face() -> void:
