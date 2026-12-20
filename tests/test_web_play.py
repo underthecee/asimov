@@ -1685,6 +1685,8 @@ def test_per_visitor_timeouts_and_pruning(tmp_path, template_dir):
     ends, meta = asyncio.run(main())
     assert [e[0] for e in ends] == [(1001, "idle_timeout")] * 2 + [(1001, "session_limit")], ends
     assert all(1.0 <= e[1] < 10 for e in ends), ends
+    # t0 precedes World.started on the same monotonic clock, so a 1.5s limit never closes before 1.5s from t0.
+    assert ends[2][1] >= 1.5, ends
     assert sorted(m["end_reason"] for m in meta.values()) == ["idle_timeout", "idle_timeout", "session_limit"]
     sess = [n for n in os.listdir(tmp_path / "pv" / "sessions") if wp.SID_RE.fullmatch(n)]
     assert len(sess) <= 1 and sess == [max(meta)]  # the newest kept

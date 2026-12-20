@@ -296,9 +296,10 @@ class Digest:
                 aid = e["data"].get("agent", e.get("actor"))
                 a = self.agents.get(aid, {})
                 cur = {"agent": aid, "name": a.get("name"), "role": a.get("role"), "start_tick": e["tick"],
-                       "end_tick": None, "start_event": e["id"], "end_event": None, "released": False, "wall_s": None}
+                       "end_tick": None, "start_event": e["id"] if is_int(e.get("id")) else None, "end_event": None,
+                       "released": False, "wall_s": None}
             elif e["kind"] == "release" and cur is not None:
-                cur.update(end_tick=e["tick"], end_event=e["id"], released=True)
+                cur.update(end_tick=e["tick"], end_event=e["id"] if is_int(e.get("id")) else None, released=True)
                 out.append(cur)
                 cur = None
         if cur is not None:
@@ -339,7 +340,7 @@ class Digest:
         possess in one tick each fall in their own session, and no event falls in two."""
         i = e.get("id")
         return is_int(i) and is_int(s.get("start_event")) and s["start_event"] <= i and (
-            s.get("end_event") is None or i <= s["end_event"])
+            s.get("end_event") is None or (is_int(s["end_event"]) and i <= s["end_event"]))
 
     @staticmethod
     def _at_tick(sessions: list[dict], tick, agent=None) -> dict | None:

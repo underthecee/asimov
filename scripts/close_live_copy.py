@@ -110,9 +110,10 @@ def read_source(src: str) -> dict:
         raise Refused(f"{src}: its run.json can't be read ({e})")
     if not isinstance(cfg, dict):
         raise Refused(f"{src}: its run.json holds no run's config")
-    model = cfg.get("model")
-    if model not in (None, StubMind.model):
-        raise Refused(f"{src}: a world run with mind {model!r}: closing re-runs its last recorded tick with the stub "
+    model, mind = cfg.get("model"), cfg.get("mind")
+    if model not in (None, StubMind.model) or mind not in (None, "stub"):
+        tag = model if model not in (None, StubMind.model) else mind
+        raise Refused(f"{src}: a world run with mind {tag!r}: closing re-runs its last recorded tick with the stub "
                       f"mind ({StubMind.model!r}), which reproduces only a stub world's log")
     return {"data": data, "whole": whole, "torn": torn, "lines": lines, "engine": engine, "model": model,
             "last_tick": last["tick"]}

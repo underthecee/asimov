@@ -165,11 +165,11 @@ def test_a_last_tick_cut_off_mid_write_fails_and_leaves_no_copy(worlds, tmp_path
     assert not (tmp_path / "closed").exists() and not _partials(tmp_path) and _tree(src) == before
 
 
-def _fake(tmp_path, name: str, log: bytes, model=StubMind.model):
+def _fake(tmp_path, name: str, log: bytes, model=StubMind.model, mind="stub"):
     d = tmp_path / name
     (d / "snapshots").mkdir(parents=True)
     (d / "events.jsonl").write_bytes(log)
-    (d / "run.json").write_text(json.dumps({"seed": 1, "agents": 8, "player": [], "mind": "x", "model": model}))
+    (d / "run.json").write_text(json.dumps({"seed": 1, "agents": 8, "player": [], "mind": mind, "model": model}))
     return d
 
 
@@ -229,6 +229,8 @@ def test_refusals_write_nothing_and_say_why(worlds, tmp_path, capsys):
         _fake(tmp_path, "tickless", _line(engine=ENGINE_VERSION) + b'{"kind":"walk"}\n'), tmp_path / "c")
     assert "mind 'noisy-stub-v0'" in refused(
         _fake(tmp_path, "noisy", _line(engine=ENGINE_VERSION), model="noisy-stub-v0"), tmp_path / "c")
+    assert "mind 'openai'" in refused(
+        _fake(tmp_path, "openai", _line(engine=ENGINE_VERSION), model=None, mind="openai"), tmp_path / "c")
     shut = _fake(tmp_path, "shut", _line(engine=ENGINE_VERSION) + _line("end", 9, hash="ab12"))
     assert "already closed: its log ends with an end event (tick 9, hash ab12)" in refused(shut, tmp_path / "c")
     bad_cfg = _fake(tmp_path, "cfg", _line(engine=ENGINE_VERSION))

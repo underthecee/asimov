@@ -1117,6 +1117,32 @@ def test_place_source_and_amount_words():
     assert pd.Digest.amount("say", {}) is None and pd.Digest.amount("other", {"count": 2}) == "2"
 
 
+def test_sessions_guard_non_int_event_ids():
+    """A malformed release or possess event id (a string or bool) never crashes Digest with TypeError."""
+    for bad in ("x", True):
+        run = {"events": [{"id": 0, "tick": 0, "kind": "genesis", "data": {"population": {
+            "agents": [{"id": 0, "name": "Ada", "role": "farmer"}], "families": []}}},
+            {"id": 1, "tick": 1, "kind": "possess", "actor": 0, "data": {"agent": 0}},
+            {"id": 2, "tick": 2, "kind": "said", "actor": 0, "data": {"with": 0, "text": "hi"}},
+            {"id": bad, "tick": 3, "kind": "release", "actor": 0, "data": {"agent": 0}}],
+               "runner": [], "narration": [], "run": {}}
+        dg = pd.Digest(run, "run")
+        ss = dg.sessions()
+        assert len(ss) == 1 and ss[0]["start_event"] == 1 and ss[0]["end_event"] is None and ss[0]["released"]
+        assert dg._holds(ss[0], run["events"][2])
+        assert not dg._holds({"start_event": 1, "end_event": bad}, run["events"][2])
+        assert dg.build()["sessions"][0]["released"] is True
+    run_bad_start = {"events": [{"id": 0, "tick": 0, "kind": "genesis", "data": {"population": {
+        "agents": [{"id": 0, "name": "Ada", "role": "farmer"}], "families": []}}},
+        {"id": "x", "tick": 1, "kind": "possess", "actor": 0, "data": {"agent": 0}},
+        {"id": 2, "tick": 2, "kind": "release", "actor": 0, "data": {"agent": 0}}],
+                     "runner": [], "narration": [], "run": {}}
+    dg2 = pd.Digest(run_bad_start, "run")
+    ss2 = dg2.sessions()
+    assert len(ss2) == 1 and ss2[0]["start_event"] is None and ss2[0]["end_event"] == 2
+    assert dg2.build()["sessions"][0]["released"] is True
+
+
 def test_the_digest_imports_the_standard_library_only():
     tree = ast.parse(open(SCRIPT).read())
     names = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
