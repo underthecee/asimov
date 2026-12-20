@@ -29,7 +29,22 @@ def no_engine_143(monkeypatch):
 
 
 @pytest.fixture
-def no_engine_157(monkeypatch):
+def no_engine_158(monkeypatch):
+    """Before 158: a walker the player halted inside the body's place was out of reach of its line there
+    (sim_movement.HEAR_INSIDE); the choose call's clock line and decide's where-line were Engine 157's
+    (sim_choose.CHOOSE_CLOCK, sim_talk.DECIDE_WHERE), and a claim heard again didn't say it was heard earlier
+    (sim_voice.HEARD_EARLIER); and the farmer's rule fed a dependant from a held body's food
+    (sim_economy.HELD_NOT_DONOR). Engine 158's keys (the hearth stake, the contracts key `work`) are a world's to
+    choose, so a world that names neither is 157's with these seams off."""
+    from asiimov import sim_choose, sim_economy, sim_movement, sim_talk, sim_voice
+
+    for mod, seam in ((sim_movement, "HEAR_INSIDE"), (sim_choose, "CHOOSE_CLOCK"), (sim_talk, "DECIDE_WHERE"),
+                      (sim_voice, "HEARD_EARLIER"), (sim_economy, "HELD_NOT_DONOR")):
+        monkeypatch.setattr(mod, seam, False)
+
+
+@pytest.fixture
+def no_engine_157(monkeypatch, no_engine_158):
     """Before 157: a deal's side held one good and coin (acts.DEAL_TWO_GOODS), and a reading no good for a good and
     some coin (interpret.READ_PLUS); an offer's promised part counted food and coin only (contracts.LATER_GOODS); only
     the one who owes walked to a meeting at a place and an hour (contracts.RECIPIENT_WALKS), and a `missed` said

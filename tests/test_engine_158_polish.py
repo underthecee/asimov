@@ -256,6 +256,7 @@ def test_waiting_inside_needs_a_halt_still_standing_on_a_tile_of_the_others_plac
     del sim._inside
     x = next(o for o in sim.state["agents"] if o["place"] == me["place"] and o is not me and not o["asleep"])
     assert not sim._waits_inside(x, l) and not sim._near(x, l) and not sim._near(l, x)  # only the player's body at its place
+    assert not sim._waits_inside(l, x)  # either way round: the halted walker waits inside with the held body alone
     while sim._halted(l):
         sim.step([])
     assert l["route"] is not None and not sim._waits_inside(me, l) and not sim._near(me, l)  # its halt is over

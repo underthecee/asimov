@@ -188,6 +188,8 @@ PROMPT_SEAMS = {
     "156": (("sim", "NOTE_WEIGHTS"), ("sim_living", "AIM_SINCE"), ("sim_living", "BETWEEN_SAID"),
             ("sim_economy", "MAKERS_LINE"), ("sim_living", "HERE_SAID"), ("sim_voice", "HEARD_AGAIN")),
     "157": (("contracts", "KEPT_WEIGHT"), ("memory", "TODAY_COMPACT"), ("sim_economy", "SEASON_LINE")),
+    # Engine 158's behaviour seams (sim_movement.HEAR_INSIDE, sim_economy.HELD_NOT_DONOR) stay off
+    "158": (("sim_choose", "CHOOSE_CLOCK"), ("sim_talk", "DECIDE_WHERE"), ("sim_voice", "HEARD_EARLIER")),
 }
 
 

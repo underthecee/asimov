@@ -11,16 +11,18 @@ from asiimov.sim import ENGINE_VERSION, TICKS_PER_DAY, Sim
 from test_core_v2_unified import Script, population, script
 
 
-# Module-level pins let pr_guard escalate any future change.
+# Module-level pins let pr_guard escalate any future change. Engine 158: each state is 157's; the logs differ by the
+# engine's name, and core-v2's by 158's prompt words too (its prompt chain; with no_engine_158 and 157's name its chain
+# is 6df7b32b... and its log 0cde2199...; absolute's log 58f8ed41..., default's 7f045988...).
 GOLDEN_AGENDA = {
-    "absolute": ("157", "58f8ed41044788e5bfb38b550f1141d33043b3084c02dba0a1bcfe19d9d167d6",
+    "absolute": ("158", "3618af63993c150c1f11493abc62413991bf906a4e41bef21c40bc8849957145",
                  "96867b63898cf270fa1b2fc8cf839faeaa26a4a5a59055382a80c57bbb588980",
                  "1d053f548349b9ef1654bb521049f4d2a18bac887bffdd4a259709f45789a080"),
-    "default": ("157", "7f045988b4a993cc8a3c9aa410ee8e198079eb9c7c3942ce8ce6f84ba8690fad",
+    "default": ("158", "688e3e36e889b1b161fd0a81c9b74a2e4f3166fe15a903a1d8501ec710350b32",
                 "8ddbbcbb7df05b8e9d7c0300f1f8d0f8ea2ba12283e3bbda0013f81580f8fc39",
                 "42e780360275dc25542307a465a8c7c5492a08317f85b3299cda8d81407ffa6f"),
-    "core-v2": ("157", "0cde21992acf1beca1749cc791f683d19dcc9d510a82317281021660303f3d2e",
-                "6df7b32be72053b8d6c99dbc304f7b3f3f625a60ad51cc4efd3b12d6a21cc007",
+    "core-v2": ("158", "94b8b1f308314349e04ccb10e8e1be809dcc45ca13ddb7cd6a9c289c1a2d1777",
+                "f0979a3d118654c167acd88bb655be96782c2cbeb08445326a28373db7e57190",
                 "1528cd4158c5fd837ec2fbc1a2d4adb170546f067ce59bedd6c593c070b7346d"),
 }
 

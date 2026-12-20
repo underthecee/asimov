@@ -284,11 +284,13 @@ class Economy:
                              [p for p in [a["plan_event"]] + self._price_cause() if p is not None])
             self._stall_moved("sells", sid)
 
-    @staticmethod
-    def _food_keep(a: dict) -> int:
+    def _food_keep(self, a: dict) -> int:
         """The food the farmer's rule keeps back from a sale (_farmer_sells): 3, and half a day more for each day the
-        villager plans ahead. Engine 157 (P1-4): a held body holding more is offered the rest to sell (sell_food)."""
-        return 3 + a["cognition"]["planning_horizon_days"] // 2
+        villager plans ahead. Engine 157 (P1-4): a held body holding more is offered the rest to sell (sell_food).
+        Engine 158 (F-B, Wave F 01 F1.1c): and the food it owes under its open promises of goods (Contracts._food_owed,
+        a work clause's follow-on among them; 0 where the contracts key `work` is off), so a hired farmer keeps what
+        it owes its hirer."""
+        return 3 + a["cognition"]["planning_horizon_days"] // 2 + self._food_owed(a)
 
     def _do_sell_food(self, a: dict, eid: int, action: str, target):
         """Engine 157 (P1-4, plan 02 F24; blueprint §2.9 #3: with the rule's sale off, a held farmer's surplus had no

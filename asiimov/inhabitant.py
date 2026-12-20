@@ -36,9 +36,12 @@ SEEN = {"activity": ("activity", "place", "arrive", "from"), "arrive": ("place",
         "offered": ("with", "gives", "gets", "place", "later"),  # deal-1: a keyed offer, put to someone in plain sight
         # contract-1: a promise made, kept or broken, to those it names. Never why it was broken: that is the
         # breaker's own (its nature's roll, or its empty hands), and the one it was owed can't see it. A breach
-        # names the player's half of a meeting that it leaves void (`voids`): what that body no longer owes
+        # names the player's half of a meeting that it leaves void (`voids`): what that body no longer owes; Engine
+        # 158 (F-B): and the coin promised after broken work that it leaves void (`pay_void`, a clause of the same
+        # contract), and a work clause's `missed` the slot that coin falls due at now (`pay_due`)
         "contract": ("parties", "with", "clauses"), "kept": ("contract", "clause", "to", "gives", "payments"),
-        "breach": ("contract", "clause", "to", "owed", "voids"), "missed": ("contract", "clause", "to", "due"),
+        "breach": ("contract", "clause", "to", "owed", "voids", "pay_void"),
+        "missed": ("contract", "clause", "to", "due", "pay_due"),
         "mended": ("contract", "clause", "to", "gives", "breach", "payments"),  # part B: the gives that paid toward it
         "halt": ("pos", "place", "depart", "arrive"),  # reach-1: a walker the player hailed or spoke to stops
         # relay-2b: what one villager says aloud to another as it passes something on, and the answer; overheard
@@ -466,7 +469,9 @@ def _last_day(sim, day: int, cache: dict | None = None) -> dict:
     in coin and the granary's food alms (`alms`), its upkeep (`chest_spent` for upkeep) and gifts to the village
     (`gifts`: `chest_gift` coin and food). None of those is witnessed (the chest's own events have no actor, a watch's
     pay is the guard's own produce), so the view says it. With `cache`, a day once read is kept (a day that has ended
-    never changes)."""
+    never changes). Engine 158 (F-C), in a world with the hearth stake only: the healers' stipend (`stipend`: `produce`
+    from the chest for "healer", which is no watch's pay) and what it bought onto the village shelf (`shelf`: a
+    `store_in` of wood or remedies, keyed by its good, and the coin; no granary food)."""
     events, lo = sim.events, day * TICKS_PER_DAY
     hi = lo + TICKS_PER_DAY - 1
     key = ("last_day", day)
@@ -475,6 +480,8 @@ def _last_day(sim, day: int, cache: dict | None = None) -> dict:
         return json.loads(json.dumps(cache[key][3]))
     out = {"day": day, "tithed": 0, "watch": 0, "granary": {"food": 0, "coin": 0}, "alms": {"coin": 0, "food": 0},
            "upkeep": 0, "gifts": {"coin": 0, "food": 0}}
+    if "hearth" in sim.state.get("stakes", {}):
+        out.update(stipend=0, shelf={"wood": 0, "remedy": 0, "coin": 0})
     for e in reversed(events):
         if e.tick > hi:
             continue
@@ -483,8 +490,13 @@ def _last_day(sim, day: int, cache: dict | None = None) -> dict:
         d = e.data
         if e.kind == "tithe" and e.tick == lo:
             out["tithed"] += d.get("coin", 0)
+        elif e.kind == "produce" and d.get("from") == "chest" and d.get("for") == "healer" and "stipend" in out:
+            out["stipend"] += d.get("coin", 0)
         elif e.kind == "produce" and d.get("from") == "chest":
             out["watch"] += d.get("coin", 0)
+        elif e.kind == "store_in" and "food" not in d and "shelf" in out:
+            for g in ("wood", "remedy", "coin"):
+                out["shelf"][g] += d.get(g, 0)
         elif e.kind == "store_in":
             out["granary"]["food"] += d.get("food", 0)
             out["granary"]["coin"] += d.get("coin", 0)

@@ -11,8 +11,8 @@ off by default and in no preset, so a world without it is the world it was (test
 HELD_NOT_DONOR (F1.1b): a held body's food never feeds a dependant by rule.
 
 The Checker holds every tick of the worlds here to the stake's rules (invariants._hearth_violations), and each mutant
-below must be caught by it. Until Lane F-I, its meal ledger (invariants.MealLedger.see) reads every store_in's food;
-the module's stand-in skips a shelf buy there (F-I's hunk: `d.get("food", 0)`).
+below must be caught by it. Its meal ledger (invariants.MealLedger.see) reads a shelf buy's store_in as taking no food
+(Lane F-I).
 """
 import copy
 import inspect
@@ -38,15 +38,6 @@ HARVEST, WINTER = 4, 5  # the default year (yields [4, 4, 4, 4, 5, 0, 0]): day 4
 AT = HEARTH["at"]
 DAYS = 7
 KILLS = (3 * DAY + 143, HARVEST * DAY + 60, WINTER * DAY + 105, (WINTER + 1) * DAY + 36)  # H8's four kill points
-
-
-@pytest.fixture(scope="module", autouse=True)
-def meal_ledger_reads_a_shelf_buy():
-    see = invariants.MealLedger.see
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(invariants.MealLedger, "see",
-                   lambda self, e, events: None if e.kind == "store_in" and "food" not in e.data else see(self, e, events))
-        yield
 
 
 def opts(**hearth):
@@ -172,8 +163,8 @@ def played(tmp_path_factory):
 
 # ------------------------------------------------------------------ off unless a new world asks
 def test_the_hearth_is_off_unless_a_new_world_asks_for_it(tmp_path):
-    assert "hearth" not in SANDBOX and "hearth" not in CORE_V2 and not hasattr(WorldSpec(), "hearth")
-    assert "hearth" not in core_v2_stakes(civic=True) and core_v2_stakes(civic=True, hearth=True)["hearth"] == HEARTH
+    assert "hearth" not in SANDBOX and "hearth" not in CORE_V2 and WorldSpec().hearth is False  # (a field, F-I)
+    assert core_v2_stakes(civic=True)["hearth"] is None and core_v2_stakes(civic=True, hearth=True)["hearth"] == HEARTH
     run = persist.start(str(tmp_path / "plain"), 31, 25, StubMind(), **core_v2_stakes(civic=True))
     run.log.close()
     sim = run.sim
@@ -219,8 +210,8 @@ def test_the_flag_reaches_genesis_through_the_launcher(tmp_path):
     assert not (tmp_path / "x").exists()
     plain = tmp_path / "plain"
     run_cli.main(["--core-v2", "--civic", "--agents", "25", "--seed", "31", "--days", "1", "--out", str(plain)])
-    with pytest.raises(SystemExit, match="started without --hearth"):
-        run_cli.main(["--resume", "--hearth", "--days", "2", "--out", str(plain)])
+    with pytest.raises(SystemExit, match="started without --hearth"):  # (its other flags are checked first, as ever)
+        run_cli.main(["--resume", "--core-v2", "--civic", "--hearth", "--days", "2", "--out", str(plain)])
 
 
 def test_light_hearth_is_a_player_goods_act():
@@ -301,7 +292,11 @@ def test_the_chest_buys_the_shelf_at_23_50_and_each_buy_is_one_of_the_stalls(pla
         later = [p for p in sim.events if p.kind == "good_price" and p.data["good"] == g and p.id > e.id]
         if later and later[0].tick == e.tick:  # PC-7b: the price step the buy brings cites it
             assert e.id in later[0].parents
+        steps = [p.id for p in sim.events[:e.id] if p.kind == "good_price" and p.data["good"] == g]
+        dear = e.data["price"] > sim.state["stakes"]["goods"]["items"][g]["price"]
+        assert e.parents == (steps[-1:] if dear else [])  # and it cites the price step in force, as a sale does
     assert {g for e in buys for g in e.data if g in SHELF_GOODS} == set(SHELF_GOODS)
+    assert any(e.parents for e in buys)  # (seed 31: wood dear at 23:50 on day 5)
 
 
 def test_one_adult_a_household_lays_in_the_winters_wood(played):
@@ -312,6 +307,7 @@ def test_one_adult_a_household_lays_in_the_winters_wood(played):
     wood = [e for e in sim.events if e.kind == "receipt" and e.data["action"] == "stall_buy" and e.parents
             and sim.events[e.parents[0]].kind == "stock"]
     assert wood and all(e.tick // DAY == HARVEST for e in wood)
+    assert {e.data["why"] for e in wood if e.data["ok"]} == {"bought"}  # the rule's word, not buy_at_stall's (Trap 1)
     fams = [sim.state["agents"][e.actor]["family"] for e in wood]
     assert len(fams) == len(set(fams))
     assert all(sim.state["agents"][e.actor]["role"] not in ("child", "elder") for e in wood)
@@ -322,12 +318,14 @@ def test_one_adult_a_household_lays_in_the_winters_wood(played):
 # ------------------------------------------------------------------ scenes, each a step under the Checker
 def burn_scene(played):
     """Day 5 at 18:00: one family two members tied on wood, one whose only wood is in a held body's hands, one with
-    none, one cold (the shelf holds two wood); every other family's first member holds one."""
+    none, one cold, a member of it away from home (the shelf holds two wood); every other family's first member holds
+    one."""
     sim = scene(played.base, WINTER * DAY + AT)
     ag = sim.state["agents"]
     fams = [f for f in sim.state["families"]
             if len(f["members"]) >= 2 and any(ag[m]["role"] not in ("child", "elder") for m in f["members"])]
-    tie, held, bare, cold = fams[:4]
+    tie, held, bare = fams[:3]
+    cold = next(f for f in fams[3:] if any(ag[m]["place"] != f["home"] for m in f["members"]))
     for f in sim.state["families"]:
         for m in f["members"]:
             ag[m]["inv"]["wood"] = 0
@@ -359,6 +357,7 @@ def test_the_burn_pays_from_the_most_wood_then_the_shelf_then_goes_cold(played):
               and ag[e.actor]["family"] == f.cold["id"]]
     assert cold.data == {"household": f.cold["id"], "members": f.cold["members"]}
     assert cold.parents == [failed[-1].id] if failed else cold.parents == []  # its harvest's failed wood buy
+    assert any(ag[m]["place"] != f.cold["home"] for m in f.cold["members"])  # every member hears of it, wherever
     assert all(any(r.endswith("the hearth was cold tonight") for r in ag[m]["recent"]) for m in f.cold["members"])
     assert sim.state["store"]["wood"] == 0 and sim.state["hearth"]["cold"][str(f.cold["id"])] == day
     assert sim._cold_catch(f.cold["home"], day + 1) == HEARTH["cold_home_pm"] == 2
@@ -448,9 +447,10 @@ def test_the_checker_catches_a_stipend_mutant(played, monkeypatch, mutant):
     assert any("stipends" in b for b in bad), bad
 
 
-def dose_scene(played, held_by_house=0, can_buy=False):
+def dose_scene(played, held_by_house=0, can_buy=False, held=False):
     """Day 6 at 06:00: a villager falls sick (a forced case, after the household's doses), its household holding
-    `held_by_house` remedies; the goods stall has none unless it `can_buy` (and then it holds the price)."""
+    `held_by_house` remedies; the goods stall has none unless it `can_buy` (and then it holds the price). `held`: the
+    player takes the villager's body as the step opens. With the player's hands for the step (None, or the possess)."""
     tick = (WINTER + 1) * DAY + 36
     sim = scene(played.base, tick)
     ag, sk = sim.state["agents"], sim.state["sick"]
@@ -467,11 +467,11 @@ def dose_scene(played, held_by_house=0, can_buy=False):
         ag[s]["inv"]["coin"] = max(ag[s]["inv"]["coin"], sim._good_price("remedy"))
     sim.state["store"]["remedy"] = 2
     sim.state["stakes"]["sick"]["cases"] = [[tick, s]]
-    return sim, s
+    return sim, s, ({tick: [{"kind": "possess", "agent": s}]} if held else None)
 
 
 def test_a_sick_villager_with_no_remedy_in_reach_takes_one_from_the_shelf(played):
-    sim, s = dose_scene(played)
+    sim, s, _ = dose_scene(played)
     n0 = len(sim.events)
     assert checked(sim, 1) == []
     (out,) = after(sim, n0, "store_out", why="sick")
@@ -482,25 +482,31 @@ def test_a_sick_villager_with_no_remedy_in_reach_takes_one_from_the_shelf(played
     assert sim.state["store"]["remedy"] == 1 and str(s) in sim.state["sick"]["dosed"]
     assert any(r.endswith("took a remedy from the village shelf") for r in sim.state["agents"][s]["recent"])
     for kw in ({"held_by_house": 1}, {"can_buy": True}):  # in reach: the shelf keeps its remedy
-        sim, s = dose_scene(played, **kw)
+        sim, s, _ = dose_scene(played, **kw)
         n0 = len(sim.events)
         assert checked(sim, 1) == []
         assert not after(sim, n0, "store_out", why="sick") and sim.state["store"]["remedy"] == 2
+    sim, s, player = dose_scene(played, held=True)  # held: no rule hands it a remedy (take_remedy is the player's)
+    n0 = len(sim.events)
+    assert checked(sim, 1, player) == []
+    assert str(s) in sim.state["sick"]["ill"] and not after(sim, n0, "store_out", why="sick", to=s)
 
 
 DOSE_MUTANTS = {
     "the household holds one": ({"held_by_house": 1}, "if any(ag[m][\"inv\"][g] > 0", "if False and any(ag[m][\"inv\"][g] > 0"),
     "it could buy one": ({"can_buy": True}, 'if self.state["goods_stall"]["remedy"]["stock"] > 0 and (',
                          'if False and self.state["goods_stall"]["remedy"]["stock"] > 0 and ('),
+    "a held body": ({"held": True}, 'if aid in sk.get("dosed", {}) or self._possessed(a):',
+                    'if aid in sk.get("dosed", {}):'),
 }
 
 
 @pytest.mark.parametrize("mutant", sorted(DOSE_MUTANTS))
 def test_the_checker_catches_a_shelf_dose_mutant(played, monkeypatch, mutant):
     kw, old, new = DOSE_MUTANTS[mutant]
-    sim, _ = dose_scene(played, **kw)
+    sim, _, player = dose_scene(played, **kw)
     mutate(monkeypatch, Sickness, "_shelf_dose", old, new)
-    bad = checked(sim, 1)
+    bad = checked(sim, 1, player)
     assert any("shelf draw" in b for b in bad), bad
 
 
@@ -528,11 +534,14 @@ def test_the_chest_buys_what_the_shelf_has_room_for_and_it_can_pay_above_its_flo
     assert [g for e in after(sim, n0, "store_in") for g in SHELF_GOODS if g in e.data][0] == "wood"
 
 
-@pytest.mark.parametrize("mutant", ["no stall buy", "past the float"])
+@pytest.mark.parametrize("mutant", ["no stall buy", "past the float", "no price cause"])
 def test_the_checker_catches_a_shelf_buy_mutant(played, monkeypatch, mutant):
     sim = shelf_scene(played, 1)
     if mutant == "no stall buy":  # PC-7b
         mutate(monkeypatch, Economy, "_shelf_buy", 'self._goods_stall_moved(g, "buys", rid)', "pass")
+    elif mutant == "no price cause":  # (wood dear at 23:50 on day 5: its buy cites the step in force)
+        assert sim._good_price_cause("wood")
+        mutate(monkeypatch, Economy, "_shelf_buy", "self._good_price_cause(g))", "[])")
     else:
         mutate(monkeypatch, Economy, "_shelf_buy", 'max(0, self.state["chest"] - civic["float"]) // price',
                'self.state["chest"] // price')
@@ -576,12 +585,108 @@ def test_the_checker_catches_a_household_laying_in_wood_twice(played, monkeypatc
     assert any("a household's winter wood" in b for b in bad), bad
 
 
+HARVEST_MUTANTS = {  # Lane F-I: the harvest's wood buy, held by the Checker to its buyer, its count and its word
+    "the player's word": ("_stall_buy", '"bought good" if action == "buy_at_stall" else "bought"',
+                          '"bought" if units is None else "bought good"'),
+    "the highest id buys": ("_hearth_want", "buyer = min((m for m in free", "buyer = max((m for m in free"),
+    "a wood too many": ("_hearth_want", "return max(0, winter - sum(", "return max(0, winter + 1 - sum("),
+}
+
+
+@pytest.mark.parametrize("mutant", sorted(HARVEST_MUTANTS))
+def test_the_checker_catches_a_harvest_wood_mutant(played, monkeypatch, mutant):
+    """The household's winter wood is bought by its lowest-id grown member not held with a winter-stock order today,
+    the winter's days of burning less what its members not held have (as far as its coin and the stall go), and its
+    receipt says the rule's "bought" (Wave F Trap 1: "bought good" is the player's buy_at_stall)."""
+    name, old, new = HARVEST_MUTANTS[mutant]
+    sim = clone(played.harvest)
+    mutate(monkeypatch, Economy, name, old, new)
+    bad = checked(sim, DAY)
+    assert any("a household's winter wood" in b for b in bad), bad
+
+
+def test_every_receipt_of_the_played_world_carries_a_reason_its_row_lists(played):
+    """As test_verbs.py holds its worlds: each receipt's `why` is one its verb's row lists for who made the act."""
+    sim, seen = played.sim, set()
+    for e in sim.events:
+        if e.kind == "receipt":
+            seen.add((e.data["action"], e.data["why"], "player" if sim.events[e.parents[0]].origin == "player"
+                      else "mind"))
+    assert [s for s in seen if s[0] in verbs.VERBS and s[1] not in verbs.reasons(s[0], s[2])] == []
+    assert {("stall_buy", "bought", "mind"), ("light_hearth", "lit the hearth", "player")} <= seen
+
+
+def test_light_hearth_away_from_home_is_refused(played, monkeypatch):
+    """Day 5 at 17:00, light_hearth's window open: a body away from home, given a wood and held, tries it ("not at
+    home"); the Checker (presence_violations) holds a hearth lit by hand to the body's home."""
+    def away():
+        t = WINTER * DAY + HEARTH_FROM
+        sim = scene(played.base, t)
+        x = next(a["id"] for a in sim.state["agents"] if a["place"] != a["home"] and a["route"] is None)
+        sim.state["agents"][x]["inv"]["wood"] = 1
+        return sim, x, {t: [{"kind": "possess", "agent": x}], t + 1: [{"kind": "act", "action": "light_hearth"}]}
+    sim, x, player = away()
+    n0 = len(sim.events)
+    assert checked(sim, 2, player) == []
+    (r,) = after(sim, n0, "receipt", action="light_hearth")
+    assert r.data["why"] == "not at home" and sim.state["agents"][x]["inv"]["wood"] == 1
+    sim, x, player = away()
+    mutate(monkeypatch, Economy, "_do_light_hearth", 'if a["place"] != a["home"]:', "if False:")
+    bad = checked(sim, 2, player)
+    assert any("away from its home" in b for b in bad), bad
+
+
 def test_winter_pm_sets_the_chance_case_on_winter_days(played):
     sim, cfg = clone(played.base), played.base.state["stakes"]["sick"]
     assert sim._sick_chance(WINTER, cfg) == cfg["chance_pm"]  # 0: the sick stake's own
     sim.state["stakes"]["hearth"]["winter_pm"] = 450
     assert [sim._sick_chance(d, cfg) for d in (HARVEST, WINTER, WINTER + 1, WINTER + 2)] == [
         cfg["chance_pm"], 450, 450, cfg["chance_pm"]]
+
+
+def test_the_06_00_chance_case_reads_winter_pm_on_a_winter_day(played):
+    """Day 5 at 06:00, the keyed draw under the sick stake's chance_pm (seed 31: 179 of 300): winter_pm, where set, is
+    the winter day's chance in its place, so at the draw no case falls and one over it the keyed pick falls sick."""
+    base, d = played.base, WINTER
+    r = base.rng.at("sick-chance", d, 0, 999)
+    adults = [a["id"] for a in base.state["agents"] if a["role"] not in ("child", "elder")]
+    x = adults[base.rng.at("sick-pick", d, 0, len(adults) - 1)]
+    assert 0 < r < base.state["stakes"]["sick"]["chance_pm"]  # the sick stake's own chance would make the case
+    for pm, falls in ((r, False), (r + 1, True)):
+        sim = scene(base, d * DAY + 36)
+        sim.state["stakes"]["hearth"]["winter_pm"] = pm
+        assert str(x) not in sim.state["sick"]["ill"] and str(x) not in sim.state["sick"]["immune"]
+        n0 = len(sim.events)
+        assert checked(sim, 1) == []
+        case = [e for e in after(sim, n0, "sick", agent=x) if e.origin == "chance" and "near" not in e.data]
+        assert bool(case) == falls and all(e.parents == [] for e in case)
+
+
+def test_a_cold_homes_midnight_catch_is_cold_home_pm_times_the_sick_stakes(played):
+    """Day 6 at midnight, a villager sick at home among its household: its home's catch is the sick stake's
+    catch_home_pm, times the hearth stake's cold_home_pm (2) where its hearth went cold last night (Wave D PC-6). Each
+    housemate's draw is keyed (catch:<id>, the tick), so the scene sets the catch where the two differ."""
+    t = (WINTER + 1) * DAY
+    sim0 = scene(played.base, t)
+    ag, sk = sim0.state["agents"], sim0.state["sick"]
+    fam = next(f for f in sim0.state["families"] if sum(str(m) in sk["ill"] for m in f["members"]) == 1
+               and all(ag[m]["place"] == f["home"] for m in f["members"]) and len(f["members"]) >= 2)
+    draws = {m: sim0.rng.at(f"catch:{m}", t, 0, 999) for m in fam["members"]
+             if str(m) not in sk["ill"] and str(m) not in sk["immune"]}
+    p, cpm = min(draws.values()) // 2 + 1, HEARTH["cold_home_pm"]  # one housemate caught at twice it, not at once
+    want = {k: {m for m, r in draws.items() if r < p * k} for k in (1, cpm)}
+    assert cpm == 2 and want[1] != want[cpm]
+    for cold, k in ((False, 1), (True, cpm)):
+        sim = clone(sim0)
+        sim.state["stakes"]["sick"]["catch_home_pm"] = p
+        marks = sim.state.setdefault("hearth", {}).setdefault("cold", {})
+        if cold:
+            marks[str(fam["id"])] = WINTER  # its hearth cold last night
+        else:
+            marks.pop(str(fam["id"]), None)
+        n0 = len(sim.events)
+        assert checked(sim, 1) == []
+        assert {e.actor for e in after(sim, n0, "sick", place=fam["home"])} == want[k], (cold, p, draws)
 
 
 def test_a_held_body_never_feeds_a_dependant_by_rule(played, monkeypatch):

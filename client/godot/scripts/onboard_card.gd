@@ -70,7 +70,7 @@ static func stakes(events: Array, me_id: int, my_family: int = -1) -> Dictionary
 						var x := {"by": int(c.get("by", -1)), "to": int(c.get("to", -1)),
 								"kind": str(c.get("kind", "hand")), "what": w.duplicate() if w is Dictionary else {},
 								"due": c.get("due"), "state": str(c.get("state", "open"))}
-						for k in ["at", "place", "time", "mine", "tw", "owner"]:  # plans-1, two-way; plans-2a: player's half
+						for k in ["at", "place", "time", "mine", "tw", "owner", "after"]:  # plans-1, two-way; plans-2a: player's half; E158: pay after work
 							if c.get(k) != null:
 								x[k] = c[k]
 						clauses[int(e.get("id", -1))][i] = x
@@ -105,11 +105,16 @@ static func stakes(events: Array, me_id: int, my_family: int = -1) -> Dictionary
 								if c.has("at"):
 									x["at"] = c["at"]
 								x["due"] = d.get("due")
+							# Engine 158 (F-B): the coin promised after a work clause falls due a slot after it again
+							if x != c and d.get("pay_due") != null and x.get("after") != null \
+									and int(x["after"]) == int(d.get("clause", -1)) and x["state"] == "open":
+								x["due"] = d["pay_due"]
 						c["due"] = d.get("due")
 				if kind == "breach":
-					var vj = d.get("voids")  # the player's half this breach leaves void: owed no more
-					if (vj is int or vj is float) and clauses.get(cid, {}).has(int(vj)):
-						clauses[cid][int(vj)]["state"] = "void"
+					for vj in [d.get("voids"), d.get("pay_void")]:  # the player's half this breach leaves void, and
+						# (Engine 158, F-B) the coin promised after broken work: owed no more
+						if (vj is int or vj is float) and clauses.get(cid, {}).has(int(vj)):
+							clauses[cid][int(vj)]["state"] = "void"
 					var by := int(c["by"]) if c != null else (int(e["actor"]) if e.get("actor") != null else -1)
 					var to := int(c["to"]) if c != null else int(d.get("to", -1))
 					if by == me_id or to == me_id:

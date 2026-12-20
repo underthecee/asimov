@@ -236,6 +236,32 @@ It gets:
   guard's own failed `receipt` `{action: "watch", why: "chest short", short}`. A body's own `missed` carries
   `other` (where the one owed was as the hour passed, and what it was doing) only with `other.seen` 1, when the
   body saw them then; otherwise `other` is left out.
+  Engine 158 (Wave F). Each key below is off by default and in no preset, so a world started without it sends Engine
+  157's messages; a client feature-detects each by its fields, never by the engine number. With `--hearth` (the stake
+  `hearth`, with `--civic` and the goods stall): `household` gains `wood` (what the family's members hold) and
+  `warm_tonight` (on a winter day whether the family's hearth is lit tonight, else null). `offer.light_hearth` is `[]`
+  at home on a winter day from 17:00 until the night's burn at 18:00, while the body holds wood and the hearth is not
+  lit: `{"action": "light_hearth"}` burns one, a `spent` `{goods: {wood: 1}, on: "hearth", household}` citing the act
+  and a `receipt` (why "lit the hearth", or "not offered", "not at home", "already lit", "no wood"). At 18:00 each
+  family not lit burns a wood of a member not held, else one from the village shelf (`store_out` `{wood: 1, why:
+  "hearth", household, store}`, then that `spent` with `store: 1`), else its hearth is cold (`cold` `{household,
+  members}`). The chest stocks the shelf off the goods stall (a `store_in` of `wood` or `remedy` and its `coin`, with
+  no `food`: the granary's are the ones that name food), a sick body whose household holds no remedy may take one
+  from it (`store_out` `{remedy: 1, why: "sick", to, store}`), and with a `healer_stipend` a healer's `produce` from
+  the chest carries `for: "healer"`, which is no watch's wage. In such a world the plaza's `chest.last_day` adds
+  `stipend` (that pay) and `shelf` `{wood, remedy, coin}` (what the chest bought onto the shelf), which `watch` and
+  `granary` leave out. With `--contracts-work hirer|for` (the contracts key `work`, with `--contracts --goods-work
+  --goods-side`): `verbs.act.later` gains `work` (`{source, units, for}`, each a range) and `pay_after` (`[1]`), and
+  an offer's `later` may carry `work` `{source, units, for}` (a field plot's id, 1 to 3 units, one of the hirer's
+  household) and `pay_after: 1` (the coin falls due a slot after the work). On a yes the contract holds a clause of
+  kind `work`, owed by the receiver: `what` is `{}`, with its `source`, `place`, `units`, `for` and `done` (the
+  produce that counted toward it); the coin clause dated after it names it (`after`). A work clause's `missed`
+  carries `pay_due` (when the coin dated after it falls due now) and its `breach` `pay_void` (the coin clause it
+  leaves void, owed no more), both seen by the one the clause names. Kept or made good, its food is promised on in a
+  contract of its own (its clause a `hand` of the food, due a slot at least the window off), to the hirer (`hirer`)
+  or to whom the work was for (`for`). Engine 158 (P): a `seen` entry has `reach` for a walker stopped by the body's
+  line inside the body's place, while it waits there; and a villager's line said to the body is `turn: "heard"` only
+  where it answers the body's own line.
   With deal-1: `offer.offer` lists who an offer can be put to (anyone awake and in reach), and, in a world
   that has things, each `present` entry and each `seen` entry in reach carries `carries`, what is in that
   villager's hands, `[{id, kind}]` (what an offer may ask them for).

@@ -57,6 +57,7 @@ func _init() -> void:
 	_test_engine_days()
 	_test_ranks()
 	_test_civic()
+	_test_shelf()
 	_test_glyphs()
 	_finish()
 
@@ -66,7 +67,8 @@ func _finish() -> void:
 		print("chronicle: ok (four engine days: made, sold and the purse's change equal the engine's, exact, sparse and " +
 				"unread; the winter thread's order; every rank and its words, five turning points by rank, tick and id, each " +
 				"citing its event; chapters and beats; open threads; rows; order and repeats; glyphs; E157: the chest's day " +
-				"as counts, its recap's words, no number, nothing for E156, every day's recap naming only what the board posts)")
+				"as counts, its recap's words, no number, nothing for E156, every day's recap naming only what the board posts; " +
+				"E158: the village shelf's wood and remedy draws, never as granary food)")
 	else:
 		for x in bad.slice(0, 40):
 			printerr("FAIL: ", x)
@@ -222,6 +224,25 @@ func _hand_events() -> Array:
 		ev(128, d1 + 120, "talk", 1, {"with": 2, "place": "plaza", "gossip": [[2, "thief:0"]]}),
 		ev(108, 2 * PD + 12, "mended", 4, {"contract": 106, "clause": 0, "to": ME, "breach": 107}),
 	]
+
+
+func _test_shelf() -> void:
+	## Engine 158 (F-C): a draw from the village shelf is a store_out as the granary's is, of wood for a household's hearth
+	## (why "hearth") or a remedy for the sick (why "sick"): told as the shelf's good, never as 1 food from the granary
+	var d1 := PD
+	var evs := [ev(400, d1 + 105, "store_out", ME, {"wood": 1, "why": "hearth", "household": 1, "store": 4}),
+			ev(401, d1 + 106, "store_out", 3, {"remedy": 1, "why": "sick", "to": 3, "store": 2}),
+			ev(402, d1 + 107, "store_out", ME, {"food": 1, "why": "alms", "store": 30}),
+			ev(403, d1 + 108, "store_out", 2, {"wood": 1, "why": "hearth", "household": 2, "store": 3})]  # not kin
+	var ctx := {"family": FAMILY, "me": {"id": ME, "role": "farmer"}, "signs": [], "sick_kin": [], "food": 2}
+	var all := Chron.ranked_events(Chron.events_upto(evs, 10 * PD), ME, NAMES, null, ctx, 0, 10 * PD, PD)
+	var want := {400: [6, "granary", "You took 1 wood from the village shelf for the hearth."],
+			401: [6, "granary", "Ismi Anan took a remedy from the village shelf."],
+			402: [6, "granary", "You drew 1 food from the village granary."]}
+	var got := {}
+	for x in all:
+		got[int(x["event"])] = [int(x["rank"]), str(x["kind"]), say(str(x["line"]))]
+	check(got == want, "the shelf's draws: %s, want %s" % [got, want])
 
 
 func _test_ranks() -> void:

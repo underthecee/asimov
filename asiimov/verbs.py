@@ -22,7 +22,8 @@ A row:
            the player's body's; "cooldown" holds a player's rolled act to the deliberation cooldown; the rest
            say what the handler checks: "reach" (the target at one place with the body, or within a tile),
            "sight", "kin", "market", "coin", "food", "ask" (an ask aimed at the body), "walker", "beside" (the
-           thing on the body's tile or the next one), "carried" (the thing in its hands), "hands" (a hand free).
+           thing on the body's tile or the next one), "carried" (the thing in its hands), "hands" (a hand free),
+           "home" (the body at its own home; Engine 158's light_hearth).
   cost     sim-minutes the act holds the player's body (B2.3). 0: words, answers, a walk, a call.
   kind     how it runs. "now": it settles where the body is when it applies. "ask": the same, and its
            target may say no. "reach": the body goes to its

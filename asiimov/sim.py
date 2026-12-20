@@ -364,7 +364,8 @@ GIFT_ONE_WAY = " Nothing moved from you to {who}; do not claim you handed them a
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "157"  # village chest & granary, standing & market commission keys; work for another, two-good deals & later goods, held food sold by hand, the owed walk to meetings (by rule where causes decide), give to the chest, trade aims; repayments weigh as deeds
+ENGINE_VERSION = "158"  # winter hearth wood, the village shelf & light_hearth (--hearth), a promise of work (contracts key `work`), held food never feeds a dependant by rule; halted listeners inside a place hear, the choose clock & decide's where, a claim heard earlier
+# 157 = village chest & granary, standing & market commission keys; work for another, two-good deals & later goods, held food sold by hand, the owed walk to meetings (by rule where causes decide), give to the chest, trade aims; repayments weigh as deeds
 # 156 = P0 honest unheld replies, give settles promises, narration/question-gift guards, silence isn't refusal & work where you stand; weighted deed memory, aim since-then, today-between, makers/tithe lines & heard-again provenance
 # 155 = Unmuzzle unheld dialogue, context relays & come-over, spoken cap 40, sayback agree chips, goods handover settles & free-aid interpret guard
 # 154 = Playtest-grounded sayback/promise integrity, stall sell_prices & player work priority, sickness care & gossip naturalness

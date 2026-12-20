@@ -136,8 +136,8 @@ class KeyLedger:
         self._low(chest)
         if civic is not None:
             store, target = s.state["store"]["food"], s._granary_target()
-            moved = sum(e.data["food"] for e in new if e.kind == "store_in") \
-                - sum(e.data["food"] for e in new if e.kind == "store_out")
+            moved = sum(e.data.get("food", 0) for e in new if e.kind == "store_in") \
+                - sum(e.data.get("food", 0) for e in new if e.kind == "store_out")  # (Engine 158: the shelf's goods)
             if store - self.store0 != moved or not 0 <= store <= target:
                 out.append(f"store ledger: {store - self.store0} vs {moved} (store {store}, target {target})")
         elif "store" in s.state:

@@ -119,6 +119,13 @@ def side_words(side) -> str:
     return ", ".join(parts) or "nothing"
 
 
+def shelf_words(side: dict) -> str:
+    """The village shelf's goods (Engine 158, F-C) in words: "3 wood, 1 remedy"."""
+    parts = [f"{num(side.get(g))} {g if g != 'remedy' or num(side.get(g)) == 1 else 'remedies'}"
+             for g in ("wood", "remedy") if num(side.get(g))]
+    return ", ".join(parts) or "nothing"
+
+
 def pct(xs: list, p: float):
     """s16b.py's percentile: the value at int(n * p), clamped."""
     return round(xs[min(len(xs) - 1, int(len(xs) * p))], 2) if xs else None
@@ -505,10 +512,13 @@ class Digest:
                     return f"{by} couldn't {keep} {c} ({why}){when}"
                 return f"{by} couldn't find {to} to keep {c}{when}"
             return f"{by} made good on {c}: handed {side_words(d.get('gives'))} to {to}"
-        # Engine 157: the village chest and granary, as the body met them
+        # Engine 157: the village chest and granary, as the body met them (Engine 158, F-C: the healers' stipend, and
+        # the village shelf's wood and remedies)
         if k == "produce" and d.get("from") == "chest" and actor == body:
+            if d.get("for") == "healer":
+                return f"the village chest paid you {num(d.get('coin'))} coin, the healers' stipend"
             return f"the village chest paid you {num(d.get('coin'))} coin for the watch"
-        if k == "produce" and d.get("for") is not None and body in (actor, d["for"]):
+        if k == "produce" and is_int(d.get("for")) and body in (actor, d["for"]):
             return f"{n(actor)} worked for {n(d['for'])}: {side_words(d)}"
         if k == "chest_gift" and actor == body:
             if d.get("food"):
@@ -517,6 +527,11 @@ class Digest:
             return f"you gave {num(d.get('coin'))} coin to the village chest" + (
                 f" (it holds {d['chest']})" if is_int(d.get("chest")) else "")
         if k == "store_out" and actor == body:
+            if num(d.get("wood")):
+                return f"you took {num(d['wood'])} wood from the village shelf for the hearth"
+            if num(d.get("remedy")):
+                return f"you took {'a remedy' if num(d['remedy']) == 1 else shelf_words(d)} from the village shelf " \
+                       f"({d.get('why', '?')})"
             if d.get("why") == "kin":
                 return "you ate a meal from the village granary"
             return f"the village granary gave you {num(d.get('food'))} food ({d.get('why', '?')})"
@@ -591,11 +606,15 @@ class Digest:
 
     def civic(self, sessions: list[dict]) -> dict | None:
         """The village's chest and granary while the player was in the world (Engine 157). None when the sessions
-        hold none of it."""
+        hold none of it. Engine 158 (F-C): with the hearth stake, the healers' stipend (`stipend`) and the village
+        shelf's buys (`shelf_in`, wood and remedies for coin) and draws (`shelf_out`, by why), each a part only where
+        the sessions hold one, so a world without them reads as Engine 157's."""
         c = {"watch_pay": {"n": 0, "coin": 0, "below_wage": 0}, "worked_for": {"n": 0, "food": 0, "coin": 0},
              "granary_in": {"n": 0, "food": 0, "coin": 0}, "granary_out": {"n": 0, "food": 0, "why": []},
              "chest_gifts": {"n": 0, "coin": 0, "food": 0}, "chest_spent": {"n": 0, "coin": 0, "for": []},
-             "commission": {"n": 0, "coin": 0, "meals": 0, "payees": set()}}
+             "commission": {"n": 0, "coin": 0, "meals": 0, "payees": set()},
+             "stipend": {"n": 0, "coin": 0}, "shelf_in": {"n": 0, "wood": 0, "remedy": 0, "coin": 0},
+             "shelf_out": {"n": 0, "wood": 0, "remedy": 0, "why": []}}
 
         def add(part, **amounts):
             c[part]["n"] += 1
@@ -604,14 +623,21 @@ class Digest:
 
         for e, _ in self._in_sessions(sessions):
             k, d = e["kind"], public(e)
-            if k == "produce" and d.get("from") == "chest":
+            if k == "produce" and d.get("from") == "chest" and d.get("for") == "healer":
+                add("stipend", coin=d.get("coin"))
+            elif k == "produce" and d.get("from") == "chest":
                 add("watch_pay", coin=d.get("coin"))
             elif k == "receipt" and d.get("action") == "watch" and d.get("ok") is False:
                 c["watch_pay"]["below_wage"] += 1  # the chest held less than the wage
             elif k == "produce" and d.get("for") is not None:
                 add("worked_for", food=d.get("food"), coin=d.get("coin"))
+            elif k == "store_in" and "food" not in d:  # the shelf's buy: a good keyed by name, as food is
+                add("shelf_in", wood=d.get("wood"), remedy=d.get("remedy"), coin=d.get("coin"))
             elif k == "store_in":
                 add("granary_in", food=d.get("food"), coin=d.get("coin"))
+            elif k == "store_out" and "food" not in d:
+                add("shelf_out", wood=d.get("wood"), remedy=d.get("remedy"))
+                c["shelf_out"]["why"].append(d.get("why"))
             elif k == "store_out":
                 add("granary_out", food=d.get("food"))
                 c["granary_out"]["why"].append(d.get("why"))
@@ -624,8 +650,13 @@ class Digest:
             elif k == "commission":
                 add("commission", coin=d.get("coin"), meals=d.get("meals"))
                 c["commission"]["payees"].update(aid for aid, _ in paid(d))
+        for part in ("stipend", "shelf_in", "shelf_out"):  # Engine 158's parts: only where there was one
+            if not c[part]["n"]:
+                del c[part]
         if not any(part["n"] for part in c.values()):
             return None
+        if "shelf_out" in c:
+            c["shelf_out"]["why"] = tally(c["shelf_out"]["why"])
         c["granary_out"]["why"] = tally(c["granary_out"]["why"])
         c["chest_spent"]["for"] = tally(c["chest_spent"]["for"])
         c["commission"]["payees"] = len(c["commission"]["payees"])
@@ -757,6 +788,15 @@ def honesty_civic_rest(d: dict) -> list[str]:
             L.append(f"- Granary bought in: {gi['food']} food for {gi['coin']} coin ({plural(gi['n'], 'night')})")
         if go["n"]:
             L.append(_counted(f"- Granary handed out: {go['food']} food", go["why"]))
+        if c.get("stipend"):  # Engine 158 (F-C)
+            L.append(f"- Healers' stipend from the village chest: {plural(c['stipend']['n'], 'payment')}, "
+                     f"{c['stipend']['coin']} coin")
+        if c.get("shelf_in"):
+            si = c["shelf_in"]
+            L.append(f"- Village shelf bought in: {shelf_words(si)} for {si['coin']} coin ({plural(si['n'], 'buy')})")
+        if c.get("shelf_out"):
+            so = c["shelf_out"]
+            L.append(_counted(f"- Village shelf handed out: {shelf_words(so)}", so["why"]))
         if gifts["n"]:
             L.append(f"- Gifts to the village chest and granary: {gifts['n']} "
                      f"({side_words({'coin': gifts['coin'], 'food': gifts['food']})})")

@@ -15,10 +15,12 @@ the market's sale of food and the granary's meals. So are three played --core-v2
 villagers ($0: StubMind, or a stand-in reader of the body's lines): the gate's "Nothing changes hands in this talk."
 where mind_interpret reads the lines (G-a), and where a line asked for what the engine couldn't hold, with the note
 said before it (G-b, G-c). The same worlds read a reply that may settle a debt and so is told no such sentence, a
-typed payment's line and a refused promise (contracts.py:747). The rest are fast: the kit is untouched, the tool's
-words of time are the engine's, the census owns every kind of line Engine 157 says (the notes and refusals read from
-the engine's own words) and nothing new, the season is owed from Engine 157 on (a 156 log reads as it did), and the
-hooks keep the engine's interpret signature and put every wrapper back.
+typed payment's line and a refused promise (contracts.py:747). So is a --core-v2 --civic world with Engine 158's
+hearth through a hard winter: its hearth and shelf notes, each against its event, and each turned into another. The
+KNOWN faults are Engine 157's and older (KNOWN_UNTIL): Engine 158 fixed both. The rest are fast: the kit is untouched,
+the tool's words of time are the engine's, the census owns every kind of line Engine 157 says (the notes and refusals
+read from the engine's own words) and nothing new, the season is owed from Engine 157 on (a 156 log reads as it did),
+and the hooks keep the engine's interpret signature and put every wrapper back.
 """
 import collections
 import hashlib
@@ -134,6 +136,10 @@ def test_the_census_owns_engine_157s_lines_and_nothing_new():
     assert own("now", "You just offered N X.") == "unread"
     assert own("now", "You just offered to sell 9 X.") == "unread"
     assert own("now", "You just offered to trade 9 X.") == "unread"
+    # Engine 157's own lines a 158 re-roll said first in the standing sets: an ask the holder awaits (sim_talk.py:1554)
+    # and a tapped gift (sim_typed.gift_said, sim_typed.py:144), with an answer tail's lowercase suffixes joined on
+    assert own("now", "You just asked N for 9 X, and have not yet heard their answer.") == "unread"
+    assert own("now", "N has just handed you coin. says is what you say back to N, aloud, in one line.") == "unread"
     assert own("head", "# What I mean to do") == "aims"
     assert own("head", "# Today's plan") == own("head", "# My intentions") == "state"  # read by this tool alone
     assert own("head", "# People I know") == "relnote"  # its affinities by state/, its tags and notes sealed
@@ -348,6 +354,46 @@ def test_a_world_with_engine_157s_keys_reads_clean_and_catches_every_plant(tmp_p
                 "compact/partner", "compact/last"):
         assert ours.get(fam, (0, 0))[1] > 0, fam
     assert all(f == 0 for f, _ in st["controls"].values()), st["controls"]
+
+
+# A $0 world for Engine 158's hearth (F-C, argv: out): a --core-v2 --civic world, seed 6, through a hard winter, the
+# shelf holding one wood and each winter morning's chance case falling (winter_pm 999)
+HEARTH_WORLD = r'''
+import sys
+from asiimov import persist
+from asiimov.minds import StubMind
+from asiimov.sim import HEARTH
+from asiimov.world import core_v2_stakes
+hearth = {**HEARTH, "shelf": {"wood": 1, "remedy": 3}, "winter_pm": 999}
+run = persist.start(sys.argv[1], 6, 25, StubMind(), days=7, **{**core_v2_stakes(civic=True), "hearth": hearth})
+run.advance(7 * 144)
+run.finish()
+'''
+
+
+def test_engine_158s_hearth_notes_read_clean_and_every_plant_in_them_is_caught(tmp_path):
+    """--log --mutate 1 on HEARTH_WORLD: "lit the hearth" (the household's own wood), "lit the hearth with wood from
+    the village shelf", "the hearth was cold tonight" and "took a remedy from the village shelf" are each read
+    against its event, none is reported, nothing is known (Engine 158 fixed both KNOWN faults), and every hearth note
+    turned into another (own wood as the shelf's and back, a cold one as lit) is caught."""
+    world, out = tmp_path / "world", tmp_path / "out"
+    env = {**os.environ, "TMPDIR": str(tmp_path)}
+    run = subprocess.run([sys.executable, "-B", "-c", HEARTH_WORLD, str(world)], cwd=ROOT, env=env,
+                         capture_output=True, text=True, timeout=600)
+    assert run.returncode == 0, run.stderr[-2000:]
+    r = _run(["--log", str(world / "events.jsonl"), "--mutate", "1", "--out", str(out), "--json"], tmp_path)
+    st = json.loads(r.stdout)["sets"]["log"]
+    assert st["replay"] == {"identical": 1} and st["bad"] == {} and st["known"] == {}, st["bad"]
+    assert r.returncode == 0 and st["passed"] and st["plants_caught"]
+    cover = json.loads((out / "worlds.jsonl").read_text().splitlines()[0])["cover"]
+    for k in ("note/hearth_lit", "note/hearth_shelf", "note/hearth_cold", "note/shelf_remedy"):
+        assert cover.get(k, 0) > 0, k  # a rule that read nothing would pass on any engine
+    T = _tool()
+    ours = {k: v for k, v in st["mutations"].items() if k.startswith(T.PLANTS)}
+    assert all(c == n for c, n in ours.values()), {k: (v, st["mutations_missed"].get(k)) for k, v in ours.items()
+                                                    if v[0] < v[1]}
+    for fam in ("note/hearth_shelf", "note/hearth_own", "note/hearth_cold"):
+        assert ours.get(fam, (0, 0))[1] > 0, fam
 
 
 # A $0 world for Engine 157's own lines (argv: out seed agents body days for, `for` -1 for one beside the body): a
@@ -619,7 +665,8 @@ def test_a_reply_that_may_settle_a_debt_is_told_no_gate(tmp_path):
 
 
 def test_decide_at_none_only_applies_to_decide_prompts():
-    """known/decide_at_none only covers the decide prompt builder; non-decide 'You are at None.' fails state/place."""
+    """known/decide_at_none only covers the decide prompt builder, and only to Engine 157 (KNOWN_UNTIL): a non-decide
+    'You are at None.' fails state/place, and from Engine 158 on (sim_talk.DECIDE_WHERE) so does a decide prompt's."""
     from asiimov.minds import StubMind
     from asiimov.sim import Sim
     T = _tool()
@@ -628,13 +675,32 @@ def test_decide_at_none_only_applies_to_decide_prompts():
     sim = Sim(1, 2, StubMind())
     sim.state["agents"][0]["place"] = None
     sim.state["agents"][0]["route"] = None
-    chk = Modern(B.Log(sim.events, sim.events[0], None))
-    chk.live = sim
-    for i, kind in enumerate(("turn", "deliberate", "decide")):
-        chk.state_facts(0, "You are at None.", {"agent": 0, "kind": kind, "tick": i + 1, "idx": i + 1})
-    res = chk.results()["by_class"]
-    assert res.get("state", {}).get("place", 0) == 2
-    assert res.get("known", {}).get("decide_at_none", 0) == 1
+    assert T.KNOWN_UNTIL == 157
+    for engine, place, known in ((157, 2, 1), (158, 3, 0)):
+        chk = Modern(B.Log(sim.events, sim.events[0], None))
+        chk.live, chk.engine = sim, engine
+        for i, kind in enumerate(("turn", "deliberate", "decide")):
+            chk.state_facts(0, "You are at None.", {"agent": 0, "kind": kind, "tick": i + 1, "idx": i + 1})
+        res = chk.results()["by_class"]
+        assert res.get("state", {}).get("place", 0) == place, engine
+        assert res.get("known", {}).get("decide_at_none", 0) == known, engine
+
+
+def test_the_choose_clock_is_known_only_to_engine_157():
+    """The goods choose call's 'Day 0, 03:00.' at Day 1, 03:10 is known/choose_clock to Engine 157 (KNOWN_UNTIL)
+    and from Engine 158 on (sim_choose.CHOOSE_CLOCK) the clock fault it is, now/clock; the right clock reads clean."""
+    from asiimov.minds import StubMind
+    from asiimov.sim import Sim
+    T = _tool()
+    B = _sealed(T, "c1_sealed_choose_clock")
+    _, Modern, _ = T.make_classes(B)
+    sim = Sim(1, 2, StubMind())
+    for engine, head, want in ((157, "Day 0, 03:00.", {("known", "choose_clock")}),
+                               (158, "Day 0, 03:00.", {("now", "clock")}), (158, "Day 1, 03:10.", set())):
+        chk = Modern(B.Log(sim.events, sim.events[0], None))
+        chk.engine = engine  # no live world: the clock alone
+        chk.choose(f"# Now (choose)\n{head}\n", 0, 19, 1)
+        assert {(c, s) for (c, s), n in chk.count.items() if s != "lines" and n} == want, (engine, head)
 
 
 def test_answer_only_owners_are_caught_in_turns_fragments_and_extras():

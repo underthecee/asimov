@@ -11,20 +11,20 @@ its units. The food the units made is still the worker's, so it is promised on, 
 owes it at the next slot; one that let it lapse breaks it, which leaves the coin promised after it void, and works what
 it left the next day (`mended`). A player's own work_at for that one, by the body that owes it, counts too.
 
-Three hunks belong to lanes this one doesn't own, and the tests apply them as F-I will (`keyed`): persist.start has no
-flag for the key (genesis gets it here); sim_player checks `later` against the world's key (live.py's `_check` the
-same); and own_acts words a work clause's kept, breach and mended with contracts.work_act (its goods words assert on a
-side with nothing in it). sim_economy._food_keep's count of food owed (F1.1c) is F-I's too: Contracts._food_owed is
-tested directly.
+Lane F-I wired the key's hunks in the lanes this one didn't own: persist.start's `work` (`--contracts-work`, which
+`keyed` starts a world with), sim_player's and live.py's check of `later` against the world's key, own_acts' words
+for a work clause's kept, breach and mended (contracts.work_act), and sim_economy._food_keep's count of the food owed
+(F1.1c, Contracts._food_owed).
 """
 import hashlib
 import json
+import sys
 
 import pytest
 
-from asiimov import contracts as C, own_acts, persist, sim_player
-from asiimov.contracts import (DEFAULTS, SLOTS, WORK_ROUTES, WORK_UNITS_MAX, due_words, later_ok, next_slot,
-                               work_act)
+from asiimov import live, persist, run as run_cli
+from asiimov.contracts import DEFAULTS, SLOTS, WORK_ROUTES, WORK_UNITS_MAX, later_ok, next_slot, work_act
+from asiimov.events import read_jsonl
 from asiimov.inhabitant import view
 from asiimov.invariants import Checker, contract_violations
 from asiimov.minds import StubMind
@@ -41,36 +41,18 @@ NOON, DUSK = 72, 108
 WINDOW = DEFAULTS["window"]
 
 
+ROUTE = None  # the contracts key `work` the next new world here starts with (keyed), or None: no key
+
+
 def keyed(monkeypatch, route):
-    """A new world whose contracts stake holds the key `work` (`route`), with F-I's three hunks: genesis records the
-    key, the player's `later` is checked against it, and own_acts words a work clause's ends (contracts.work_act)."""
-    class Keyed(Sim):
-        def __init__(self, seed, agents, mind, genesis=None, **kw):
-            if genesis is not None and "contracts" in genesis.get("stakes", {}):
-                genesis["stakes"]["contracts"]["work"] = route
-            super().__init__(seed, agents, mind, genesis=genesis, **kw)
-
-    monkeypatch.setattr(persist, "Sim", Keyed)
-    monkeypatch.setattr(sim_player, "later_ok", lambda later, tpd, goods=C.COUNTS: later_ok(later, tpd, goods, route))
-    one = own_acts.OwnActs._one
-
-    def _one(self, e, agents):
-        d = e.data
-        if e.kind in ("kept", "breach", "mended"):
-            c = self.events[d["contract"]].data["clauses"][d["clause"]]
-            if c["kind"] == "work":  # F-I's own_acts hunk: a promise of work hands nothing over
-                if e.kind != "kept":
-                    self._count(e.actor, d["to"], e.kind)
-                due = due_words(self.due.get((d["contract"], d["clause"]), c["due"]), TICKS_PER_DAY)
-                return self._add(e.actor, e, work_act(e.kind, c, agents[d["to"]]["name"], due))
-        return one(self, e, agents)
-
-    monkeypatch.setattr(own_acts.OwnActs, "_one", _one)
+    """A new world whose contracts stake holds the key `work` (`route`), as `--contracts-work` starts one: persist.start
+    records it in genesis."""
+    monkeypatch.setattr(sys.modules[__name__], "ROUTE", route)
 
 
 def start(path, player=None, days=DAYS):
     return persist.start(str(path), SEED, AGENTS, StubMind(), "id", player=player, days=days,
-                         **core_v2_stakes(living_who=3))
+                         **core_v2_stakes(living_who=3, **({"contracts_work": ROUTE} if ROUTE is not None else {})))
 
 
 class Play:
@@ -352,10 +334,10 @@ def test_sick_at_due(tmp_path, monkeypatch):
 OFF_PIN = "38d026cf822eb8c0f8b5b12c9ede9b564686cd02f89353cde00e3d2c13eff9b8"
 
 
-def test_off_by_default(tmp_path):
+def test_off_by_default(tmp_path, no_engine_158):
     """With no key a world is Engine 157's: an offer that names work is refused before any roll, _food_owed counts
-    nothing, and a played world's log is the bytes Engine 157 wrote (pinned from main, fd4274f3; F-I runs it with
-    `no_engine_158` once 158's seams land)."""
+    nothing, and a played world's log is the bytes Engine 157 wrote (pinned from main, fd4274f3), with every 158 seam
+    off (conftest `no_engine_158`: its held body would otherwise feed no dependant by rule)."""
     run = start(tmp_path / "w")
     play = Play(run)
     sim, agents = play.sim, play.agents
@@ -511,3 +493,35 @@ def test_a_keyed_world_holds_every_invariant_for_six_days(tmp_path, monkeypatch)
     assert len([e for e in sim.events if e.kind == "contract" and "follows" in e.data]) >= 1
     assert sim.state["contracts"].get("mending", []) == [] or all("work" not in m for m in sim.state["contracts"]["mending"])
     assert replay(sim.events).state_hash() == sim.state_hash()
+
+
+def test_the_key_reaches_genesis_through_the_launchers(tmp_path):
+    """`--contracts-work` (WorldSpec.contracts_work, persist.start's `work`) starts a world whose contracts stake holds
+    the key, with --core-v2 (its contracts, goods work and side work: a hand that is no farmer works its units by the
+    side rule); without those it is refused before any folder is made, and a resume can't add it. With the key on,
+    live's verbs offer `later.work` and `pay_after`; with it off, as Engine 157's, they don't."""
+    out = tmp_path / "w"
+    run_cli.main(["--core-v2", "--contracts-work", "for", "--agents", "25", "--seed", "31", "--days", "1",
+                  "--out", str(out)])
+    assert read_jsonl(str(out / "events.jsonl"))[0].data["population"]["stakes"]["contracts"]["work"] == "for"
+    assert json.loads((out / "run.json").read_text())["contracts"]["work"] == "for"
+    with pytest.raises(SystemExit, match="--contracts-work goes with --contracts and --goods-work --goods-side"):
+        run_cli.main(["--sandbox", "--contracts-work", "hirer", "--days", "1", "--out", str(tmp_path / "x")])
+    assert not (tmp_path / "x").exists()
+    with pytest.raises(SystemExit, match="started without --contracts-work hirer"):
+        run_cli.main(["--resume", "--core-v2", "--contracts-work", "hirer", "--days", "2", "--out", str(out)])
+    with pytest.raises(ValueError, match="work is a part of the contracts stake"):
+        persist.start(str(tmp_path / "y"), 1, 8, StubMind(), work="hirer")
+    with pytest.raises(ValueError, match="work needs goods with work and side work"):
+        persist.start(str(tmp_path / "z"), 1, 8, StubMind(), contracts=True, work="hirer")
+    for route, want in (("hirer", True), (None, False)):
+        runner = live.LiveRunner(str(tmp_path / f"live-{route}"), StubMind(), agents=8,
+                                 **core_v2_stakes(**({"contracts_work": route} if route else {})))
+        try:
+            later = runner.verbs()["act"]["later"]
+            assert ("work" in later and "pay_after" in later) == want, later
+            if want:
+                assert later["work"]["units"] == [1, WORK_UNITS_MAX] and later["pay_after"] == [1]
+                assert later["work"]["source"] == [0, len(runner.sim.state["sources"]["list"]) - 1]
+        finally:
+            runner.close()
