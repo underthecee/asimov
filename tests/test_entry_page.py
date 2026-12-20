@@ -86,8 +86,12 @@ def test_the_page_names_the_working_title_and_tells_the_story():
     assert "The village is live" not in p and "working title" not in p
     assert p.count("Enter Village") == 1 and wp.START_PAGE.count("Enter Village") == 1
     assert "innerHTML" not in p and "onclick" not in p and "style=" not in p
-    for key in ("<kbd>Enter</kbd>", "<kbd>E</kbd>", "<kbd>M</kbd>", "<kbd>J</kbd>", "<kbd>H</kbd>", "<kbd>Esc</kbd>"):
+    for key in ("<kbd>Enter</kbd>", "<kbd>M</kbd>", "<kbd>J</kbd>", "<kbd>Esc</kbd>"):
         assert key in p
+    # the clean view has no E list, arrival card (H), numbered choice or Y/N keys (2026-12-19): none are offered
+    for gone in ("<kbd>E</kbd>", "<kbd>H</kbd>", "<kbd>Y</kbd>", "<kbd>N</kbd>", "<kbd>1</kbd>", "<kbd>9</kbd>", "arrival card",
+                 "use, take or work"):
+        assert gone not in p, gone
     for i in ("spots", "situation", "spotbox", "who", "whonum", "enter", "invitebox", "mobile"):
         assert p.count(f'id="{i}"') == 1, i
     csp = hdrs["content-security-policy"]
@@ -100,9 +104,38 @@ def test_the_controls_wait_in_a_drawer_and_the_valley_stays_open():
     drawers = re.findall(r'<details class="controls-drawer"><summary>Controls</summary>(.*?)</details>', p, re.S)
     assert len(drawers) == 1 and p.count("<details") == 1
     keys = drawers[0]
-    for key in ("<kbd>Enter</kbd>", "<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>", "<kbd>E</kbd>", "<kbd>M</kbd>",
-                "<kbd>J</kbd>", "<kbd>H</kbd>", "<kbd>Esc</kbd>"):
+    for key in ("<kbd>Enter</kbd>", "<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>", "<kbd>M</kbd>",
+                "<kbd>J</kbd>", "<kbd>Esc</kbd>"):
         assert key in keys, key
+    # the clean view's controls (2026-12-19): talk is typed, the world is clicked; nothing of the E list, the arrival
+    # card, the numbered choices or the Y/N answer keys
+    rows = [re.sub(r"<[^>]+>", "", r.replace("</td><td>", " | ")) for r in re.findall(r"<tr>(.*?)</tr>", keys, re.S)]
+    assert rows == ["click | a villager to talk: type freely, Enter to send, Esc to close",
+                    "click | a field, tree, thing, stall or notice board to work or use it",
+                    "Enter | talk to whoever is nearest", "WASD / arrows / click | walk", "M | village map", "J | journal",
+                    "Esc | menu / close"], rows
+    more = re.findall(r'<p class="more">(.*?)</p>', keys, re.S)
+    assert [re.sub(r"<[^>]+>", "", m) for m in more] == ["R rejoin · wheel zooms · F11 full screen"], more
+    for gone in ("<kbd>E</kbd>", "<kbd>H</kbd>", "<kbd>Y</kbd>", "<kbd>N</kbd>", "<kbd>1</kbd>", "<kbd>9</kbd>", "arrival card",
+                 "choice", "answer"):
+        assert gone not in keys, gone
+    # and it says every key the game's own foot shows (map_view.game_hints) and the talk's own way out
+    # (convo_stage.TYPING_HINT), so the page and the client can't drift apart again
+    scripts = os.path.join(ROOT, "client", "godot", "scripts")
+    with open(os.path.join(scripts, "map_view.gd"), encoding="utf-8") as f:
+        gd = f.read()
+    hints = gd[gd.index("static func game_hints("):]
+    hints = hints[:hints.index("\n\n\n")]
+    shown = set(re.findall(r'\["([^"]+)",', hints))
+    assert shown == {"Enter", "Esc", "WASD", "M", "J"}, shown
+    for key in shown:
+        assert ("".join(f"<kbd>{c}</kbd>" for c in key) if key == "WASD" else f"<kbd>{key}</kbd>") in keys, key
+    with open(os.path.join(scripts, "convo_stage.gd"), encoding="utf-8") as f:
+        typing = re.search(r'^const TYPING_HINT := "([^"]+)"', f.read(), re.M).group(1)
+    assert typing.split("  ·  ") == ["Enter to send", "Esc to close"], typing
+    for part in typing.split("  ·  "):
+        key, does = part.split(" ", 1)
+        assert f"<kbd>{key}</kbd> {does}" in keys, part
     outside = p.replace(drawers[0], "")
     assert "<kbd>" not in outside and "<aside" not in p and "How to get around" not in outside
     # zero-chrome horizon dock under the title; narrower while the gate is shut

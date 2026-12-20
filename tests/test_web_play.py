@@ -1203,7 +1203,8 @@ def test_start_page_spotlight_markup(tmp_path):
     assert 'id="spots"' in page and 'id="situation"' in page and 'id="spotbox"' in page
     assert "innerHTML" not in page and "onclick" not in page and " style=" not in page
     assert page.count("<select") == 1 and page.count("Enter Village") == 1
-    assert "<kbd>H</kbd>" in page
+    assert "<kbd>H</kbd>" not in page and "arrival card" not in page  # the clean view has no arrival card (2026-12-19)
+    assert "a villager to <strong>talk</strong>: type freely, <kbd>Enter</kbd> to send, <kbd>Esc</kbd> to close" in page
     for tag in re.findall(r"<(?:script|style)\b[^>]*>", page):
         assert re.search(r'nonce="[^"{]+"', tag), tag
     js = re.search(r"<script[^>]*>(.*?)</script>", page, re.S).group(1)

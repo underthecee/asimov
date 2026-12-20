@@ -2581,8 +2581,18 @@ func _escape() -> void:
 		board.close()
 	elif convo.visible:
 		convo.close()
+		if nav != null and str(nav.goal.get("kind", "")) == "person":
+			nav.cancel()  # and a click's walk up to someone with it: arriving would open it again, the line taking the keys
 	else:
 		arc.toggle_menu()
+
+
+func left_typing() -> void:
+	## Esc took the keys from the line (main.gd _input): in the conversation, that one Esc also leaves it, as the line's
+	## hint says (convo_stage.TYPING_HINT), and as Esc does with the line put away (_escape). The chat line on its own
+	## (nobody in earshot) only closes.
+	if game and convo != null and convo.visible:
+		_escape()
 
 
 func _click(at: Vector2) -> void:
@@ -2669,9 +2679,12 @@ func _click(at: Vector2) -> void:
 func _nav_arrived(got: Dictionary) -> void:
 	match str(got.get("kind", "")):
 		"person":
-			if hearers().has(int(got["id"])):
+			var id := int(got["id"])
+			# already open on them (the click opened it): the keys stay where they are, so a line sent on the way, which
+			# gave them back to your feet, keeps WASD walking
+			if hearers().has(id) and not (convo.is_open() and int(convo.target_id) == id):
 				hover = {}
-				convo.open(int(got["id"]))  # the line has the keys: type, Enter says it, Esc leaves
+				convo.open(id)  # the line has the keys: type, Enter says it, Esc leaves
 		"thing":
 			_act_on_thing(int(got["id"]))
 		"source":

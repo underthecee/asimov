@@ -49,3 +49,8 @@ func tick_shown() -> float:
 func typing() -> bool:
 	var f := get_viewport().gui_get_focus_owner()
 	return f is LineEdit or f is TextEdit
+
+
+func left_typing() -> void:
+	## Esc just took the keys from a box being typed in (main.gd _input): what the box was in may go with them.
+	pass

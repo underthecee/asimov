@@ -5,7 +5,9 @@
 # and holds no button at all. Talk is typed (2026-12-19): no chips, no starters, no deal's picks, no say-back's chips or
 # question over them, with everything offered and an ask standing; an ask shows in the thread, in the feed's words,
 # and a line typed answers it; the thread and the line take the dock's whole width beside the face, and the dock stays
-# on the screen at 1024x640, 800x600 and 640x480. Lane 9 slice C: whom Enter opens on after someone spoke to you
+# on the screen at 1024x640, 800x600 and 640x480. The way out always shows: while the line has the keys its end says
+# "Enter to send · Esc to close" (Esc's alone on a narrow dock), the line stopping short of it, and with the keys given
+# back HINT says "Enter to talk · Esc to close" in its place. Lane 9 slice C: whom Enter opens on after someone spoke to you
 # first. Wave E C-E1 (_c_e1): the tag on a line of yours that held nothing (every reason, your own unheld, G2's marked
 # reply, one a turn, never on any other line), picked up by the stage as its events come. C-E1b (_c_e1b): unheld turns
 # take none of the thread's THREAD_MAX rows, a new welcome's reset starts the thread over, and the reasons are the feed's.
@@ -182,7 +184,9 @@ func _init() -> void:
 	for gone in ["_chips", "_right", "_starter_row", "_deal_head", "_deal_scroll", "_deal_chips", "starters", "starter_provider", "_asked_wide"]:
 		check(stage.get(gone) == null, "the stage still has %s" % gone)
 	check(stage.get("_thread") != null, "stage.get finds nothing")
-	check(stage._hint.text == "Enter to talk  \u00b7  Esc to leave" and stage._hint.text == ConvoStage.HINT, "the hint: %s" % stage._hint.text)
+	check(stage._hint.text == "Enter to talk  \u00b7  Esc to close" and stage._hint.text == ConvoStage.HINT, "the hint: %s" % stage._hint.text)
+	check(stage._hint.visible and not stage._typing_hint.visible, "the line without the keys: hint %s, typing hint %s"
+			% [stage._hint.visible, stage._typing_hint.visible])
 	# the promises strip: read only, while there are promises between you, and gone with none
 	check(stage._strip_box.visible and stage._strip.text != "" and _buttons(stage._strip_box).is_empty(), "the promises strip with Ari: %s" % stage._strip.text)
 	ctl.promises = {}
@@ -195,6 +199,21 @@ func _init() -> void:
 	# a click on them, or Enter, opens it with the line taking the keys at once (on a screen that runs: below)
 	stage.open(4, true)
 	check(ctl.focused == 1 and ctl.chat_open, "the open didn't give the line the keys: %d, chat %s" % [ctl.focused, ctl.chat_open])
+	# while the line has the keys the way out still shows, at its end (no button): Enter sends, Esc closes
+	check(stage._typing_hint.visible and not stage._hint.visible and stage._typing_hint.text == ConvoStage.TYPING_HINT
+			and ConvoStage.TYPING_HINT == "Enter to send  ·  Esc to close" and ConvoStage.TYPING_HINT_SHORT == "Esc to close"
+			and _buttons(stage).is_empty(), "no exit hint while typing: typing hint %s '%s', hint %s"
+			% [stage._typing_hint.visible, stage._typing_hint.text, stage._hint.visible])
+	ctl.chat_open = false  # the line gives the keys back (a line sent): its place says HINT again
+	stage._sync_hints()
+	check(stage._hint.visible and not stage._typing_hint.visible, "the keys back: hint %s, typing hint %s"
+			% [stage._hint.visible, stage._typing_hint.visible])
+	# a dock too narrow for both keys says Esc's alone, and the line always keeps LINE_MIN beside the whole hint
+	var wide := ConvoStage.LINE_MIN + ConvoStage.HINT_GAP + Look.width(ConvoStage.TYPING_HINT, Look.FS_SMALL) + 0.5
+	check(ConvoStage.typing_hint_for(wide) == ConvoStage.TYPING_HINT and ConvoStage.typing_hint_for(wide - 1.5) == ConvoStage.TYPING_HINT_SHORT
+			and absf(ConvoStage.line_room(wide) - ConvoStage.LINE_MIN - 0.5) < 0.01 and ConvoStage.line_room(0.0) == 0.0
+			and absf(ConvoStage.line_room(300.0) - (300.0 - ConvoStage.HINT_GAP - Look.width(ConvoStage.TYPING_HINT_SHORT, Look.FS_SMALL))) < 0.01,
+			"the typing hint's room: %s at %s, %s at 300" % [ConvoStage.typing_hint_for(wide), wide, ConvoStage.line_room(300.0)])
 	stage.close()
 	check(not stage.visible and stage.target_id == -1 and back.visible, "close left the stage up")
 	check(chat.anchor_left == 0.0 and chat.anchor_bottom == 1.0 and chat.offset_left == 12 and chat.offset_right == 520
@@ -333,6 +352,8 @@ func _init() -> void:
 	await process_frame  # the tree runs: a line can take the keys
 	sv_stage.open(4)
 	check(sv_line.has_focus() and sv_ctl.chat_open and sv_ctl.focused == 1, "open() didn't give the line the keys: focus %s" % sv_line.has_focus())
+	check(sv_stage._typing_hint.is_visible_in_tree() and not sv_stage._hint.visible and "Esc to close" in sv_stage._typing_hint.text,
+			"the focused line shows no way out: typing hint %s '%s'" % [sv_stage._typing_hint.is_visible_in_tree(), sv_stage._typing_hint.text])
 	for vp in [Vector2i(1024, 640), Vector2i(800, 600), Vector2i(640, 480)]:
 		sv.size = vp
 		await process_frame
@@ -353,6 +374,22 @@ func _init() -> void:
 				and thread_r.size.x >= dock.size.x - 2.0 * pad - beside - 1.0 and slot_r.size.x >= thread_r.size.x - 1.0,
 				"the thread and the line don't take the dock's width at %s: thread %s, slot %s, dock %s" % [vp, thread_r, slot_r, dock])
 		check(_buttons(sv_stage).is_empty(), "buttons on the dock at %s" % vp)
+		# the line still has the keys, and its end says them: both on a wide dock, Esc's alone on a narrow one; typing
+		# never runs under the hint (the line stops short of it), and the hint stays inside the dock
+		var keys: String = sv_stage._typing_hint.text
+		var keys_x: float = slot_r.end.x - 2.0 - Look.width(keys, Look.FS_SMALL)  # where its right-aligned words begin
+		var line_r: Rect2 = sv_chat.get_global_rect()
+		check(sv_line.has_focus() and sv_stage._typing_hint.is_visible_in_tree() and not sv_stage._hint.visible
+				and keys == ConvoStage.typing_hint_for(slot_r.size.x) and keys == (ConvoStage.TYPING_HINT if vp.x == 1024 else ConvoStage.TYPING_HINT_SHORT),
+				"the typing hint at %s: shown %s, '%s' on a slot %.0f wide" % [vp, sv_stage._typing_hint.is_visible_in_tree(), keys, slot_r.size.x])
+		check(absf(line_r.position.x - slot_r.position.x) <= 1.0 and absf(line_r.end.x - (slot_r.position.x + ConvoStage.line_room(slot_r.size.x))) <= 1.0
+				and line_r.end.x + 8.0 <= keys_x and keys_x >= slot_r.position.x and slot_r.end.x <= dock.end.x + 0.5,
+				"the line runs under the typing hint at %s: line %s, hint from %.1f, slot %s" % [vp, line_r, keys_x, slot_r])
+	sv_line.release_focus()  # the keys back (a line sent, or Esc): the typing hint goes, HINT is in the line's place
+	sv_ctl.chat_open = false
+	await process_frame
+	check(sv_stage._hint.is_visible_in_tree() and not sv_stage._typing_hint.visible, "the keys back: hint %s, typing hint %s"
+			% [sv_stage._hint.is_visible_in_tree(), sv_stage._typing_hint.visible])
 	sv_stage.close()
 	sv.free()
 	cw.free()
@@ -368,9 +405,9 @@ func _init() -> void:
 
 	if bad.is_empty():
 		print("convo: ok (the promises between you, the thread, the face, the stage opens and closes, gives the line the keys"
-				+ " and holds no button with everything offered, whom Enter opens on, the dock on the screen with the thread and"
-				+ " the line its whole width, asks in the thread, the unheld tag, unheld turns keep the thread's rows, a reset"
-				+ " starts it over)")
+				+ " and holds no button with everything offered, the way out shown while typing and after, whom Enter opens on,"
+				+ " the dock on the screen with the thread and the line its whole width, asks in the thread, the unheld tag,"
+				+ " unheld turns keep the thread's rows, a reset starts it over)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

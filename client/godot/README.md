@@ -35,14 +35,19 @@ typed** and **the world is clicked**.
   it is to you, three lines at most for other people's talk, and only a small mark over talk further off than 4 tiles.
 - **A click** does what the thing under the pointer is for (`click_nav.gd`, `ctl_inhabitant.gd` `_click`; the pill
   by the pointer says what first). On someone in earshot, their conversation opens with its line ready to type and
-  you walk up to them; someone walking by is called to and stops while you walk up. On a work source (a plot, a
-  tree, a bench), you walk up beside it and work it. On a thing (wood, a bucket, the well, your bed), you walk up
-  to it and pick it up or use it, as the server offers; your bed at home by night rests until morning. On the goods
-  stall or the notice board at the plaza, its page opens. On the ground, you walk there. A thing in the pockets
-  strip is put down or used by a click. Nothing is handed to someone by a click: a give, a trade or a deal is said.
+  you walk up to them; someone walking by is called to and stops while you walk up. On a work source (a field plot
+  or a tree), you walk up beside it and work it. On a thing (in a `--things` world: a flower or a berry bush in the
+  woods, your bench at work, the stall at the market, your bed at home; `asiimov/things.py`), you walk up to it and
+  pick it up or use it, as the server offers: at your bench you work, and your bed at home by night rests you until
+  morning. On the goods stall or the notice board at the plaza, its page opens. On the ground, you walk there. The
+  well and the buildings are scenery (a click there only walks you there), and wood and the other goods are counts
+  in your pockets, not things. A thing in the pockets strip is put down or used by a click. Nothing is handed to
+  someone by a click: a give, a trade or a deal is said.
 - **The conversation** (`convo_stage.gd`) is the villager's portrait and name, the promises between you, the
-  thread of what passed between you and the line to type in: Enter says it, Esc leaves. There is nothing to press
-  on it. An ask shows in the thread and the chat; you answer it in words ("yes, take two", "not now").
+  thread of what passed between you and the line to type in: Enter says it, and one Esc closes the conversation
+  (and stops a walk up to them), whether the line has the keys or not. While you type, the line's end says so
+  ("Enter to send · Esc to close"). There is nothing to press on it. An ask shows in the thread and the chat; you
+  answer it in words ("yes, take two", "not now").
 - The top left says who you are, the time, what you carry and what your body needs. A count that changes turns
   green or red for a moment, and "+1 food" rises beside your body. The bottom left shows the keys that work now:
   Enter talk, WASD walk, M the village map, J the journal. Esc opens the menu.
