@@ -26,6 +26,9 @@
 #    Esc or walking off; the journal's tallies and signs (no tier word, no count) and day-book; the recap's chronicle;
 #    the tithe's and the alms' ledger cues; a drop putting the card and the board away at once.
 # 8. The menu up as the backlog comes in: the vignette waits and comes as the menu goes; a step out, no vignette.
+# 9. Esc mid-walk with real keys (through main.gd): a click on someone in earshot opens the talk, its way out shown while
+#    its line has the keys, and walks you up; one Esc closes it and stops the walk, so arriving opens nothing and takes
+#    no keys; after a line sent on the way, arriving leaves the keys with your feet; Esc on the chat line alone, no menu.
 # Exits 1 on any failure.
 extends SceneTree
 
@@ -165,11 +168,11 @@ func _enter() -> InputEventKey:
 	return _key(KEY_ENTER)
 
 
-func _key(code: Key) -> InputEventKey:
+func _key(code: Key, down := true) -> InputEventKey:
 	var ev := InputEventKey.new()
 	ev.keycode = code
 	ev.physical_keycode = code
-	ev.pressed = true
+	ev.pressed = down
 	return ev
 
 
@@ -587,6 +590,62 @@ func _run() -> void:
 			% [ctl.arc.recap_open(), ctl.intro.is_open()])
 	ctl.arc.hide_recap()
 
+	# 9. Esc mid-walk, the world running, with real keys (root.push_input: main.gd's _input first, as a player's): a
+	# click on 3, in earshot five tiles off, opens the talk with its line taking the keys and its way out shown, and
+	# walks you up; one Esc closes it, gives the keys back, opens no menu and stops the walk, so arriving opens nothing
+	# and takes no keys. A line sent on the way gives the keys back to your feet, and arriving leaves them there.
+	ctl.intro_on = false
+	ctl._intro_held = false
+	ctl.intro.close_now()
+	var w9: Dictionary = welcome.duplicate(true)
+	w9["paused"] = false  # a paused world walks you nowhere (ctl_inhabitant._walk_keys)
+	_frame(w9)
+	_chunk(backlog)
+	await _frames()
+	var talk_line: LineEdit = ctl.ui["talk_line"]
+	var c9: int = ctl.chat_lines.size()
+	check(ctl._caught_up and not ctl.client.paused and not ctl._overlay_open() and ctl.hearers().has(3)
+			and _click_on("person", _body(3), 3), "no running world to walk in, or 3 not clickable: hearers %s" % [ctl.hearers()])
+	check(ctl.convo.is_open() and int(ctl.convo.target_id) == 3 and ctl.chat_open and talk_line.has_focus()
+			and str(ctl.nav.goal.get("kind", "")) == "person" and int(ctl.nav.goal.get("id", -1)) == 3,
+			"the click on 3: stage %s on %d, line focused %s, walk %s" % [ctl.convo.is_open(), ctl.convo.target_id, talk_line.has_focus(), ctl.nav.goal])
+	check(ctl.convo._typing_hint.is_visible_in_tree() and "Esc to close" in ctl.convo._typing_hint.text and not ctl.convo._hint.visible,
+			"no way out shown while the line has the keys: '%s' shown %s" % [ctl.convo._typing_hint.text, ctl.convo._typing_hint.is_visible_in_tree()])
+	root.push_input(_key(KEY_ESCAPE))
+	root.push_input(_key(KEY_ESCAPE, false))
+	check(not ctl.convo.visible and not ctl.chat_open and not talk_line.has_focus() and not ctl.nav.active() and not ctl.arc.menu_open(),
+			"one Esc mid-walk: stage %s, line focused %s, walk %s, menu %s" % [ctl.convo.visible, talk_line.has_focus(), ctl.nav.goal,
+			ctl.arc.menu_open()])
+	_tick(tick + 1, [], _view(tick + 1, {"pos": [-3, -2]}))  # beside 3 now: where the walk up to them would have arrived
+	await _frames(6)
+	check(not ctl.convo.visible and not talk_line.has_focus() and not ctl.chat_open,
+			"arriving after Esc opened the talk again: stage %s on %d, line focused %s" % [ctl.convo.visible, ctl.convo.target_id, talk_line.has_focus()])
+	# a line sent on the way (its Enter gives the line's keys back, ctl_inhabitant._say_game): arriving leaves them so
+	_tick(tick + 2, [], _view(tick + 2, {"pos": [-5, 0]}))
+	await _frames()
+	check(_click_on("person", _body(3), 3) and ctl.convo.is_open() and talk_line.has_focus() and int(ctl.nav.goal.get("id", -1)) == 3,
+			"the second click on 3: stage %s, line focused %s, walk %s" % [ctl.convo.is_open(), talk_line.has_focus(), ctl.nav.goal])
+	talk_line.release_focus()
+	check(not ctl.chat_open and ctl.convo.is_open(), "the keys given back: chat %s, stage %s" % [ctl.chat_open, ctl.convo.is_open()])
+	_tick(tick + 3, [], _view(tick + 3, {"pos": [-3, -2]}))
+	await _frames(6)
+	check(not ctl.nav.active() and ctl.convo.is_open() and int(ctl.convo.target_id) == 3 and not talk_line.has_focus() and not ctl.chat_open,
+			"arriving with the talk up took the keys back: walk %s, stage %s on %d, line focused %s" % [ctl.nav.goal, ctl.convo.is_open(),
+			ctl.convo.target_id, talk_line.has_focus()])
+	check(ctl.convo._hint.is_visible_in_tree() and not ctl.convo._typing_hint.visible, "the line put away: hint %s, typing hint %s"
+			% [ctl.convo._hint.is_visible_in_tree(), ctl.convo._typing_hint.visible])
+	root.push_input(_key(KEY_ESCAPE))  # with the line put away, one Esc closes it too
+	root.push_input(_key(KEY_ESCAPE, false))
+	check(not ctl.convo.visible and not ctl.arc.menu_open(), "Esc with the line put away: stage %s, menu %s" % [ctl.convo.visible, ctl.arc.menu_open()])
+	# the chat line on its own (no stage): Esc closes the line and nothing more (no menu)
+	ctl._chat_focus()
+	check(ctl.chat_open and talk_line.has_focus() and not ctl.convo.visible, "the chat line alone didn't open")
+	root.push_input(_key(KEY_ESCAPE))
+	root.push_input(_key(KEY_ESCAPE, false))
+	check(not ctl.chat_open and not talk_line.has_focus() and not ctl.arc.menu_open() and not ctl.convo.visible,
+			"Esc on the chat line alone: chat %s, menu %s, stage %s" % [ctl.chat_open, ctl.arc.menu_open(), ctl.convo.visible])
+	check(not ctl.chat_lines.slice(c9).any(func(l): return str(l).contains("lost them")), "a walk was lost: %s" % [ctl.chat_lines.slice(c9)])
+
 	if bad.is_empty():
 		print("main probe: ok (the vignette on arrival, no deck, card, story line, list, deal or ask banner; Enter, the keys;"
 				+ " E, Y, N, H and digits do nothing; a click on someone opens the talk, its line ready and no button; a click on a"
@@ -594,7 +653,8 @@ func _run() -> void:
 				+ " vignette; one sound a beat; a click on the tree: walked to, started on arrival, left be while at it, why not in"
 				+ " plain words; E155: no almanac, no board, no dawn card; E156: the season and the forecast, the dawn card and its"
 				+ " dismissal, the board drawn, opened by a click and put away by E, the journal's tallies and signs without a"
-				+ " tier or a count, the day-book, the recap's chronicle, a drop; the menu holds the vignette and lets it come as it goes)")
+				+ " tier or a count, the day-book, the recap's chronicle, a drop; the menu holds the vignette and lets it come as it goes;"
+				+ " Esc mid-walk closes the talk at once and stops the walk, arriving takes no keys)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

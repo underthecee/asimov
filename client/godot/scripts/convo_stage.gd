@@ -4,7 +4,9 @@
 # and only while there are any (promise_list.gd's own lines); everything your body witnessed pass between you, as a
 # scrolling thread; "<Name> is thinking…" while your line or your offer waits on them; and the chat line, which moves
 # into the stage's foot and takes the keys as it opens (the same LineEdit: a line typed there goes where Enter's always
-# goes, game_rules.aim; Enter sends it, Esc leaves).
+# goes, game_rules.aim; Enter sends it, Esc leaves). The way out always shows (2026-12-19): while the line has the keys,
+# its end says "Enter to send · Esc to close" (TYPING_HINT; only Esc's where the dock is narrow), and with the line put
+# away its place says HINT. One Esc closes the stage either way (ctl_inhabitant.left_typing).
 # Talk is typed (2026-12-19): the stage has no buttons, no starters and no list. An ask is answered, a gift offered or a
 # deal struck in your own words, and the thread shows what came of it.
 # Wave E C-E1 (Aorangi Wave D 02 §2.2): a line of yours that held nothing is tagged in the thread "not taken as a
@@ -38,7 +40,11 @@ const PORTRAIT_LIFT := 40.0    # 3B portrait popup: portrait rises cleanly above
 const NARROW := 760.0          # a screen narrower than this: kept for width_for() compatibility
 const ECHO_TICKS := 3          # your own line shows early for at most this many ticks while its tick is on the way
 const FULL_S := 0.5            # with nothing seen to change, the stage still looks again this often
-const HINT := "Enter to talk  ·  Esc to leave"  # under the chat line while it doesn't have the keys
+const HINT := "Enter to talk  ·  Esc to close"  # under the chat line while it doesn't have the keys
+const TYPING_HINT := "Enter to send  ·  Esc to close"  # at the end of the chat line while it has them (_sync_hints)
+const TYPING_HINT_SHORT := "Esc to close"  # ... where saying both would leave the line shorter than LINE_MIN
+const LINE_MIN := 320.0       # the chat line's width at least beside the whole typing hint ("To <name>:" and some words)
+const HINT_GAP := 14.0        # between the line's end and the typing hint
 const UNHELD_TAG := "not taken as a promise"    # your line that held nothing, tagged in the thread
 const UNHELD_REPLY_TAG := "nothing was agreed"  # G2: their reply marked `held` "unheld", where no line of yours is tagged
 # Why a line held nothing, by its `unheld` event's `why` (every key of sim_twoway.UNHELD_SAY and "released"): the
@@ -63,6 +69,7 @@ var _thread: RichTextLabel
 var _thinking: Label
 var _slot: Control
 var _hint: Label
+var _typing_hint: Label
 var _saved := {}               # the chat's anchors, offsets and row style, put back as the stage closes
 var _saved_row_sb: StyleBox = null
 var _gone_at := -1.0
@@ -455,6 +462,18 @@ func build() -> void:
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
 	_hint.offset_left = 2
 	_slot.add_child(_hint)
+	_typing_hint = Label.new()  # drawn at the slot's right end, where the line stops short of it (_place_chat)
+	_typing_hint.text = TYPING_HINT
+	_typing_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_typing_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_typing_hint.clip_text = true
+	_typing_hint.add_theme_color_override("font_color", Look.DOCK_DIM)
+	_typing_hint.add_theme_font_size_override("font_size", Look.FS_SMALL)
+	_typing_hint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_typing_hint.offset_right = -2
+	_typing_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_typing_hint.visible = false
+	_slot.add_child(_typing_hint)
 
 
 func _rich(expand: bool) -> RichTextLabel:
@@ -485,6 +504,18 @@ static func dock_rect(view: Vector2) -> Rect2:
 	var x := (view.x - w) / 2.0
 	var y := view.y - h - DOCK_BOTTOM
 	return Rect2(Vector2(x, y), Vector2(w, h))
+
+
+static func typing_hint_for(slot_w: float) -> String:
+	## The keys said at the end of the chat line while it has them: Enter's and Esc's, or only Esc's where saying both
+	## would leave the line shorter than LINE_MIN (a narrow dock). The way out is always said.
+	return TYPING_HINT if slot_w - HINT_GAP - Look.width(TYPING_HINT, Look.FS_SMALL) >= LINE_MIN else TYPING_HINT_SHORT
+
+
+static func line_room(slot_w: float) -> float:
+	## The chat line's width over a slot `slot_w` wide: all of it but the typing hint's room at its end, so a long line
+	## never runs under the hint.
+	return maxf(0.0, slot_w - HINT_GAP - Look.width(typing_hint_for(slot_w), Look.FS_SMALL))
 
 
 static func width_for(view_w: float) -> float:
@@ -562,6 +593,13 @@ func open(id: int, focus_input := true) -> void:
 	_refresh()
 	if focus_input:
 		ctl._chat_focus()
+	_sync_hints()
+
+
+func _sync_hints() -> void:
+	## The slot's keys: while the line has them (typing), the typing hint at its end; else HINT in its place.
+	_hint.visible = not ctl.chat_open
+	_typing_hint.visible = ctl.chat_open
 
 
 func close() -> void:
@@ -645,11 +683,16 @@ func _let_chat_go() -> void:
 
 
 func _place_chat() -> void:
+	## The chat line over the slot, stopping short of the typing hint at its end (line_room).
 	var chat: Control = ctl.ui["chat"]
 	var r := _slot.get_global_rect()
 	if r.size.x <= 0.0:
 		return
-	var want := [0.0, 0.0, 0.0, 0.0, r.position.x, r.end.x, r.position.y, r.end.y]
+	var keys := typing_hint_for(r.size.x)
+	if _typing_hint.text != keys:
+		_typing_hint.text = keys
+	var right := r.position.x + line_room(r.size.x)
+	var want := [0.0, 0.0, 0.0, 0.0, r.position.x, right, r.position.y, r.end.y]
 	var now := [chat.anchor_left, chat.anchor_right, chat.anchor_top, chat.anchor_bottom, chat.offset_left, chat.offset_right,
 			chat.offset_top, chat.offset_bottom]
 	if want != now:
@@ -658,7 +701,7 @@ func _place_chat() -> void:
 		chat.anchor_top = 0.0
 		chat.anchor_bottom = 0.0
 		chat.offset_left = r.position.x
-		chat.offset_right = r.end.x
+		chat.offset_right = right
 		chat.offset_top = r.position.y
 		chat.offset_bottom = r.end.y
 
@@ -677,7 +720,7 @@ func _process(_delta: float) -> void:
 		close()
 		return
 	_place_chat()
-	_hint.visible = not ctl.chat_open
+	_sync_hints()
 	# Only when something it shows could have changed (a WebGL frame spent on rebuilding the same thread sixty times
 	# a second was the talk's jank): a new view, tick, event, line, promise or wait; and twice a second whatever
 	# happens, for anything the signature misses.

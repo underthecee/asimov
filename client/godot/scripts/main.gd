@@ -223,9 +223,11 @@ func _build_ui() -> void:
 
 
 func _input(ev: InputEvent) -> void:
-	# Esc leaves the Talk box, so the keys walk again (a focused box takes W, A, S and D as letters).
+	# Esc leaves the Talk box, so the keys walk again (a focused box takes W, A, S and D as letters); then the controller
+	# puts away what the box was in, if anything (ctl_inhabitant.left_typing: the conversation, with the same Esc).
 	if ev is InputEventKey and ev.pressed and ev.keycode == KEY_ESCAPE and ctl.typing():
 		get_viewport().gui_release_focus()
+		ctl.left_typing()
 		get_viewport().set_input_as_handled()
 
 

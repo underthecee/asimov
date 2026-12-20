@@ -47,24 +47,32 @@ or a narrator's. It says what is true now: what is owed after partial payments, 
 other is still beside them awake ("spoke with ... a moment ago" once they have parted). **or anyone** opens the full
 list.
 
-**The arrival card.** On entering a villager, the clean view's title rises for a few seconds (beside the card, never
-under it), and the card opens with the first chunk of the welcome's event backlog (or, if no chunk comes, a second
-after the welcome, or with the first tick). The protocol has no "backlog complete" marker, so the card does not wait
-for one: each later chunk, however late it comes (a paused world sends no tick to carry it), is taken in as it lands,
-and the card and the story thread are rebuilt from it then, in place if the card is open. A promise made before you
-arrived is on the card as soon as the chunk naming it is in. The card says who you are, then up to three things
-waiting on you (an ask first; with none, a hello to whoever Enter would talk to, or the first awake here to walk up
-to), then the hour and the place, who is awake here, your family, what you carry, and how to begin ("Walk up to
-anyone and press Enter to say anything"). What you owe or are owed is what is left after partial payments (a give's
-receipt names the promise it paid toward), a meeting is named by its place and hour ("in the woods at dusk today"),
-and your half of a meeting the other never came to is gone once their breach voids it. The card's hello, its Enter
-key and the story thread's "Say hello to" always name the same person: whoever just spoke to you, else the nearest
-who can hear you. It is on by default in the browser (`?brief=0` in the URL turns it off) and off on the desktop
-unless `--brief 1`. **H** or **?** shows or hides it at any time; once you put it away with **H**, no later backlog
-chunk opens it again (only **H** does). Walking, talking, **E**, **Esc**, or clicking the map puts it away, and the
-story thread's line under your name (the most pressing of those stakes and its next step, with an edge marker toward
-whom or where it points) stays. It never shows in a `--screenshot`, `--deal`, `--panels`, `--say`, or `--trade`
-launch.
+**Arriving.** On entering a villager in the browser, the opening vignette comes up over the clean view once the
+welcome's event backlog is in: the village day, who you are (portrait, name, trade, the hour and where you stand), what
+your trade is, the one stake pressing on you right now, how to play in three beats (Move & Click · Speak Freely · Keep
+Your Word) and a **Step into Aorangi** button. Enter, Space, Esc or the button puts it away. It never opens over the
+menu, the recap, the journal or the map; it waits for them to close. It is on by default in the browser (`?intro=0` in
+the URL turns it off) and off on the desktop unless `--intro 1`. Without it, the game's title and premise rise at the
+top of the screen for a few seconds instead (`?brief=0` turns that off too). The protocol has no "backlog complete"
+marker, so nothing waits for one: each chunk of the backlog, however late it comes (a paused world sends no tick to
+carry it), is taken in as it lands, and the promises in the journal and on the conversation's strip follow it. Nothing
+pops up over the world as it lands. There is no arrival card, objectives deck or story line (2026-12-19), and **H** is
+no key. Neither the vignette nor the title shows in a `--screenshot`, `--panels`, `--say` or `--trade` launch.
+
+**Playing: talk is typed, the world is clicked.** Past the vignette, the clean view has no panels, buttons or lists
+(`client/godot/README.md` has the whole of it), and the start page's **Controls** drawer says the same:
+
+- **Click a villager** to talk. Their conversation opens at the foot of the screen and you walk up to them. Its line
+  has the keys at once, so type freely: **Enter** sends it, and **Esc** closes the conversation and stops the walk up.
+  While you type, the line's end says so ("Enter to send · Esc to close"). Someone walking by is called to and stops
+  while you walk up.
+- **Click a field plot or a tree** to walk up and work it. **Click a thing** (a flower or a berry bush in the woods,
+  your bench at work, the stall at the market, your bed) to pick it up or use it, as the world offers; your bed at home
+  by night rests you until morning. **Click the goods stall** to trade, and **the notice board** at the plaza to read
+  it. The pill by the pointer says what a click will do first. A give, a trade or a deal is said, never clicked.
+- **Enter** talks to whoever is nearest. **WASD** or the arrows walk, and so does a click on the ground. **M** opens
+  the village map, **J** the journal, and **Esc** puts away whatever is open, else opens the menu. **R** rejoins after
+  the connection ends, and the wheel zooms.
 
 ## Attaching to a world that is already running
 
@@ -158,9 +166,12 @@ basename and hashes, never an absolute path.
 ## Automated checks
 
     godot --headless --path client/godot --script res://tests/test_web_args.gd   # the client's URL arguments
-    godot --headless --path client/godot --script res://tests/test_onboard_card.gd   # the arrival card
-    godot --headless --path client/godot --script res://tests/test_arrival_backlog.gd -- --url ws://127.0.0.1:9/ --inhabit 0 --brief 1
-                                                                 # ... as the backlog's chunks land, H, one listener
+    godot --headless --path client/godot --script res://tests/test_intro_vignette.gd   # the opening vignette
+    godot --headless --path client/godot --script res://tests/test_arrival_backlog.gd -- --url ws://127.0.0.1:9/ --inhabit 0
+                                                                 # ... the backlog's chunks land, nothing pops up, H no key, one listener
+    godot --headless --path client/godot --script res://tests/test_main_probe.gd -- --url ws://127.0.0.1:9/ --inhabit 0 --intro 1
+                                                                 # ... the first minute by click: talk, things, the stall, work, Esc mid-walk
+    godot --headless --path client/godot --script res://tests/test_convo.gd      # the conversation: its line, its way out while typing
     python3 -m pytest -q tests/test_web_play.py tests/test_build_web.py          # gateway; build helper (offline)
     python3 -m pytest -q tests/test_playtest_digest.py                           # the digest (read-only, no asiimov import)
     node client/godot/tests/web_live_smoke.js build/web-live [shot.png]          # the build, live, through the gateway
