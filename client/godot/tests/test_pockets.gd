@@ -5,6 +5,9 @@
 # anyone and never opens a list (2026-12-19).
 # Lane 7 slice B: the strip's sick and need badges, and the goods stall's page (stall_ui.gd): which of the market's
 # stalls is the goods stall, its rows only at the market, where the page sits, its keys, its crates of wares.
+# Playtest P1-1 (_remedy_click): while the view offers take_remedy, your remedy and the sick badge are chips, and a real
+# click on either sends take_remedy through the controller; without the offer they are badges no click acts on.
+# Playtest P2-2 (_no_e_hint): no word on the stall's page names E (E still puts it away, unsaid).
 extends SceneTree
 
 const Pockets := preload("res://scripts/pockets_bar.gd")
@@ -32,9 +35,11 @@ class FakeCtl extends RefCounted:
 	var names := {4: "Ari Kaor"}
 	var chosen := []   # what a pockets chip's press sent: [action, target, label, thing]
 	var notes := []
+	var good_labels := []  # each _choose_good's label, in step with `calls`
 
-	func _choose_good(action: String, good: String, _label: String) -> void:
+	func _choose_good(action: String, good: String, label: String) -> void:
 		calls.append([action, good])
+		good_labels.append(label)
 
 	func _choose(action: String, target: int, _place: String, label: String, thing: int = -1, _good := "") -> void:
 		chosen.append([action, target, label, thing])
@@ -317,6 +322,132 @@ func _pocket_click() -> void:
 	pb.free()
 
 
+func _click(c: Control) -> void:
+	## A real left click at the middle of `c`, through the window's own input (a pointer move, a press, a release).
+	var at := c.get_global_rect().get_center()
+	var mv := InputEventMouseMotion.new()
+	mv.position = at
+	mv.global_position = at
+	root.push_input(mv)
+	for down in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = down
+		ev.position = at
+		ev.global_position = at
+		root.push_input(ev)
+
+
+func _remedy_click() -> void:
+	## P1-1: sick with a remedy in your pockets, and the view offering take_remedy: the remedy and the sick badge are
+	## chips (its picture, its count; the sick emote) that say what a click does, and a real click on either sends the
+	## engine's own take_remedy through the controller, as a goods act (_choose_good, no good named), never a thing's
+	## act, a note or a list. The offer gone: a press before the strip redraws sends nothing, and once it redraws both
+	## are the plain badges they were, no button among them, a click on them sending nothing. The offer back: chips.
+	var tbl := GoodsTable.from_welcome({"world": {"goods": [
+		{"id": "wood", "price": 2, "maker_role": "farmer", "use": "work", "user_roles": ["crafter"]},
+		{"id": "remedy", "label": "remedy", "plural": "remedies", "price": 4, "maker_role": "healer", "use": "sick", "user_roles": []}]}})
+	check(Pockets.remedy_offered({"take_remedy": []}) and not Pockets.remedy_offered({"buy_good": [4], "use": [9]})
+			and not Pockets.remedy_offered({}) and not Pockets.remedy_offered(null) and not Pockets.remedy_offered([]), "remedy_offered")
+	check(Pockets.remedy_tip(1, "remedy") == "1 remedy · Click to take a remedy" and Pockets.remedy_tip(2, "remedies") == "2 remedies · Click to take a remedy",
+			"the remedy chip's words: %s / %s" % [Pockets.remedy_tip(1, "remedy"), Pockets.remedy_tip(2, "remedies")])
+	var taking := Pockets.body_items({"sick": 2, "need": ["wood"]}, tbl, true)
+	check(taking.size() == 2 and taking[0]["kind"] == "sick" and taking[0]["tip"] == "Sick, 2 days left · Click to take a remedy"
+			and bool(taking[0]["take"]) and taking[1]["kind"] == "need" and not bool(taking[1]["take"]), "the badges with a remedy offered: %s" % [taking])
+	var plain := Pockets.body_items({"sick": 1}, tbl)
+	check(plain.size() == 1 and plain[0]["tip"] == "Sick, 1 day left" and not bool(plain[0]["take"]), "the sick badge with no offer: %s" % [plain])
+	var was_size: Vector2i = root.size
+	root.size = Vector2i(1280, 800)  # a screen's size: the strip at its foot, where a click lands on what it drew
+	var pb = Pockets.new()
+	pb.build()
+	root.add_child(pb)
+	var pc := FakeCtl.new()
+	pc.goods_tbl = tbl
+	pc.client.view = {"tick": 50, "food": 2, "coin": 3, "goods": {"wood": 1, "remedy": 1}, "sick": 2, "need": [], "offer": {"take_remedy": []}}
+	pb.ctl = pc
+	for _i in 4:
+		await process_frame
+	var chips: Array = pb.find_children("*", "BaseButton", true, false)
+	var remedy = pb.find_child("Remedy", true, false)
+	var badge = pb.find_child("Sick", true, false)
+	check(pb.visible and chips.size() == 2 and remedy is Button and badge is Button, "the remedy and the sick badge as chips: %s"
+			% [chips.map(func(b): return str(b.name))])
+	if chips.size() == 2 and remedy is Button and badge is Button:
+		check(remedy.get_parent() == pb._goods and remedy.text == "1" and remedy.icon != null
+				and remedy.tooltip_text == "1 remedy · Click to take a remedy", "the remedy chip: '%s' '%s'" % [remedy.text, remedy.tooltip_text])
+		check(badge.get_parent() == pb._body and badge.icon != null and badge.tooltip_text == "Sick, 2 days left · Click to take a remedy",
+				"the sick chip: '%s'" % badge.tooltip_text)
+		check(chips.all(func(b): return b.focus_mode == Control.FOCUS_NONE and b.mouse_filter == Control.MOUSE_FILTER_STOP and not b.disabled),
+				"a remedy chip takes the keys, or no click")
+		check(pb._goods.get_children().filter(func(c): return c is TextureRect).size() == 1, "the wood badge went with the remedy's chip")
+		_click(remedy)
+		check(pc.calls == [["take_remedy", ""]] and pc.good_labels == ["Take a remedy"], "a click on your remedy: %s %s" % [pc.calls, pc.good_labels])
+		_click(badge)
+		check(pc.calls == [["take_remedy", ""], ["take_remedy", ""]], "a click on the sick badge: %s" % [pc.calls])
+		check(pc.chosen.is_empty() and pc.notes.is_empty() and pc.e_items.is_empty(), "a remedy click went another way: %s %s" % [pc.chosen, pc.notes])
+		pc.client.view["offer"] = {}  # taken, or well again: the offer is gone before the strip redraws
+		remedy.emit_signal("pressed")
+		badge.emit_signal("pressed")
+		check(pc.calls.size() == 2 and pc.chosen.is_empty() and pc.notes.is_empty(), "a press with the offer gone: %s %s" % [pc.calls, pc.notes])
+	# no offer (still sick, the remedy still in your pockets): the badges as before, and a click on them sends nothing
+	pc.client.view["offer"] = {}
+	for _i in 3:
+		await process_frame
+	check(pb.find_children("*", "BaseButton", true, false).is_empty() and pb.find_child("Remedy", true, false) == null
+			and pb.find_child("Sick", true, false) == null, "a badge is a button with no offer")
+	var pics: Array = pb._goods.get_children().filter(func(c): return c is TextureRect)
+	var sick_badge: Control = pb._body.get_child(0) if pb._body.get_child_count() > 0 else null
+	check(pics.size() == 2 and (pics[1] as Control).tooltip_text == "1 remedy" and sick_badge is PanelContainer
+			and sick_badge.tooltip_text == "Sick, 2 days left", "the plain badges: %s, %s" % [pics.map(func(c): return c.tooltip_text), sick_badge])
+	if pics.size() == 2 and sick_badge != null:
+		_click(pics[1])
+		_click(sick_badge)
+		check(pc.calls.size() == 2 and pc.chosen.is_empty() and pc.notes.is_empty(), "a click on a plain badge sent %s %s" % [pc.calls, pc.notes])
+	# the offer back: chips again
+	pc.client.view["offer"] = {"take_remedy": []}
+	for _i in 3:
+		await process_frame
+	check(pb.find_children("*", "BaseButton", true, false).size() == 2, "the offer back, and no chips")
+	pb.free()
+	root.size = was_size
+
+
+func _no_e_hint() -> void:
+	## P2-2: the stall's page names no E (the clean view teaches no E): its keys line and its tooltips say Esc, and E
+	## still puts the page away, unsaid. Its source holds no E-close words to show anywhere.
+	var tbl := GoodsTable.from_welcome({"world": {"goods": [
+		{"id": "wood", "price": 2, "maker_role": "farmer", "use": "work", "user_roles": ["crafter"]}]}})
+	GoodsTable.use(tbl)
+	var ctl := FakeCtl.new()
+	ctl.goods_tbl = tbl
+	ctl.client.view = {"tick": 80, "coin": 9, "food": 6, "goods": {}, "prices": {"wood": 2}, "stall": {"wood": 5},
+			"offer": {"buy_at_stall": ["wood"], "sell_food": [2]}, "food_price": 3}
+	var page = StallUI.new()
+	page.ctl = ctl
+	page.build()
+	root.add_child(page)
+	page.open()
+	check(page.is_open() and not page.food.is_empty(), "the stall page with its food row didn't open")
+	var said := []
+	for c in [page] + page.find_children("*", "Control", true, false):
+		said.append(str((c as Control).tooltip_text))
+		if c is Label or c is Button:
+			said.append(str(c.text))
+	check(said.has(StallUI.HINT) and StallUI.HINT == "1-9 buy · Shift+1-9 sell · Esc close" and said.has(StallUI.CLOSE_TIP)
+			and StallUI.CLOSE_TIP == "Put the stall away (Esc)", "the stall's keys line and close tip: %s" % [said])
+	for s in said:
+		check(not ("E / " in s or "E or " in s or "(E)" in s or "E close" in s), "the stall's page names E: '%s'" % s)
+	var src := FileAccess.get_file_as_string("res://scripts/stall_ui.gd")
+	var rx := RegEx.create_from_string("\"[^\"\\n]*\\bE (/|or) [^\"\\n]*\"")
+	check(src != "" and rx.search(src) == null, "stall_ui.gd still says an E-close: %s" % (rx.search(src).get_string() if rx.search(src) != null else ""))
+	check(page.key(key(KEY_E)) and not page.is_open(), "E no longer puts the page away")
+	page.open()
+	check(page.key(key(KEY_1)) and ctl.calls[-1] == ["buy_at_stall", "wood"] and page.key(key(KEY_ESCAPE)) and not page.is_open(),
+			"the page's 1 and Esc: %s" % [ctl.calls])
+	page.free()
+	GoodsTable.use(null)
+
+
 func _init() -> void:
 	for view in [Vector2(1280, 800), Vector2(1024, 640), Vector2(1600, 900), Vector2(800, 600), Vector2(2560, 1440), Vector2(640, 480)]:
 		for want in [120.0, 380.0, 900.0]:
@@ -369,11 +500,14 @@ func _init() -> void:
 	_slice_b()
 	await _wear()
 	await _pocket_click()
+	await _remedy_click()
+	_no_e_hint()
 
 	if bad.is_empty():
 		print("pockets: ok (at the foot, right of the keys, clear of the lower right corner at every size; a chip a kind; no chip takes the keys;"
 				+ " a click puts a thing down or uses it, never hands it;"
-				+ " sick and need badges; the goods stall's page, its spot, its keys, its receipt's foot and its crates; wear under the first pip)")
+				+ " sick and need badges; the goods stall's page, its spot, its keys, its receipt's foot and its crates; wear under the first pip;"
+				+ " a click on your remedy or the sick badge takes it while offered, and nothing without the offer; no E on the stall's page)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

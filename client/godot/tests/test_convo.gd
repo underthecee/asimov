@@ -176,6 +176,17 @@ func _init() -> void:
 	check(not back.visible, "the chat's log still shows under the stage")
 	check(stage._name.text == "Ari Kaor" and stage._role.text == "farmer" and stage._doing.text == "Came to work", "the header: %s / %s / %s"
 			% [stage._name.text, stage._role.text, stage._doing.text])
+	# playtest P2-4: their last talk with someone else ("talking with Bo Lumi", ctl_inhabitant's ctl.doing) isn't what
+	# they do while you talk with them in earshot: "Here with you"; their talk with you, or anything else, as it was
+	for d in [["talking with Bo Lumi", "Here with you"], ["talking with you", "Talking with you"], ["eating", "Eating"],
+			["", "Here with you"], ["came to work", "Came to work"]]:
+		ctl.doing[4] = d[0]
+		stage._refresh()
+		check(stage._doing.text == d[1], "the header while '%s' with them in earshot: %s" % [d[0], stage._doing.text])
+	check(ConvoStage.doing_line("talking with Bo Lumi", false) == "Talking with Bo Lumi" and ConvoStage.doing_line("Talking with Bo Lumi", true) == "Here with you"
+			and ConvoStage.doing_line("talking with you", false) == "Talking with you" and ConvoStage.doing_line("", false) == "Out of earshot"
+			and ConvoStage.doing_line("asleep", true) == "Asleep", "doing_line: %s / %s" % [ConvoStage.doing_line("talking with Bo Lumi", false),
+			ConvoStage.doing_line("Talking with Bo Lumi", true)])
 	check("Good morning, Ari." in stage._thread.text and "Morning to you." in stage._thread.text and not "Not you." in stage._thread.text,
 			"the thread: %s" % stage._thread.text)
 	# no button on it: everything offered, things in hand and an ask from them, and still nothing to press (no chip, no
@@ -407,7 +418,7 @@ func _init() -> void:
 		print("convo: ok (the promises between you, the thread, the face, the stage opens and closes, gives the line the keys"
 				+ " and holds no button with everything offered, the way out shown while typing and after, whom Enter opens on,"
 				+ " the dock on the screen with the thread and the line its whole width, asks in the thread, the unheld tag,"
-				+ " unheld turns keep the thread's rows, a reset starts it over)")
+				+ " unheld turns keep the thread's rows, a reset starts it over; 'Here with you' over their talk with another)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

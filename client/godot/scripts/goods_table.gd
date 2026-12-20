@@ -248,8 +248,8 @@ static func body_note(v: Dictionary, tbl = null) -> String:
 	if sick > 0:
 		var days := "1 day left" if sick == 1 else "%d days left" % sick
 		var offer = v.get("offer", {})
-		if offer is Dictionary and offer.has("take_remedy"):
-			return "Sick: %s. Take a remedy (E)." % days
+		if offer is Dictionary and offer.has("take_remedy"):  # P1-1: the clean view has no E: the remedy in your pockets is the click
+			return "Sick: %s. Click your remedy to take it." % days
 		return "Sick: %s; your work goes at half pace." % days
 	var need = v.get("need", [])
 	if need is Array and not need.is_empty():

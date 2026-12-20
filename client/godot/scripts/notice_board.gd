@@ -1,11 +1,12 @@
 # Aorangi Wave B (03-client-ux-spec.md §2.2): the notice board at the plaza. A click on the board standing there
 # (map_view.notice_board_rect, 2026-12-19; before, the E item "Read the notice board") opens a parchment page in
-# the stall page's slot (top right, from y = TOP, the conversation stage's width), and E or Esc or its × chip put it
-# away. It posts only what is true: the chest's coin as the engine holds it (the view's
-# reading, sent only at the plaza, so the page closes the moment a view comes without it), last night's tithes when
-# the protocol sends them, the granary when an E156 world keeps one, and your own tithes this year, the client's sum
-# of your `tithe` events. No civic meter, no progress bar: the overflow above the reserve has no use in the world
-# yet (D7), and when it gets one the board takes a `spent_line`. Nothing in it takes the keyboard's focus.
+# the stall page's slot (top right, from y = TOP, the conversation stage's width), and Esc or its × chip put it away
+# (E still does, unsaid: the clean view teaches no E, playtest P2-2). It posts only what is true: the chest's coin as
+# the engine holds it (the view's reading, sent only at the plaza, so the page closes the moment a view comes without
+# it), last night's tithes when the protocol sends them, the granary when an E156 world keeps one, and your own
+# tithes this year, the client's sum of your `tithe` events. No civic meter, no progress bar: the overflow above the
+# reserve has no use in the world yet (D7), and when it gets one the board takes a `spent_line`. Nothing in it takes
+# the keyboard's focus.
 # Wave E C-E3 (Engine 157, blueprint §2.5), each only when the view carries its field, so that against Engine 156 the
 # page is PR #299's: view.chest's `float` ("Float kept: 60 coin"); its `last_day` as the spend line ("Yesterday the
 # chest: took 41 in tithes · paid the watch 30 · …", spent_line_for: the parts above zero, and never a time of day:
@@ -37,7 +38,7 @@ const TOP := 96.0        # stall_ui.TOP: the page's top edge, under the status p
 const RIGHT := 14.0      # stall_ui.RIGHT: its gap to the right edge
 const DAY := 144         # asiimov.sim_base.TICKS_PER_DAY, where a caller says none
 const TITLE := "Notice Board"
-const HINT := "E / Esc close"
+const HINT := "Esc close"  # P2-2: E closes the page too, but no hint names it (the clean view teaches no E)
 const GIVE_COIN := [1, 5, 10]   # Engine 157: the coin chips, keys 1 to 3
 const FOOD_KEY := 4             # the food chip's key: one food to the granary
 
@@ -225,8 +226,8 @@ static func give_chips(v: Dictionary) -> Array:
 
 
 static func hint_for(chips: Array, with_digits: bool = true) -> String:
-	## The page's keys: "E / Esc close", and with give chips up, theirs first: "1-3 give coin · 4 give food · E / Esc
-	## close" (the coin chips shown are always keys 1 up: each needs the coin the one before it does, and more).
+	## The page's keys: "Esc close", and with give chips up, theirs first: "1-3 give coin · 4 give food · Esc close"
+	## (the coin chips shown are always keys 1 up: each needs the coin the one before it does, and more).
 	if not with_digits:
 		return HINT
 	var coin := []
@@ -348,7 +349,7 @@ func build() -> void:
 	_close_b = Look.chip("×")
 	_close_b.name = "Close"
 	_close_b.focus_mode = Control.FOCUS_NONE
-	_close_b.tooltip_text = "Put the notice board away (E or Esc)"
+	_close_b.tooltip_text = "Put the notice board away (Esc)"
 	_close_b.pressed.connect(close)
 	head.add_child(_close_b)
 	_rows = VBoxContainer.new()
@@ -436,11 +437,11 @@ func foot_text() -> String:
 
 
 func key(ev: InputEventKey) -> bool:
-	## A key while the page is open: E or Esc puts it away (true: the page took it). Digit keys 1 to 4 are only active
-	## when digit_keys is true (default false so open conversations keep 1 to 3); with give chips up and digit_keys on,
-	## 1 to 3 give that coin chip's coin and 4 the food chip's food, and one of those keys with its chip not shown
-	## gives nothing and still isn't the map's. Any other key is the map's, as every key but E and Esc is with no chips
-	## (Engine 156).
+	## A key while the page is open: Esc puts it away (true: the page took it), and so does E, which no hint names
+	## (P2-2). Digit keys 1 to 4 are only active when digit_keys is true (default false so open conversations keep 1
+	## to 3); with give chips up and digit_keys on, 1 to 3 give that coin chip's coin and 4 the food chip's food, and
+	## one of those keys with its chip not shown gives nothing and still isn't the map's. Any other key is the map's,
+	## as every key but E and Esc is with no chips (Engine 156).
 	if not visible or not ev.pressed or ev.echo:
 		return false
 	if ev.keycode in [KEY_ESCAPE, KEY_E] or ev.physical_keycode == KEY_E:

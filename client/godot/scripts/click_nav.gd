@@ -98,6 +98,8 @@ static func hover_label(p: Dictionary, names: Dictionary, hearers: Array, hail: 
 					kind = str(t.get("kind", ""))
 			var name := str(VerbWords.THING_NAME.get(kind, kind.replace("_", " "))).trim_prefix("the ")
 			var verb := "pick up" if VerbWords.THING_TAKE.has(kind) and not VerbWords.THING_USE.has(kind) else "use"
+			if kind == "bed":
+				verb = "rest"  # playtest P2-5: a click on your bed rests you (until morning, by night), not a vague "use"
 			return "Click to %s · %s" % [verb, name.left(1).to_upper() + name.substr(1)] if name != "" else "Click to %s" % verb
 		"source":
 			for s in sources:

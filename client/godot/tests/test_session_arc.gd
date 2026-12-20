@@ -141,6 +141,12 @@ func _init() -> void:
 		check(keys_txt.contains(want), "menu keys missing %s: %s" % [want, keys_txt])
 	for stale in ["[b]E[/b]", "[b]Y[/b]", "[b]N[/b]", "[b]O[/b]"]:
 		check(not keys_txt.contains(stale), "menu keys kept stale %s: %s" % [stale, keys_txt])
+	# playtest P2-6: what a click acts on, trees among them (the page's Controls name trees too)
+	check(keys_txt.contains("[b]Click[/b] someone to talk, or plots, trees, stalls, the notice board, or your bed to act"),
+			"the menu's click line: %s" % keys_txt)
+	for want in ["plots", "trees", "stalls", "the notice board", "your bed"]:
+		check(keys_txt.contains(want), "menu keys missing '%s': %s" % [want, keys_txt])
+	check(not keys_txt.contains("a field, stall, board, or thing"), "menu keys kept the old click line: %s" % keys_txt)
 	# the menu going says so, once a close (ctl_inhabitant brings up a vignette it held back)
 	var gone := [0]
 	ui.menu_closed.connect(func(): gone[0] += 1)
@@ -195,7 +201,8 @@ func _init() -> void:
 	ui.free()
 
 	if bad.is_empty():
-		print("session arc: ok (the beat in the clean view, the recap's counts once each from this session, the people named, no button takes the keys)")
+		print("session arc: ok (the beat in the clean view, the recap's counts once each from this session, the people named, no button takes the keys,"
+				+ " the menu's click line names plots, trees, stalls, the notice board and your bed)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

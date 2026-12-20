@@ -98,6 +98,18 @@ static func sub_book(promises: Dictionary, them: int) -> Dictionary:
 	return out
 
 
+static func doing_line(doing: String, in_earshot: bool) -> String:
+	## The line under their name on the open stage: what they were last seen doing (ctl.doing), capitalised; with
+	## nothing seen, "Here with you" while they can hear you, else "Out of earshot". Playtest P2-4: their last talk with
+	## someone else ("talking with Tata Tavo") isn't what they do while you talk with them in earshot: "Here with you".
+	var low := doing.to_lower()
+	if in_earshot and low.begins_with("talking with ") and low != "talking with you":
+		return "Here with you"
+	if doing != "":
+		return doing.left(1).to_upper() + doing.substr(1)
+	return "Here with you" if in_earshot else "Out of earshot"
+
+
 static func involves(e: Dictionary, id: int) -> bool:
 	## Whether event `e` is by `id` or names them: with, to, from, target, or among a contract's parties.
 	if e.get("actor") != null and int(e["actor"]) == id:
@@ -765,8 +777,7 @@ func _refresh() -> void:
 	var role := str(ctl.roles.get(them, ""))
 	_role.text = role
 	_role.visible = role != ""
-	var doing := str(ctl.doing.get(them, ""))
-	_doing.text = doing.left(1).to_upper() + doing.substr(1) if doing != "" else ("Here with you" if ctl.hearers().has(them) else "Out of earshot")
+	_doing.text = doing_line(str(ctl.doing.get(them, "")), ctl.hearers().has(them))
 	var sub := sub_book(ctl.promises, them)
 	var waiting := thinking(ctl.pending, ctl.offer_out, them, _awaiting())
 	if waiting != _was_thinking:

@@ -1,9 +1,10 @@
 # Lane 7 slice B: the goods stall, a page of warm paper at the right of the clean view while your body stands at the
 # market of a --goods --goods-stall world (economy-1 step 3a). A row a good, from goods_table.stall_rows: its
 # picture, what the stall holds, what you hold, and two chips, buy at today's price and sell for what the stall pays.
-# 1 to 9 buy the row's good, Shift and 1 to 9 sell it, E or Esc put the page away. Each press goes through the
-# controller's _choose_good, as the E list's would. The stall's stock is the view's `stall`, which the server sends
-# only at the market: the page closes the moment a view comes without it, and never keeps a count of its own.
+# 1 to 9 buy the row's good, Shift and 1 to 9 sell it, Esc puts the page away (E too, unsaid: the clean view teaches
+# no E, playtest P2-2). Each press goes through the controller's _choose_good, as the E list's would. The stall's
+# stock is the view's `stall`, which the server sends only at the market: the page closes the moment a view comes
+# without it, and never keeps a count of its own.
 # Over the map, crates of wares stand beside the goods stall (props): filled from the view's stock at the market,
 # covered everywhere else, so the map never shows stock the body can't see.
 # P0-3: a foot line under the rows says how the last buy or sale went, from the engine's receipt and never from the
@@ -30,6 +31,8 @@ const ICON := 24.0
 const CRATE := 0.5       # a crate of wares, in tiles across
 const CHROME := 138.0    # the page's height besides its rows: the title, the receipt's and the keys' lines, the margins
 const SELL_FOOD := "sell_food"  # Engine 157 (P1-4): the act the food row asks for, whose receipt the foot words too
+const HINT := "1-9 buy · Shift+1-9 sell · Esc close"  # P2-2: E puts the page away too, but no hint names it
+const CLOSE_TIP := "Put the stall away (Esc)"
 
 var ctl = null           # ctl_inhabitant
 var rows: Array = []     # the rows shown now (goods_table.stall_rows)
@@ -170,7 +173,7 @@ func build() -> void:
 	head.add_child(title)
 	var close_b := Look.chip("×")
 	close_b.focus_mode = Control.FOCUS_NONE
-	close_b.tooltip_text = "Put the stall away (E or Esc)"
+	close_b.tooltip_text = CLOSE_TIP
 	close_b.pressed.connect(close)
 	head.add_child(close_b)
 	_scroll = ScrollContainer.new()
@@ -188,7 +191,8 @@ func build() -> void:
 	_foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(_foot)
 	var hint := Label.new()
-	hint.text = "1-9 buy · Shift+1-9 sell · E / Esc close"
+	hint.name = "Hint"
+	hint.text = HINT
 	hint.add_theme_color_override("font_color", Look.PARCHMENT_MUTED)
 	hint.add_theme_font_size_override("font_size", Look.FS_SMALL)
 	col.add_child(hint)
@@ -419,8 +423,9 @@ func take_view(v: Dictionary) -> Array:
 
 
 func key(ev: InputEventKey) -> bool:
-	## A key while the page is open: E or Esc puts it away; 1 to 9 buy that row's good, Shift with them sells it;
-	## with a food row (Engine 157), 0 sells 1 food and Shift+0 all you can spare. True for a key the page took.
+	## A key while the page is open: Esc puts it away (E too, which no hint names: P2-2); 1 to 9 buy that row's good,
+	## Shift with them sells it; with a food row (Engine 157), 0 sells 1 food and Shift+0 all you can spare. True for
+	## a key the page took.
 	if not is_open() or not ev.pressed or ev.echo:
 		return false
 	if ev.keycode in [KEY_ESCAPE, KEY_E] or ev.physical_keycode == KEY_E:

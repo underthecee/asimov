@@ -29,6 +29,8 @@
 # 9. Esc mid-walk with real keys (through main.gd): a click on someone in earshot opens the talk, its way out shown while
 #    its line has the keys, and walks you up; one Esc closes it and stops the walk, so arriving opens nothing and takes
 #    no keys; after a line sent on the way, arriving leaves the keys with your feet; Esc on the chat line alone, no menu.
+#    Playtest P2-6: that Esc stops the talk's own walk up alone: still with the stage turned to whom a line on the way
+#    named, and never a walk that a later click set off (a hail to someone walking by, or after them as they walk off).
 # Exits 1 on any failure.
 extends SceneTree
 
@@ -645,6 +647,81 @@ func _run() -> void:
 	check(not ctl.chat_open and not talk_line.has_focus() and not ctl.arc.menu_open() and not ctl.convo.visible,
 			"Esc on the chat line alone: chat %s, menu %s, stage %s" % [ctl.chat_open, ctl.arc.menu_open(), ctl.convo.visible])
 	check(not ctl.chat_lines.slice(c9).any(func(l): return str(l).contains("lost them")), "a walk was lost: %s" % [ctl.chat_lines.slice(c9)])
+	# P2-6: Esc stops the walk the talk's own click set off, and no other. A line naming someone else turns the stage to
+	# them (_send_line) while the walk up to 3 goes on: Esc still stops that walk, so arriving opens nothing.
+	_tick(tick + 4, [], _view(tick + 4, {"pos": [-5, 0]}))
+	await _frames()
+	ctl.pending = {}
+	check(_click_on("person", _body(3), 3) and ctl.convo.is_open() and int(ctl.convo.target_id) == 3 and talk_line.has_focus()
+			and int(ctl.nav.goal.get("id", -1)) == 3, "the talk's click on 3 again: stage %s on %d, line focused %s, walk %s"
+			% [ctl.convo.is_open(), ctl.convo.target_id, talk_line.has_focus(), ctl.nav.goal])
+	talk_line.text = "Saro, good morning."
+	root.push_input(_key(KEY_ENTER))  # the line's own Enter (text_submitted, _say_game)
+	root.push_input(_key(KEY_ENTER, false))
+	check(ctl.convo.is_open() and int(ctl.convo.target_id) == 6 and int(ctl.pending.get("say_to", -1)) == 6 and not talk_line.has_focus()
+			and str(ctl.nav.goal.get("kind", "")) == "person" and int(ctl.nav.goal.get("id", -1)) == 3,
+			"a line to Saro on the way to 3: stage on %d, pending %s, line focused %s, walk %s" % [ctl.convo.target_id, ctl.pending,
+			talk_line.has_focus(), ctl.nav.goal])
+	root.push_input(_key(KEY_ESCAPE))
+	root.push_input(_key(KEY_ESCAPE, false))
+	check(not ctl.convo.visible and not ctl.nav.active() and not ctl.arc.menu_open(),
+			"Esc with the stage turned to Saro: stage %s, walk %s (the talk's walk up to 3 goes on), menu %s" % [ctl.convo.visible,
+			ctl.nav.goal, ctl.arc.menu_open()])
+	_tick(tick + 5, [], _view(tick + 5, {"pos": [-3, -2]}))
+	await _frames(6)
+	check(not ctl.convo.visible and not talk_line.has_focus() and not ctl.chat_open,
+			"arriving beside 3 after that Esc opened the talk again: stage %s on %d, line focused %s" % [ctl.convo.visible,
+			ctl.convo.target_id, talk_line.has_focus()])
+	# a click on someone walking by (5, called to: the server's `hail`) after the talk's click on 3: Esc closes the talk
+	# with 3, and the walk up to 5 goes on
+	ctl.pending = {}
+	ctl.awaiting_reply.clear()
+	var hail_off: Dictionary = (welcome["view"]["offer"] as Dictionary).duplicate(true)
+	hail_off["hail"] = [5]
+	var by := {"id": 5, "pos": [-8, -1], "role": "farmer"}
+	_tick(tick + 6, [], _view(tick + 6, {"pos": [-5, 0], "seen": [by], "offer": hail_off}))
+	await _frames()
+	check(ctl.hailable() == [5] and not ctl.hearers().has(5) and ctl.hearers().has(3), "5 walking by: hail %s, hearers %s"
+			% [ctl.hailable(), ctl.hearers()])
+	check(_click_on("person", _body(3), 3) and ctl.convo.is_open() and int(ctl.convo.target_id) == 3 and talk_line.has_focus()
+			and int(ctl.nav.goal.get("id", -1)) == 3, "the talk's click on 3, 5 walking by: stage %s on %d, walk %s"
+			% [ctl.convo.is_open(), ctl.convo.target_id, ctl.nav.goal])
+	check(_click_on("person", _body(5), 5) and str(ctl.nav.goal.get("kind", "")) == "person" and int(ctl.nav.goal.get("id", -1)) == 5
+			and ctl.convo.is_open() and int(ctl.convo.target_id) == 3 and str(ctl.pending.get("label", "")).contains("Nean Talenba"),
+			"the click on 5 walking by: walk %s, stage %s on %d, pending %s" % [ctl.nav.goal, ctl.convo.is_open(), ctl.convo.target_id,
+			ctl.pending])
+	root.push_input(_key(KEY_ESCAPE))  # the talk's line still has the keys: main.gd's _input, then left_typing
+	root.push_input(_key(KEY_ESCAPE, false))
+	check(not ctl.convo.visible and not talk_line.has_focus() and not ctl.arc.menu_open() and str(ctl.nav.goal.get("kind", "")) == "person"
+			and int(ctl.nav.goal.get("id", -1)) == 5, "Esc closing the talk with 3 stopped the walk up to 5 too: stage %s, walk %s, menu %s"
+			% [ctl.convo.visible, ctl.nav.goal, ctl.arc.menu_open()])
+	ctl.nav.cancel()
+	ctl.pending = {}
+	# and a walk up to 3 that a later click set off (3 walked off from the talk, and you called after them): Esc closing
+	# the talk with 3 leaves that walk going too; it is the call's, not the talk's
+	_tick(tick + 7, [], _view(tick + 7, {"pos": [-5, 0]}))
+	await _frames()
+	check(_click_on("person", _body(3), 3) and ctl.convo.is_open() and int(ctl.convo.target_id) == 3 and int(ctl.nav.goal.get("id", -1)) == 3,
+			"the talk's click on 3 once more: stage %s on %d, walk %s" % [ctl.convo.is_open(), ctl.convo.target_id, ctl.nav.goal])
+	var here_now: Array = (welcome["view"]["present"] as Array).filter(func(q): return int(q["id"]) != 3)
+	var three: Dictionary = ((welcome["view"]["present"] as Array).filter(func(q): return int(q["id"]) == 3)[0] as Dictionary).duplicate(true)
+	three["pos"] = [-2, -5]
+	var call_3: Dictionary = (welcome["view"]["offer"] as Dictionary).duplicate(true)
+	call_3["hail"] = [3]
+	_tick(tick + 8, [], _view(tick + 8, {"pos": [-5, 0], "present": here_now, "seen": [three], "offer": call_3}))
+	await _frames()
+	check(ctl.hailable() == [3] and not ctl.hearers().has(3) and ctl.convo.is_open() and int(ctl.convo.target_id) == 3,
+			"3 walked off from the talk: hail %s, hearers %s, stage %s on %d" % [ctl.hailable(), ctl.hearers(), ctl.convo.is_open(),
+			ctl.convo.target_id])
+	check(_click_on("person", _body(3), 3) and str(ctl.nav.goal.get("kind", "")) == "person" and int(ctl.nav.goal.get("id", -1)) == 3
+			and str(ctl.pending.get("label", "")).contains("Roellen Kaorri"), "calling after 3: walk %s, pending %s" % [ctl.nav.goal, ctl.pending])
+	root.push_input(_key(KEY_ESCAPE))
+	root.push_input(_key(KEY_ESCAPE, false))
+	check(not ctl.convo.visible and not ctl.arc.menu_open() and str(ctl.nav.goal.get("kind", "")) == "person"
+			and int(ctl.nav.goal.get("id", -1)) == 3, "Esc closing the talk with 3 stopped the walk your call after them set off: stage %s, walk %s"
+			% [ctl.convo.visible, ctl.nav.goal])
+	ctl.nav.cancel()
+	ctl.pending = {}
 
 	if bad.is_empty():
 		print("main probe: ok (the vignette on arrival, no deck, card, story line, list, deal or ask banner; Enter, the keys;"
@@ -654,7 +731,8 @@ func _run() -> void:
 				+ " plain words; E155: no almanac, no board, no dawn card; E156: the season and the forecast, the dawn card and its"
 				+ " dismissal, the board drawn, opened by a click and put away by E, the journal's tallies and signs without a"
 				+ " tier or a count, the day-book, the recap's chronicle, a drop; the menu holds the vignette and lets it come as it goes;"
-				+ " Esc mid-walk closes the talk at once and stops the walk, arriving takes no keys)")
+				+ " Esc mid-walk closes the talk at once and stops the walk, arriving takes no keys; that walk alone, with the stage"
+				+ " turned by a line to someone else, and never a walk up to someone walking by)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

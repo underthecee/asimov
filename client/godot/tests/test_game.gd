@@ -13,6 +13,7 @@ const GoodsTable := preload("res://scripts/goods_table.gd")
 const Pockets := preload("res://scripts/pockets_bar.gd")
 const LiveClient := preload("res://scripts/live_client.gd")
 const Inhabitant := preload("res://scripts/ctl_inhabitant.gd")
+const Words := preload("res://scripts/inhabit_ui.gd")
 
 var bad := []
 
@@ -303,9 +304,41 @@ func _init() -> void:
 	check(Inhabitant.works_at({"work": {"source": 4, "progress": 0}}, 4) and not Inhabitant.works_at({"work": {"source": 4}}, 5)
 			and not Inhabitant.works_at({"work": "busy"}, 4) and not Inhabitant.works_at({}, 4), "your own work's source (§3.6)")
 
+	# playtest P2-1: a line of your own body's says "You answer", "You don't answer", "You tell" and "You say", never
+	# "You answers"; everyone else's keeps its -s ("Ari Kaor answers", "doesn't answer", "tells", "says")
+	var say := func(kind: String, actor: int, data: Dictionary) -> String:  # `me`, above: you are Mimi Sasa, id 1
+		return Words.describe({"kind": kind, "actor": actor, "origin": "mind", "tick": 49, "data": data}, me, names)
+	var heard_by := {
+		"your answer in the backlog (turn heard)": [say.call("voiced", 1, {"to": 4, "says": "I hear you.", "turn": "heard"}),
+				"You answer Ari Kaor: “I hear you.”"],
+		"your line passed on": [say.call("voiced", 1, {"to": 4, "says": "Take this wood."}), "You tell Ari Kaor: “Take this wood.”"],
+		"your line seen from afar": [say.call("voiced", 1, {"to": 4}), "You say something to Ari Kaor, too far off to hear."],
+		"their answer passed on": [say.call("voiced", 4, {"to": 5, "says": "I hear you.", "turn": "heard"}),
+				"Ari Kaor answers Bo Lumi: “I hear you.”"],
+		"their line passed on to you": [say.call("voiced", 4, {"to": 1, "says": "Take this wood."}), "Ari Kaor tells you: “Take this wood.”"],
+		"their line seen from afar": [say.call("voiced", 4, {"to": 5}), "Ari Kaor says something to Bo Lumi, too far off to hear."],
+		"your reply": [say.call("reply", 1, {"with": 4, "says": "Not today."}), "You answer Ari Kaor: “Not today.”"],
+		"your reply, nothing said": [say.call("reply", 1, {"with": 4, "says": ""}), "You don't answer."],
+		"your reply seen from afar": [say.call("reply", 1, {"with": 4}), "You answer Ari Kaor, too far off to hear."],
+		"their reply to you": [say.call("reply", 4, {"with": 1, "says": "Not today."}), "[color=#f0c060]Ari Kaor answers: “Not today.”[/color]"],
+		"their reply to another": [say.call("reply", 4, {"with": 5, "says": "Not today."}), "Ari Kaor answers Bo Lumi: “Not today.”"],
+		"their reply, nothing said": [say.call("reply", 4, {"with": 1, "says": ""}), "Ari Kaor doesn't answer."],
+		"their reply seen from afar": [say.call("reply", 4, {"with": 1}), "Ari Kaor answers you, too far off to hear."],
+		"your words": [say.call("said", 1, {"with": 4, "text": "Good morning."}), "You say to Ari Kaor: “Good morning.”"],
+		"your words seen from afar": [say.call("said", 1, {"with": 4}), "You say something to Ari Kaor, too far off to hear."],
+		"their words": [say.call("said", 4, {"with": 1, "text": "Good morning."}), "Ari Kaor says to you: “Good morning.”"],
+		"their words seen from afar": [say.call("said", 4, {"with": 5}), "Ari Kaor says something to Bo Lumi, too far off to hear."],
+	}
+	for what in heard_by:
+		var line_now: String = heard_by[what][0]
+		check(line_now == heard_by[what][1], "%s: '%s', not '%s'" % [what, line_now, heard_by[what][1]])
+		if line_now.begins_with("You "):
+			for wrong in ["You answers", "You tells", "You says", "You doesn't"]:
+				check(not line_now.contains(wrong), "%s: '%s' says '%s'" % [what, line_now, wrong])
+
 	if bad.is_empty():
 		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the status line, the look's contrast,"
-				+ " the keys' plate without E)")
+				+ " the keys' plate without E, your own lines as 'You answer' / 'You don't answer' / 'You tell' / 'You say')")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

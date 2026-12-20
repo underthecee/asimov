@@ -8,6 +8,9 @@
 # keys' plate's tail and packs tighter rather than run off the right edge.
 # Lane 7 slice B: in a goods world the body's own state follows its goods: a sick badge while it is sick, and a
 # faded badge for each good its work lacks today (the view's `need`: its work goes at half pace).
+# Playtest P1-1 (2026-12-19): while the server offers your sick body a remedy (view.offer.take_remedy), your remedy and
+# the sick badge are chips, and a click on either takes it (the engine's own `take_remedy`, sent as a goods act is:
+# ctl._choose_good); without the offer both are the plain badges they were, which no click acts on.
 extends PanelContainer
 
 const Art := preload("res://scripts/art.gd")
@@ -24,6 +27,8 @@ const NARROW := 760.0     # a screen narrower than this: a 10 px right margin an
 const SLIDE_ROOM := 200.0 # less room than this right of the keys' plate: the strip slides over its tail
 # the widest the keys' plate at the bottom left gets in the clean view (map_view.game_hints): the strip starts right of it
 const KEY_HINTS := [["Enter", "say your kept line"], ["WASD", "walk"], ["M", "map"], ["J", "journal"]]
+const TAKE_REMEDY := "take_remedy"  # P1-1: the act a click on your remedy or the sick badge sends, while it is offered
+const REMEDY_CLICK := "Click to take a remedy"
 
 var ctl = null            # ctl_inhabitant
 var _row: HBoxContainer
@@ -160,14 +165,15 @@ func _process(_delta: float) -> void:
 		_narrow = narrow
 		_pad(narrow)
 	var wear = v.get("wear", {})
+	var can_remedy := remedy_offered(v.get("offer"))
 	var key := JSON.stringify([int(v.get("food", 0)), int(v.get("coin", 0)), carried, goods,
-			tbl.rows.size() if tbl != null else 0, int(v.get("sick", 0)), v.get("need", []), wear])
+			tbl.rows.size() if tbl != null else 0, int(v.get("sick", 0)), v.get("need", []), wear, can_remedy])
 	if key != _key:
 		_key = key
 		_food.text = str(int(v.get("food", 0)))
 		_coin.text = str(int(v.get("coin", 0)))
-		show_goods(goods if goods is Dictionary else {}, tbl, wear if wear is Dictionary else {})
-		show_body(v, tbl)
+		show_goods(goods if goods is Dictionary else {}, tbl, wear if wear is Dictionary else {}, can_remedy)
+		show_body(v, tbl, can_remedy)
 		for c in _row.get_children().slice(6):
 			_row.remove_child(c)
 			c.queue_free()
@@ -188,16 +194,26 @@ func _process(_delta: float) -> void:
 		size = r.size
 
 
-func show_goods(goods: Dictionary, tbl, wear: Dictionary = {}) -> void:
+func show_goods(goods: Dictionary, tbl, wear: Dictionary = {}, can_remedy := false) -> void:
 	## economy-1: a badge a good you have, after your coin: its picture and count, or for a good with no picture
 	## yet a small pill with its name and count. In a wear world (engine 98+), a tool with durability in `wear`
 	## shows a thin 3px life bar under its picture alone (green -> amber -> red when low): `wear` is the life left
 	## in the one in hand, the rest of the stack being whole (§1.5 #9), as its tooltip says. Nothing without goods.
+	## P1-1: with `can_remedy` (the view offers take_remedy), your remedy is a chip instead, its picture and count, that
+	## takes it (remedy_tip says so); without it, a badge as any good's, which no click acts on.
 	for c in _goods.get_children():
 		_goods.remove_child(c)
 		c.queue_free()
 	for it in goods_items(goods, tbl):
 		var gid := str(it["id"])
+		if can_remedy and gid in GoodsTable.TAKEN:
+			var b := Look.chip(str(int(it["n"])) if it["icon"] else "%s %d" % [str(it["label"]), int(it["n"])])
+			b.name = "Remedy"
+			b.icon = good_texture(gid)
+			b.tooltip_text = remedy_tip(int(it["n"]), str(it["label"]))
+			b.pressed.connect(_on_remedy)
+			_goods.add_child(b)
+			continue
 		var has_wear := wear.has(gid)
 		var pct := clampi(int(wear.get(gid, 100)), 0, 100)
 		var tip := wear_tip(int(it["n"]), str(it["label"]), pct) if has_wear else "%d %s" % [int(it["n"]), str(it["label"])]
@@ -257,6 +273,17 @@ static func wear_tip(n: int, label: String, pct: int) -> String:
 	return "%d %s · the one in use has %d of 100 left" % [n, label, clampi(pct, 0, 100)]
 
 
+static func remedy_offered(offer) -> bool:
+	## P1-1: whether the server offers your body a remedy to take now (view.offer.take_remedy: sick, with one in your
+	## pockets, and none taken yet for this sickness). The engine checks again when the act lands.
+	return offer is Dictionary and (offer as Dictionary).has(TAKE_REMEDY)
+
+
+static func remedy_tip(n: int, label: String) -> String:
+	## P1-1: the remedy chip's tooltip while one may be taken: "1 remedy · Click to take a remedy".
+	return "%d %s · %s" % [n, label, REMEDY_CLICK]
+
+
 static func emote_texture(name: String) -> Texture2D:
 	## One of art.gd's emotes (EMOTES: "sick" is its eleventh cell), 16 px, as a texture; null with none.
 	var sheet := Art.tex("emote")
@@ -268,28 +295,42 @@ static func emote_texture(name: String) -> Texture2D:
 	return at
 
 
-static func body_items(v: Dictionary, tbl) -> Array:
+static func body_items(v: Dictionary, tbl, can_remedy := false) -> Array:
 	## The body's own badges after its goods, from its view: {kind: "sick", n, tip} while sick, then {kind: "need",
-	## id, tip} a good its work lacks today. [] in a world without goods.
+	## id, tip} a good its work lacks today. [] in a world without goods. P1-1: with `can_remedy` (the view offers
+	## take_remedy) the sick badge takes it, `take` true and its tip saying so ("Sick, 2 days left · Click to take a
+	## remedy"); else `take` false, as every need badge is.
 	if tbl == null or tbl.is_empty():
 		return []
 	var out := []
 	var sick := int(v.get("sick", 0)) if typeof(v.get("sick", 0)) in [TYPE_INT, TYPE_FLOAT] else 0
 	if sick > 0:
-		out.append({"kind": "sick", "n": sick, "tip": "Sick, %d %s left" % [sick, "day" if sick == 1 else "days"]})
+		var tip := "Sick, %d %s left" % [sick, "day" if sick == 1 else "days"]
+		out.append({"kind": "sick", "n": sick, "tip": ("%s · %s" % [tip, REMEDY_CLICK]) if can_remedy else tip, "take": can_remedy})
 	var need = v.get("need", [])
 	if need is Array:
 		for id in need:
-			out.append({"kind": "need", "id": str(id), "tip": "No %s today: work at half pace" % tbl.label(str(id), 2)})
+			out.append({"kind": "need", "id": str(id), "tip": "No %s today: work at half pace" % tbl.label(str(id), 2), "take": false})
 	return out
 
 
-func show_body(v: Dictionary, tbl) -> void:
+func show_body(v: Dictionary, tbl, can_remedy := false) -> void:
 	## Slice B: the sick badge and a faded badge with a warm red foot for each good the body's work lacks today.
+	## P1-1: with `can_remedy`, the sick badge is a chip with the same picture that takes your remedy (body_items' tip).
 	for c in _body.get_children():
 		_body.remove_child(c)
 		c.queue_free()
-	for it in body_items(v, tbl):
+	for it in body_items(v, tbl, can_remedy):
+		if bool(it["take"]):
+			var b := Look.chip("")
+			b.name = "Sick"
+			b.icon = emote_texture("sick")
+			if b.icon == null:
+				b.text = "sick"
+			b.tooltip_text = str(it["tip"])
+			b.pressed.connect(_on_remedy)
+			_body.add_child(b)
+			continue
 		var badge := PanelContainer.new()
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(0, 0, 0, 0)
@@ -363,3 +404,14 @@ func _on_item(id: int, kind: String) -> void:
 			ctl._choose("use", -1, "", str(Words.THING_USE.get(kind, "Use the %s" % kind)), id)
 		_:
 			ctl._chat_note("Nothing to do with that here.")
+
+
+func _on_remedy() -> void:
+	## P1-1: your remedy or the sick badge pressed, while the view offers take_remedy: the engine's own act, sent now as
+	## a goods act is (ctl._choose_good with no good: the engine takes the remedy you hold), one act at a time with the
+	## press's click. The remedy's `spent` says it was taken (its float, "Took 1 remedy", and its sound), and a refusal's
+	## receipt says why in the chat. A press once the offer has gone (taken, or well again, before the strip redrew)
+	## sends nothing.
+	if ctl == null or ctl.client == null or not remedy_offered(ctl.client.view.get("offer")):
+		return
+	ctl._choose_good(TAKE_REMEDY, "", Words.action_label(TAKE_REMEDY, ""))
