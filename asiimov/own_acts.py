@@ -120,8 +120,9 @@ class OwnActs:
             if d.get("due") is not None:
                 self.due[(d["contract"], d["clause"])] = d["due"]
             if d.get("pay_due") is not None:  # Engine 158 (F-B): the coin dated after a work clause moves with it
-                j = next(j for j, c in enumerate(evs[d["contract"]].data["clauses"]) if c.get("after") == d["clause"])
-                self.due[(d["contract"], j)] = d["pay_due"]
+                j = next((j for j, c in enumerate(evs[d["contract"]].data["clauses"]) if c.get("after") == d["clause"]), None)
+                if j is not None:
+                    self.due[(d["contract"], j)] = d["pay_due"]
         elif k == "receipt":
             act, why = d.get("action"), d.get("why")
             if act == "ask_kin" and why == "kin gave food":

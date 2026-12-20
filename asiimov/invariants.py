@@ -4801,7 +4801,7 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None, inv_be
             out.append(f"event {e.id}: reservation without plan_steps")
         if on and e.kind == "contract":  # aim_on: each open clause of goods is a debt, by -> to
             for i, cl in enumerate(d.get("clauses") or ()):
-                if cl.get("kind") != "come" and cl.get("state", "open") == "open":
+                if cl.get("kind") not in ("come", "work") and cl.get("state", "open") == "open":
                     debts.setdefault((cl["by"], cl["to"]), set()).add((e.id, i))
                 elif comes_on and cl.get("kind") == "come" and cl.get("state", "open") == "open":  # aim_comes
                     comes.setdefault((cl["by"], cl["to"]), set()).add((e.id, i))
@@ -4826,10 +4826,16 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None, inv_be
                             if x.get("mine") and x.get("kind") == "come" and (d["contract"], j) in comes.get((x["by"], x["to"]), ()):
                                 comes[(x["by"], x["to"])].discard((d["contract"], j))
                                 come_closer[(x["by"], x["to"])] = e.id
-                    if e.kind == "kept":
+                    if e.kind == "kept" and cl.get("kind") != "work":
                         closer[(cl["by"], cl["to"])] = e.id
-                    elif d.get("owed"):  # a word of goods broken stands as a debt until made good
+                    elif e.kind == "breach" and d.get("owed"):  # a word of goods broken stands as a debt until made good
                         debts.setdefault((e.actor, d.get("to")), set()).add(e.id)
+                    pv = d.get("pay_void")
+                    if e.kind == "breach" and type(pv) is int and 0 <= pv < len(cls_w):
+                        x = cls_w[pv]
+                        if (d["contract"], pv) in debts.get((x["by"], x["to"]), ()):
+                            debts[(x["by"], x["to"])].discard((d["contract"], pv))
+                            closer[(x["by"], x["to"])] = e.id
         if e.kind == "resolved":  # Phase 4 step 1: a promise put to it is decided, and wakes it no more
             c["decided"].update(x for x in e.parents if type(x) is int and 0 <= x < e.id and events[x].kind == "deciding")
         elif e.kind in ("kept", "breach"):

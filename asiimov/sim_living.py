@@ -863,7 +863,7 @@ class Living:
             by, to = (me, other) if side == COME_MINE else (other, me)
             return sorted({r["id"] for r, i in self._owed(by, to) if r["clauses"][i]["kind"] == "come"})
         by, to = (me, other) if side == MINE else (other, me)
-        return sorted({r["id"] for r, i in self._owed(by, to) if r["clauses"][i]["kind"] != "come"}) \
+        return sorted({r["id"] for r, i in self._owed(by, to) if r["clauses"][i]["kind"] not in ("come", "work")}) \
             + [b for b in self._unmended(by, to) if self.events[b].data.get("owed")]
 
     def _aim_sides(self, a: dict, people: dict) -> dict:
@@ -910,8 +910,14 @@ class Living:
         by, to = (me, other) if side == MINE else (other, me)
         for e in reversed(self.events[since + 1:]):
             if e.actor == by and (e.kind == "kept" and e.data.get("to") == to
+                                  and self.events[e.data["contract"]].data["clauses"][e.data["clause"]].get("kind") != "work"
                                   or e.kind == "mended" and self.events[e.data["breach"]].data.get("to") == to):
                 return e.id
+            if e.kind == "breach" and type(e.data.get("pay_void")) is int:  # Engine 158 (F-B): broken work voided pay_after
+                cl = self.events[e.data["contract"]].data["clauses"]
+                pv = e.data["pay_void"]
+                if 0 <= pv < len(cl) and (cl[pv]["by"], cl[pv]["to"]) == (by, to):
+                    return e.id
         return None
 
     def _aims_scan(self):

@@ -525,3 +525,129 @@ def test_the_key_reaches_genesis_through_the_launchers(tmp_path):
                 assert later["work"]["source"] == [0, len(runner.sim.state["sources"]["list"]) - 1]
         finally:
             runner.close()
+
+
+def test_living_world_work_breach_leaves_aim_on_clean_across_repro_seeds(tmp_path):
+    """A broken work clause (with pay_after voided) ends a living THEIRS aim citing the breach, never the aim itself,
+    and holds every Checker invariant across all six review repro worlds."""
+    breaches, settled = 0, 0
+    for seed, who in ((5, 0), (16, 0), (17, 0), (26, 0), (30, 0), (53, 3)):
+        run = persist.start(str(tmp_path / f"s{seed}"), seed, AGENTS, StubMind(), "id", days=3,
+                            **core_v2_stakes(living_who=who, contracts_work="hirer"))
+        try:
+            sim, check = run.sim, Checker(run.sim)
+            ag, fams = sim.state["agents"], sim.state["families"]
+
+            def tick(acts=()):
+                t = sim.state["tick"]
+                if acts:
+                    run.player[t] = list(acts)
+                check.before(list(acts))
+                run.advance(t + 1)
+                assert check.after() == [], (seed, who, t)
+
+            adults = [a for a in ag if a["role"] not in ("child", "elder")]
+            h = max((a for a in adults if len(fams[a["family"]]["members"]) >= 2),
+                    key=lambda a: (a["inv"]["coin"], -a["id"]))
+            x = next(m for m in fams[h["family"]]["members"] if m != h["id"])
+            f = next(a for a in adults if a["family"] != h["family"] and a["role"] == "farmer")
+            plot = next(r["id"] for r in sim.state["sources"]["list"]
+                        if "good" not in sim._work()["sources"][r["kind"]])
+            while sim.state["tick"] < 40:
+                tick()
+            tick([{"kind": "possess", "agent": h["id"]}])
+            for _ in range(160):
+                if f["id"] in view(sim, h["id"])["offer"].get("offer", []):
+                    break
+                tick([{"kind": "act", "action": "walk", "to": list(sim._pos(f))}] if h["route"] is None else [])
+            con = None
+            for due in (108, TICKS_PER_DAY + 72, TICKS_PER_DAY + 108):
+                if due <= sim.state["tick"]:
+                    continue
+                n = len(sim.events)
+                tick([{"kind": "act", "action": "offer", "target": f["id"], "give": {}, "want": {},
+                       "later": {"give": {"coin": 3}, "want": {}, "due": due, "pay_after": 1,
+                                 "work": {"source": plot, "units": 2, "for": x}}}])
+                con = next((e for e in sim.events[n:] if e.kind == "contract"), None)
+                if con is not None:
+                    break
+            assert con is not None, seed
+            while sim.state["tick"] < 2 * TICKS_PER_DAY:
+                tick()
+            brs = [e for e in sim.events if e.kind == "breach" and e.data.get("contract") == con.id
+                   and e.data.get("pay_void") == 0]
+            breaches += len(brs)
+            for b in brs:
+                ends = [e for e in sim.events if e.kind == "life" and e.actor == f["id"]
+                        and (e.data.get("aim_end") or {}).get("why") == "settled"
+                        and (e.data.get("aim_end") or {}).get("on") == "theirs"]
+                settled += sum(e.parents == [b.id] for e in ends)
+            if seed == 16:
+                run.finish()
+                assert replay(sim.events).state_hash() == sim.state_hash()
+        finally:
+            if not sim.events or sim.events[-1].kind != "end":
+                run.finish()
+    assert breaches >= 1 and settled >= 1
+
+
+def test_work_clause_stays_off_mine_side_while_pay_after_stays_on_theirs_and_void_settles(tmp_path):
+    """A work clause is excluded from aim_on MINE/THEIRS while its open pay_after coin clause sits on THEIRS; when
+    the work clause breaks with pay_void, THEIRS settles citing the breach with 0 Checker violations."""
+    run = persist.start(str(tmp_path / "w"), 16, AGENTS, StubMind(), "id", days=3,
+                        **core_v2_stakes(living_who=0, contracts_work="hirer"))
+    try:
+        sim, check = run.sim, Checker(run.sim)
+        ag, fams = sim.state["agents"], sim.state["families"]
+
+        def tick(acts=()):
+            t = sim.state["tick"]
+            if acts:
+                run.player[t] = list(acts)
+            check.before(list(acts))
+            run.advance(t + 1)
+            assert check.after() == [], t
+
+        adults = [a for a in ag if a["role"] not in ("child", "elder")]
+        h = max((a for a in adults if len(fams[a["family"]]["members"]) >= 2),
+                key=lambda a: (a["inv"]["coin"], -a["id"]))
+        x = next(m for m in fams[h["family"]]["members"] if m != h["id"])
+        f = next(a for a in adults if a["family"] != h["family"] and a["role"] == "farmer")
+        plot = next(r["id"] for r in sim.state["sources"]["list"]
+                    if "good" not in sim._work()["sources"][r["kind"]])
+        while sim.state["tick"] < 40:
+            tick()
+        tick([{"kind": "possess", "agent": h["id"]}])
+        for _ in range(160):
+            if f["id"] in view(sim, h["id"])["offer"].get("offer", []):
+                break
+            tick([{"kind": "act", "action": "walk", "to": list(sim._pos(f))}] if h["route"] is None else [])
+        con = None
+        for due in (108, TICKS_PER_DAY + 72, TICKS_PER_DAY + 108):
+            if due <= sim.state["tick"]:
+                continue
+            n = len(sim.events)
+            tick([{"kind": "act", "action": "offer", "target": f["id"], "give": {}, "want": {},
+                   "later": {"give": {"coin": 3}, "want": {}, "due": due, "pay_after": 1,
+                             "work": {"source": plot, "units": 2, "for": x}}}])
+            con = next((e for e in sim.events[n:] if e.kind == "contract"), None)
+            if con is not None:
+                break
+        assert con is not None
+        assert sim._side_open(f["id"], h["id"], "mine") == []
+        assert sim._side_open(f["id"], h["id"], "theirs") == [con.id]
+        while sim.state["tick"] < 2 * TICKS_PER_DAY:
+            tick()
+        (br,) = [e for e in sim.events if e.kind == "breach" and e.data.get("contract") == con.id
+                 and e.data.get("pay_void") == 0]
+        assert sim._side_open(f["id"], h["id"], "theirs") == []
+        assert sim._side_cleared(f["id"], h["id"], "theirs", con.id) == br.id
+        (end,) = [e for e in sim.events if e.kind == "life" and e.actor == f["id"]
+                  and (e.data.get("aim_end") or {}).get("why") == "settled"
+                  and (e.data.get("aim_end") or {}).get("on") == "theirs"]
+        assert end.parents == [br.id]
+        run.finish()
+        assert replay(sim.events).state_hash() == sim.state_hash()
+    finally:
+        if not sim.events or sim.events[-1].kind != "end":
+            run.finish()
