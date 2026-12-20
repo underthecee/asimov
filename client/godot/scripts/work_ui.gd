@@ -88,22 +88,51 @@ static func work_at_ids(v: Dictionary) -> Array:
 	return out
 
 
-static func hover_label(s: Dictionary, table: Dictionary, can_work: bool) -> String:
-	## Hover pill for a map source: "Click to cut wood · 3 left", or why it can't be worked now.
+static func hover_label(s: Dictionary, table: Dictionary, can_work: bool, role := "", mine := false) -> String:
+	## Hover pill for a map source: the act a click does, "Click to cut wood · 3 left", from beside it (`can_work`: the
+	## view offers it) or from afar alike, since the click walks up and starts (2026-12-20); else why a click is refused
+	## (ctl_inhabitant._click, full_reason): "Timber tree · empty", or "Field plot · full" unless it is your own trade's
+	## (`role`: you may displace a side worker, so the click walks and the engine decides) or the one your own work
+	## holds (`mine`: its count holds you).
 	var nm := source_name(s, table)
 	var has_stock := s.has("stock")
 	var stock := int(s.get("stock", 1))
-	var room := maxi(1, int(s.get("room", 1)))
-	var working := int(s.get("working", 0))
 	if has_stock and stock <= 0:
 		return "%s · empty" % nm
-	if not can_work and working >= room:
+	if not can_work and not mine and full_reason(s, table, role) == "no room":
 		return "%s · full" % nm
 	var verb := source_verb(s, table)
-	var lead := ("Click to %s" % (verb.left(1).to_lower() + verb.substr(1))) if can_work else ("Click to walk · %s" % nm)
+	var lead := "Click to %s" % (verb.left(1).to_lower() + verb.substr(1))
 	if has_stock:
 		return "%s · %d left" % [lead, stock]
 	return lead
+
+
+static func full_reason(s: Dictionary, table: Dictionary = {}, role: String = "") -> String:
+	## Playtest §3.6: why a source in sight can't be worked from any tile you walk to, by what the view shows now:
+	## "nothing left" (its stock is 0) or "no room" (all its room is worked), in cant_reason's words and order. When
+	## `table` or `role` is passed, a full source returns "" for its own trade (where sim_work._source_available may let
+	## you displace an unheld rule-based side worker) or when the role or job is unknown. "" otherwise, where a walk up
+	## to it may still let you work it. The click refuses on it at once (ctl_inhabitant._click), the hover says it.
+	if s.is_empty():
+		return ""
+	if s.has("stock") and typeof(s.get("stock")) in [TYPE_INT, TYPE_FLOAT] and int(s["stock"]) <= 0:
+		return "nothing left"
+	if int(s.get("working", 0)) >= maxi(1, int(s.get("room", 1))):
+		if not table.is_empty() or role != "":
+			var row = table.get(str(s.get("kind", "")), {})
+			var job := str(row.get("job", "")) if row is Dictionary else ""
+			if role == "" or job == "" or job == role:
+				return ""
+		return "no room"
+	return ""
+
+
+static func held_source(v: Dictionary) -> int:
+	## The source your body's work holds now (view.work's `source`, while its work_at holds the body), else -1. You are
+	## one of those that source's `working` counts, so it is never full to you.
+	var w = v.get("work")
+	return int(w["source"]) if w is Dictionary and typeof((w as Dictionary).get("source")) in [TYPE_INT, TYPE_FLOAT] else -1
 
 
 static func cant_reason(s: Dictionary, v: Dictionary) -> String:

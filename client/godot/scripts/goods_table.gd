@@ -238,9 +238,11 @@ static func price_shifts(was: Dictionary, now: Dictionary, tbl = null) -> Array:
 	return out
 
 
-static func body_note(v: Dictionary, tbl = null) -> String:
+static func body_note(v: Dictionary, tbl = null, pockets := true) -> String:
 	## Why the body's work goes at half pace, from its own view: sick (and whether a remedy is to hand), or short
-	## of a good its trade uses (and who makes it). "" when neither, or without goods.
+	## of a good its trade uses (and who makes it). "" when neither, or without goods. `pockets`: whether the pockets
+	## strip is on the screen, where a remedy offered is clicked; while the talk has put it away (PR #317 note 3) the
+	## note says to close the talk first, never to click a strip that isn't there.
 	var t = _t(tbl)
 	if t == null or t.is_empty() or not v.has("goods"):
 		return ""
@@ -249,7 +251,7 @@ static func body_note(v: Dictionary, tbl = null) -> String:
 		var days := "1 day left" if sick == 1 else "%d days left" % sick
 		var offer = v.get("offer", {})
 		if offer is Dictionary and offer.has("take_remedy"):  # P1-1: the clean view has no E: the remedy in your pockets is the click
-			return "Sick: %s. Click your remedy to take it." % days
+			return ("Sick: %s. Click your remedy to take it." if pockets else "Sick: %s. Close the talk to take your remedy.") % days
 		return "Sick: %s; your work goes at half pace." % days
 	var need = v.get("need", [])
 	if need is Array and not need.is_empty():

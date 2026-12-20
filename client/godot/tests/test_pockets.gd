@@ -4,10 +4,12 @@
 # kind; none of its buttons takes the keys; and a click on a carried thing puts it down or uses it, never hands it to
 # anyone and never opens a list (2026-12-19).
 # Lane 7 slice B: the strip's sick and need badges, and the goods stall's page (stall_ui.gd): which of the market's
-# stalls is the goods stall, its rows only at the market, where the page sits, its keys, its crates of wares.
+# stalls is the goods stall, its rows only at the market, where the page sits, its chips, its crates of wares.
+# 2026-12-20 (Stardew's shop): its buys and sales are clicked chips, Esc alone puts it away, and no number, Shift or E
+# is a key on it (_no_e_hint clicks them for real).
 # Playtest P1-1 (_remedy_click): while the view offers take_remedy, your remedy and the sick badge are chips, and a real
 # click on either sends take_remedy through the controller; without the offer they are badges no click acts on.
-# Playtest P2-2 (_no_e_hint): no word on the stall's page names E (E still puts it away, unsaid).
+# Playtest P2-2 (_no_e_hint): no word on the stall's page names E, a number or Shift; E is no key on it at all.
 extends SceneTree
 
 const Pockets := preload("res://scripts/pockets_bar.gd")
@@ -54,6 +56,16 @@ static func key(code: int, shift := false) -> InputEventKey:
 	ev.pressed = true
 	ev.shift_pressed = shift
 	return ev
+
+
+static func _tap(page: Node, name: String) -> bool:
+	## A click on the page's chip `name`, as one on an enabled chip goes (its pressed signal): false where there is no
+	## such chip or it is greyed, which a click does nothing on.
+	var b = page.find_child(name, true, false)
+	if not (b is BaseButton) or (b as BaseButton).disabled:
+		return false
+	(b as BaseButton).pressed.emit()
+	return true
 
 
 static func _has_static(script: Script, name: String) -> bool:
@@ -124,12 +136,16 @@ func _slice_b() -> void:
 			"stall": {"wood": 5, "tools": 0, "remedy": 2}, "offer": {"buy_at_stall": ["wood", "remedy"], "sell_at_stall": ["tools"]}}
 	var rows := GoodsTable.stall_rows(at_market, people, tbl)
 	check(rows.map(func(x): return x["id"]) == ["wood", "tools", "remedy"], "the rows: %s" % [rows])
-	var words := StallUI.row_texts(rows[1], 1)
-	check(words["name"] == "Tools" and words["stock"] == "Stall: 0" and words["held"] == "You: 1" and words["buy"] == "2 Buy · 4 coin",
+	var words := StallUI.row_texts(rows[1])
+	check(words["name"] == "Tools" and words["stock"] == "Stall: 0" and words["held"] == "You: 1" and words["buy"] == "Buy · 4 coin",
 			"a row's words: %s" % [words])
 	check(words["sell"].begins_with("Sell · ") and words["sell"].ends_with(" coin"), "the sell chip: %s" % words["sell"])
-	check(StallUI.row_texts({"label": "remedy", "stock": 1, "held": 0, "price": 5, "pays": 4, "pays_exact": false}, 2)["sell"] == "Sell · 4 coin now",
+	check(words["buy_tip"] == "Buy 1 tools for 4 coin" and words["sell_tip"] == "Sell 1 tools to the stall",
+			"the chips' tooltips name no key: %s / %s" % [words["buy_tip"], words["sell_tip"]])
+	check(StallUI.row_texts({"label": "remedy", "stock": 1, "held": 0, "price": 5, "pays": 4, "pays_exact": false})["sell"] == "Sell · 4 coin now",
 			"an inexact pay")
+	check(StallUI.chip_name("buy", "wood") == "BuyWood" and StallUI.chip_name("sell", "big_axe") == "SellBigAxe",
+			"the chips' names: %s %s" % [StallUI.chip_name("buy", "wood"), StallUI.chip_name("sell", "big_axe")])
 	var away := at_market.duplicate()
 	away.erase("stall")
 	check(GoodsTable.stall_rows(away, people, tbl).is_empty(), "rows away from the market")
@@ -167,21 +183,22 @@ func _slice_b() -> void:
 	var chips: Array = page.find_children("*", "BaseButton", true, false)
 	check(chips.all(func(b): return b.focus_mode == Control.FOCUS_NONE), "a stall chip takes the keys")
 	check(chips.size() == 7, "the page's chips (two a row and the close): %d" % chips.size())
-	# the keys: 1 to 9 buy, Shift sells, a row the stall can't serve does nothing, E and Esc put it away
-	check(page.key(key(KEY_1)) and ctl.calls == [["buy_at_stall", "wood"]], "1 buys wood: %s" % [ctl.calls])
-	check(page.key(key(KEY_2)) and ctl.calls.size() == 1, "2 bought tools the stall hasn't: %s" % [ctl.calls])
-	check(page.key(key(KEY_2, true)) and ctl.calls[-1] == ["sell_at_stall", "tools"], "Shift+2 sells tools: %s" % [ctl.calls])
-	check(page.key(key(KEY_1, true)) and ctl.calls.size() == 2, "Shift+1 sold wood you don't have: %s" % [ctl.calls])
-	check(page.key(key(KEY_3)) and ctl.calls[-1] == ["buy_at_stall", "remedy"], "3 buys a remedy: %s" % [ctl.calls])
-	check(page.key(key(KEY_9)) and ctl.calls.size() == 3, "9 with three rows: %s" % [ctl.calls])
-	check(not page.key(key(KEY_M)) and not page.key(key(KEY_W)), "the page took a key it has no use for")
-	var echo := key(KEY_1)
+	# the chips, clicked (2026-12-20, a Stardew shop): a row's Buy and Sell; one the stall can't serve is greyed, and a
+	# click on it does nothing. No key buys or sells: 1 to 9, Shift, 0, E, Space and the map's keys all pass through
+	check(_tap(page, "BuyWood") and ctl.calls == [["buy_at_stall", "wood"]], "a click on wood's Buy: %s" % [ctl.calls])
+	check(not _tap(page, "BuyTools") and ctl.calls.size() == 1, "a click bought tools the stall hasn't: %s" % [ctl.calls])
+	check(_tap(page, "SellTools") and ctl.calls[-1] == ["sell_at_stall", "tools"], "a click on tools' Sell: %s" % [ctl.calls])
+	check(not _tap(page, "SellWood") and ctl.calls.size() == 2, "a click sold wood you don't have: %s" % [ctl.calls])
+	check(_tap(page, "BuyRemedy") and ctl.calls[-1] == ["buy_at_stall", "remedy"], "a click on the remedy's Buy: %s" % [ctl.calls])
+	check(not _tap(page, "BuyFood") and page.find_children("*", "BaseButton", true, false).size() == 7, "a chip for a row the stall hasn't")
+	for code in [KEY_1, KEY_2, KEY_3, KEY_9, KEY_0, KEY_E, KEY_SPACE, KEY_M, KEY_W]:
+		check(not page.key(key(code)) and not page.key(key(code, true)) and page.is_open(), "the page took key %s" % OS.get_keycode_string(code))
+	check(ctl.calls.size() == 3, "a key bought or sold: %s" % [ctl.calls])
+	var echo := key(KEY_ESCAPE)
 	echo.echo = true
-	check(not page.key(echo) and ctl.calls.size() == 3, "a held key bought again")
-	check(page.key(key(KEY_E)) and not page.is_open(), "E didn't put the page away")
-	check(not page.key(key(KEY_1)) and ctl.calls.size() == 3, "a closed page took 1")
-	page.open()
+	check(not page.key(echo) and page.is_open(), "a held Esc's echo put the page away")
 	check(page.key(key(KEY_ESCAPE)) and not page.is_open(), "Esc didn't put the page away")
+	check(not page.key(key(KEY_ESCAPE)) and ctl.calls.size() == 3, "a closed page took Esc: %s" % [ctl.calls])
 	# a view's prices: shifts after the first; a view without the stall closes an open page at once
 	page.open()
 	check(page.take_view(at_market).is_empty(), "shifts from the first prices")
@@ -189,12 +206,15 @@ func _slice_b() -> void:
 	quoted["sell_prices"] = {"tools": 3, "remedy": 2}
 	check(page.take_view(quoted).is_empty(), "a new sell price changed the buy price")
 	chips = page.find_children("*", "BaseButton", true, false)
-	check(chips.any(func(b): return b.text == "3 Buy · 4 coin" and not b.disabled)
-			and chips.any(func(b): return b.text == "Sell · 2 coin" and b.disabled),
+	var chip := func(n: String) -> Button: return page.find_child(n, true, false) as Button
+	check(chip.call("BuyRemedy") != null and chip.call("BuyRemedy").text == "Buy · 4 coin" and not chip.call("BuyRemedy").disabled
+			and chip.call("SellRemedy").text == "Sell · 2 coin" and chip.call("SellRemedy").disabled,
 			"both prices should be visible with no remedy to sell")
-	check(chips.any(func(b): return b.text == "2 Buy · 4 coin" and b.disabled)
-			and chips.any(func(b): return b.text == "Sell · 3 coin" and not b.disabled),
+	check(chip.call("BuyTools") != null and chip.call("BuyTools").text == "Buy · 4 coin" and chip.call("BuyTools").disabled
+			and chip.call("SellTools").text == "Sell · 3 coin" and not chip.call("SellTools").disabled,
 			"both prices should be visible when the stall has no tools")
+	check(chips.all(func(b): return not RegEx.create_from_string("^\\d|Shift|\\(\\d").search(str(b.text) + str(b.tooltip_text))),
+			"a chip names a key: %s" % [chips.map(func(b): return [b.text, b.tooltip_text])])
 	var dearer := at_market.duplicate(true)
 	dearer["prices"]["wood"] = 3
 	check(page.take_view(dearer) == [{"id": "wood", "was": 2, "now": 3}] and page.is_open(), "a price shift: %s" % [page.take_view(dearer)])
@@ -226,13 +246,13 @@ func _slice_b() -> void:
 	page.take_receipt(sold)
 	page.open()
 	check(page.foot_text() == "", "a receipt while the page was away is on its foot: %s" % page.foot_text())
-	page.key(key(KEY_3))  # a remedy, pressed: a refusal of it is named by it
+	_tap(page, "BuyRemedy")  # a remedy, clicked: a refusal of it is named by it
 	page.take_receipt(none)
 	check(page.foot_text() == "The stall has no remedy left.", "the press's good: %s" % page.foot_text())
 	page.take_receipt(sold)
 	check(page.foot_text() == "Sold 1 axe · +3 coin" and page._foot.visible, "the next receipt didn't replace it: %s" % page.foot_text())
 	ctl.pending = {"id": "a1"}
-	page.key(key(KEY_1))  # wood, pressed while the last act is still pending: it doesn't go out, so it names nothing
+	_tap(page, "BuyWood")  # wood, clicked while the last act is still pending: it doesn't go out, so it names nothing
 	page.take_receipt(none)
 	check(page.foot_text() == "The stall has no remedy left.", "a press that didn't go out named the refusal: %s" % page.foot_text())
 	ctl.pending = {}
@@ -413,8 +433,9 @@ func _remedy_click() -> void:
 
 
 func _no_e_hint() -> void:
-	## P2-2: the stall's page names no E (the clean view teaches no E): its keys line and its tooltips say Esc, and E
-	## still puts the page away, unsaid. Its source holds no E-close words to show anywhere.
+	## P2-2, and 2026-12-20's Stardew shop: the stall's page names no E, number or Shift (the clean view teaches none):
+	## its keys line says to click and Esc, its tooltips name no key, and E, 1 or 0 do nothing on it; a real click on a
+	## chip buys or sells, and Esc puts it away. Its source holds no E-close words to show anywhere.
 	var tbl := GoodsTable.from_welcome({"world": {"goods": [
 		{"id": "wood", "price": 2, "maker_role": "farmer", "use": "work", "user_roles": ["crafter"]}]}})
 	GoodsTable.use(tbl)
@@ -426,25 +447,42 @@ func _no_e_hint() -> void:
 	page.ctl = ctl
 	page.build()
 	root.add_child(page)
+	var was_size := root.size
+	root.size = Vector2i(1024, 640)
 	page.open()
 	check(page.is_open() and not page.food.is_empty(), "the stall page with its food row didn't open")
+	for _i in 3:
+		await process_frame
 	var said := []
 	for c in [page] + page.find_children("*", "Control", true, false):
 		said.append(str((c as Control).tooltip_text))
 		if c is Label or c is Button:
 			said.append(str(c.text))
-	check(said.has(StallUI.HINT) and StallUI.HINT == "1-9 buy · Shift+1-9 sell · Esc close" and said.has(StallUI.CLOSE_TIP)
+	check(said.has(StallUI.HINT) and StallUI.HINT == "Click to buy or sell · Esc to close" and said.has(StallUI.CLOSE_TIP)
 			and StallUI.CLOSE_TIP == "Put the stall away (Esc)", "the stall's keys line and close tip: %s" % [said])
+	var keyish := RegEx.create_from_string("\\(\\d\\)|Shift|\\b\\d-\\d\\b|^\\d (Buy|Sell)")
 	for s in said:
 		check(not ("E / " in s or "E or " in s or "(E)" in s or "E close" in s), "the stall's page names E: '%s'" % s)
+		check(keyish.search(s) == null, "the stall's page names a number key or Shift: '%s'" % s)
 	var src := FileAccess.get_file_as_string("res://scripts/stall_ui.gd")
 	var rx := RegEx.create_from_string("\"[^\"\\n]*\\bE (/|or) [^\"\\n]*\"")
 	check(src != "" and rx.search(src) == null, "stall_ui.gd still says an E-close: %s" % (rx.search(src).get_string() if rx.search(src) != null else ""))
-	check(page.key(key(KEY_E)) and not page.is_open(), "E no longer puts the page away")
-	page.open()
-	check(page.key(key(KEY_1)) and ctl.calls[-1] == ["buy_at_stall", "wood"] and page.key(key(KEY_ESCAPE)) and not page.is_open(),
-			"the page's 1 and Esc: %s" % [ctl.calls])
+	check(not page.key(key(KEY_E)) and not page.key(key(KEY_1)) and not page.key(key(KEY_0)) and page.is_open() and ctl.calls.is_empty(),
+			"E, 1 or 0 did something on the page: %s" % [ctl.calls])
+	var sold := []
+	page.sell_food.connect(func(n): sold.append(n))
+	var buy = page.find_child("BuyWood", true, false)
+	var one = page.find_child("SellFood1", true, false)
+	check(buy is Button and one is Button and (buy as Button).get_global_rect().size.x > 0.0, "the chips aren't drawn: %s %s" % [buy, one])
+	if buy is Button and one is Button:
+		_click(buy)  # a real click, through the window's input
+		_click(one)
+		await process_frame
+		check(ctl.calls == [["buy_at_stall", "wood"]] and sold == [1], "a real click on Buy and on Sell 1: %s %s" % [ctl.calls, sold])
+	var gone := key(KEY_ESCAPE)
+	check(page.key(gone) and not page.is_open(), "Esc didn't put the page away")
 	page.free()
+	root.size = was_size
 	GoodsTable.use(null)
 
 
@@ -501,13 +539,14 @@ func _init() -> void:
 	await _wear()
 	await _pocket_click()
 	await _remedy_click()
-	_no_e_hint()
+	await _no_e_hint()
 
 	if bad.is_empty():
 		print("pockets: ok (at the foot, right of the keys, clear of the lower right corner at every size; a chip a kind; no chip takes the keys;"
 				+ " a click puts a thing down or uses it, never hands it;"
-				+ " sick and need badges; the goods stall's page, its spot, its keys, its receipt's foot and its crates; wear under the first pip;"
-				+ " a click on your remedy or the sick badge takes it while offered, and nothing without the offer; no E on the stall's page)")
+				+ " sick and need badges; the goods stall's page, its spot, its clicked chips, its receipt's foot and its crates; wear under the"
+				+ " first pip; a click on your remedy or the sick badge takes it while offered, and nothing without the offer; no E, number or"
+				+ " Shift on the stall's page, its chips clicked for real)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

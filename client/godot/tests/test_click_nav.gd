@@ -6,6 +6,9 @@
 # at the market, and the words by the pointer that say what a click would do.
 # 2026-12-19: the notice board at the plaza the same way (after the stall; map_view.notice_board_rect, drawn while the
 # view reads the chest), arrived at as soon as the view reads it or beside it. A click is the act: there is no list.
+# 2026-12-20, Stardew's grammar: the pill says the act a click does from afar too ("Click to walk & talk · Cy Moss",
+# "Click to cut wood"), and Space's pick of the one best thing in reach (nearby_target): work offered here before a
+# thing beside you, the goods stall's page, the notice board's, and whoever nearest can hear you; else nothing.
 extends SceneTree
 
 const ClickNav := preload("res://scripts/click_nav.gd")
@@ -137,7 +140,10 @@ func _init() -> void:
 	var tl := [{"id": 30, "kind": "berries", "pos": [1, 1]}, {"id": 31, "kind": "bench", "pos": [2, 1]}, {"id": 32, "kind": "kite_new", "pos": [3, 1]}]
 	check(ClickNav.hover_label({"kind": "person", "id": 4}, names, [4], [], tl) == "Click to talk · Ari Kaor", "hover on a hearer")
 	check(ClickNav.hover_label({"kind": "person", "id": 5}, names, [4], [5], tl) == "Click to call · Bo Lin", "hover on a passer")
-	check(ClickNav.hover_label({"kind": "person", "id": 6}, names, [4], [5], tl) == "Click to walk over · Cy Moss", "hover on someone far")
+	check(ClickNav.hover_label({"kind": "person", "id": 6}, names, [4], [5], tl) == "Click to walk & talk · Cy Moss", "hover on someone far: %s"
+			% ClickNav.hover_label({"kind": "person", "id": 6}, names, [4], [5], tl))
+	for who in [4, 5, 6]:
+		check(not ClickNav.hover_label({"kind": "person", "id": who}, names, [4], [5], tl).contains("walk over"), "a pill says 'walk over'")
 	check(ClickNav.hover_label({"kind": "thing", "id": 30}, names, [], [], tl) == "Click to use · Berry bush", "hover on berries: %s"
 			% ClickNav.hover_label({"kind": "thing", "id": 30}, names, [], [], tl))
 	check(ClickNav.hover_label({"kind": "thing", "id": 31}, names, [], [], tl) == "Click to use · Your bench", "hover on a bench")
@@ -151,6 +157,43 @@ func _init() -> void:
 	check(ClickNav.hover_label({"kind": "notice_board", "id": -1}, names, [], [], tl) == "Click to read · Notice board", "hover on the board")
 	for none in [{"kind": "self", "id": 1}, {"kind": "ground", "id": -1}, {}]:
 		check(ClickNav.hover_label(none, names, [4], [5], tl) == "", "hover words for %s" % [none])
+	# a work source from afar: the act the click walks there to do, never "Click to walk"; full or empty as it is
+	var src_tbl := {"tree": {"label": "cut wood", "name": "timber tree", "job": "woodcutter", "room": 2}}
+	var far_tree := [{"id": 50, "kind": "tree", "pos": [9, 9], "stock": 3, "room": 2, "working": 0}]
+	var far_says := ClickNav.hover_label({"kind": "source", "id": 50}, names, [], [], tl, far_tree, src_tbl, [])
+	check(far_says.begins_with("Click to cut wood") and not far_says.contains("walk"), "hover on a far tree: %s" % far_says)
+	var full_tree := [{"id": 50, "kind": "tree", "pos": [9, 9], "stock": 3, "room": 2, "working": 2}]
+	check(ClickNav.hover_label({"kind": "source", "id": 50}, names, [], [], tl, full_tree, src_tbl, [], "crafter").ends_with("· full")
+			and ClickNav.hover_label({"kind": "source", "id": 50}, names, [], [], tl, full_tree, src_tbl, [], "woodcutter").begins_with("Click to cut wood")
+			and ClickNav.hover_label({"kind": "source", "id": 50}, names, [], [], tl, full_tree, src_tbl, [], "crafter", 50).begins_with("Click to cut wood"),
+			"a full tree's pill, as its click: someone else's trade %s, yours %s, your work's %s" % [
+				ClickNav.hover_label({"kind": "source", "id": 50}, names, [], [], tl, full_tree, src_tbl, [], "crafter"),
+				ClickNav.hover_label({"kind": "source", "id": 50}, names, [], [], tl, full_tree, src_tbl, [], "woodcutter"),
+				ClickNav.hover_label({"kind": "source", "id": 50}, names, [], [], tl, full_tree, src_tbl, [], "crafter", 50)])
+
+	# Space (2026-12-20): the one best thing in reach, in its order, nearest first; nothing when nothing is in reach
+	var here := {"pos": [10, 10], "present": [{"id": 4, "pos": [13, 10]}, {"id": 5, "pos": [11, 10]}], "seen": [{"id": 6, "pos": [10, 11]}]}
+	var srcs := [{"id": 40, "kind": "plot", "pos": [10, 13]}, {"id": 41, "kind": "plot", "pos": [10, 11]}]
+	var near_things := [{"id": 30, "kind": "flower", "pos": [11, 11], "reach": true}, {"id": 31, "kind": "bench", "pos": [10, 11], "reach": true},
+			{"id": 32, "kind": "kite", "pos": [10, 10], "reach": false}]
+	check(ClickNav.nearby_target(here, [4, 5], near_things, srcs, [40, 41], true, true) == {"kind": "source", "id": 41}, "Space: the nearer plot first: %s"
+			% [ClickNav.nearby_target(here, [4, 5], near_things, srcs, [40, 41], true, true)])
+	check(ClickNav.nearby_target(here, [4, 5], near_things, srcs, [40.0], true, true) == {"kind": "source", "id": 40}, "Space: JSON's float ids")
+	var at_work: Dictionary = here.merged({"work": {"source": 41, "kind": "plot", "progress": 3, "of": 300}})
+	check(ClickNav.nearby_target(at_work, [4, 5], near_things, srcs, [41], true, true) == {"kind": "thing", "id": 31},
+			"Space: the plot your work holds again: %s" % [ClickNav.nearby_target(at_work, [4, 5], near_things, srcs, [41], true, true)])
+	check(ClickNav.nearby_target(here, [4, 5], near_things, srcs, [], true, true) == {"kind": "thing", "id": 31}, "Space: the nearer thing in reach")
+	check(ClickNav.nearby_target(here, [4, 5], [near_things[2]], srcs, [], true, true) == {"kind": "goods_stall", "id": -1}, "Space: a thing out of reach")
+	check(ClickNav.nearby_target(here, [4, 5], [], srcs, [], false, true) == {"kind": "notice_board", "id": -1}, "Space: the board")
+	check(ClickNav.nearby_target(here, [4, 5, 6], [], srcs, [], false, false) == {"kind": "person", "id": 5}, "Space: the nearest hearer: %s"
+			% [ClickNav.nearby_target(here, [4, 5, 6], [], srcs, [], false, false)])
+	check(ClickNav.nearby_target(here, [6, 4], [], [], [], false, false) == {"kind": "person", "id": 6}, "Space: one seen walking by, beside you")
+	var tie := {"pos": [10, 10], "present": [{"id": 8, "pos": [11, 10]}, {"id": 7, "pos": [9, 10]}]}
+	check(ClickNav.nearby_target(tie, [8, 7], [], [], [], false, false) == {"kind": "person", "id": 7}, "Space: a tie goes to the lower id")
+	check(ClickNav.nearby_target({"pos": [10, 10], "present": []}, [9], [], [], [], false, false) == {"kind": "person", "id": 9},
+			"Space: a hearer with no tile known (in reach, not drawn)")
+	check(ClickNav.nearby_target(here, [], [], srcs, [], false, false).is_empty() and ClickNav.nearby_target({}, [], [], [], [], false, false).is_empty(),
+			"Space with nothing in reach picked something")
 
 	# a browser's first press only gives the page the keys; a desktop's walks
 	var web := ClickNav.new()
@@ -170,7 +213,8 @@ func _init() -> void:
 	if bad.is_empty():
 		print("click nav: ok (you, someone, a thing, the goods stall, the notice board, the ground; x then y; arriving beside"
 				+ " them, at the market or where the chest is read; the board's rect;"
-				+ " the words by the pointer, your bed's 'Click to rest'; the browser's first press, and none swallowed after the vignette)")
+				+ " the words by the pointer, your bed's 'Click to rest', a far villager's 'walk & talk', a far source's act;"
+				+ " Space's pick in reach, its order, nearest and ties; the browser's first press, and none swallowed after the vignette)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

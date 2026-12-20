@@ -24,6 +24,10 @@ const BEAT_S := 3.0
 const RECAP_ROOM := 14  # the chronicle's most lines in the recap, under its headings (the Journal's day-book has it all)
 const RECAP_DAYS := 3   # ... of which the latest days at most
 const RECAP_OPEN := 4   # ... and what stands open, at most
+# The menu's keys (2026-12-20), Stardew's grammar, word for word as the start page's Controls drawer has it
+# (scripts/web_play.py; tests/test_entry_page.py holds the two together): no E list, letter answer or number key.
+const KEYS_TEXT := "[b]WASD[/b] / [b]Click[/b] move  ·  [b]Click[/b] / [b]Space[/b] act & talk: a villager, a field, a tree," \
+		+ " a thing, a stall, the notice board or your bed\n[b]Enter[/b] talk  ·  [b]M[/b] map  ·  [b]J[/b] journal  ·  [b]Esc[/b] close / menu"
 
 var ctl = null               # ctl_inhabitant
 var beat_on := false         # the arrival beat may show in this launch
@@ -254,8 +258,7 @@ func build() -> void:
 	_amb_vol = amb[1]
 	_amb_vol.value_changed.connect(_set_ambience_db)
 	var keys := _text()
-	keys.text = "[b]WASD[/b] walk  ·  [b]Click[/b] someone to talk, or plots, trees, stalls, the notice board, or your bed to act\n" \
-			+ "[b]Enter[/b] talk  ·  [b]M[/b] map  ·  [b]J[/b] journal  ·  [b]Esc[/b] close / menu"
+	keys.text = KEYS_TEXT
 	mcol.add_child(keys)
 	var row := HFlowContainer.new()
 	row.add_theme_constant_override("h_separation", 8)

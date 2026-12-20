@@ -23,6 +23,7 @@ const StallUI := preload("res://scripts/stall_ui.gd")
 const LedgerCue := preload("res://scripts/ledger_cue.gd")
 const WorkUI := preload("res://scripts/work_ui.gd")
 const NoticeBoard := preload("res://scripts/notice_board.gd")
+const Pockets := preload("res://scripts/pockets_bar.gd")
 const COLORS := {"sleep": Color(0.35, 0.35, 0.5), "home": Color(0.6, 0.6, 0.7), "work": Color(0.85, 0.6, 0.2),
 		"shop": Color(0.3, 0.7, 0.4), "socialize": Color(0.8, 0.4, 0.7), "rest": Color(0.5, 0.7, 0.9),
 		"explore": Color(0.9, 0.9, 0.5)}  # sim.py ACTIVITIES plus sleep; anything newer is drawn white
@@ -1119,7 +1120,8 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	## keys that work right now (bottom left). An ask has no banner and no keys (2026-12-19): it is in the chat and in
 	## the conversation as it was said, and it is answered in words.
 	var st := Game.status_parts(v, client.me, client.ticks_per_day())
-	var need := Words.needs(v, player.goods_tbl)
+	var convo = player.get("convo")
+	var need := status_need(v)
 	var due := VillageMap.due_line(player.promises, int(client.me.get("id", -1)), player.names, int(v.get("tick", 0)))
 	var alm: Array = player.almanac_rows()  # Aorangi Wave B (03 §2.1): the season's clause, the tithe at midnight; [] in E155
 	Art.day = int(v.get("tick", 0)) / maxi(1, client.ticks_per_day())  # slice C's crops ripen with the world's day
@@ -1169,28 +1171,39 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	for r in alm:
 		y += 24.0
 		Look.text(self, Vector2(x, y - 1.0), str(r[0]), Look.FS_SMALL, r[1])
-	# The keys that do something now, bottom left under the chat (hidden while the bottom-docked convo stage is open).
-	var convo = player.get("convo")
+	# The keys that do something now, bottom left under the chat (hidden while the bottom-docked convo stage is open);
+	# on a narrow screen in two rows (Look.key_rows), the chat raised over it to match (ctl_inhabitant.layout).
 	if convo != null and convo.visible:
 		_hints_rect = Rect2()
 		return
-	var kept := str(ui["talk_line"].text).strip_edges() != ""
-	var hints := game_hints(player.chat_open, kept)
-	var hbox := Rect2(Vector2(12, size.y - 42.0), Vector2(Look.keys_width(hints) + 24.0, 32.0))
+	var lines: Array = Look.key_rows(game_hints(player.chat_open), size.x)
+	var plate: Vector2 = Look.keys_plate(lines)
+	var hbox := Rect2(Vector2(12, size.y - 10.0 - plate.y), plate)
 	Look.plate(self, hbox, Look.EDGE, 0.9)
-	Look.keys(self, hbox.position + Vector2(12, 5), hints)
-	if bool(player.get("journal_unread")) and hints.size() >= 4 and str(hints[-1][0]) == "J":
-		var jx := hbox.end.x - 12.0 - Look.keys_width([hints[-1]]) + 18.0
-		draw_circle(Vector2(jx, hbox.position.y + 7.0), 3.5, Look.WARM)
+	for i in lines.size():
+		Look.keys(self, hbox.position + Vector2(12, 5.0 + Look.KEY_ROW * i), lines[i])
+	var last: Array = lines[-1]
+	if bool(player.get("journal_unread")) and not last.is_empty() and str(last[-1][0]) == "J":
+		var jx := hbox.position.x + 12.0 + Look.keys_width(last) - Look.keys_width([last[-1]]) + 18.0
+		draw_circle(Vector2(jx, hbox.position.y + 7.0 + Look.KEY_ROW * (lines.size() - 1)), 3.5, Look.WARM)
 	_hints_rect = hbox
 
 
-static func game_hints(chat_open: bool, kept: bool) -> Array:
-	## The clean view's keys at the bottom left (2026-12-19): Enter talks, WASD walks, M the map, J the journal; the
-	## mouse does the rest. While the chat line is open, Enter says it and Esc leaves; a line kept unsaid, Enter says it.
+func status_need(v: Dictionary) -> String:
+	## The status plate's line of what your body needs (inhabit_ui.needs), as the screen stands: the talk puts the pockets
+	## strip away, so while it is up a remedy to take says to close the talk first, never to click a strip that isn't
+	## there (PR #317 note 3).
+	return Words.needs(v, player.goods_tbl, not Pockets.talk_hides(player.get("convo")))
+
+
+static func game_hints(chat_open: bool) -> Array:
+	## The clean view's keys at the bottom left, Stardew's grammar (2026-12-20): WASD walks, Space acts on what is in
+	## reach, Enter talks, M the map, J the journal; a click does what Space does, from afar too. While the chat line
+	## is open, Enter says it and Esc leaves. (pockets_bar.KEY_HINTS is the same five: the strip keeps right of them;
+	## tests/test_entry_page.py holds the start page's Controls to these.)
 	if chat_open:
 		return [["Enter", "say it"], ["Esc", "back"]]
-	return [["Enter", "say your kept line" if kept else "talk"], ["WASD", "walk"], ["M", "map"], ["J", "journal"]]
+	return [["WASD", "walk"], ["Space", "act"], ["Enter", "talk"], ["M", "map"], ["J", "journal"]]
 
 
 static func notice_board_rect(places: Dictionary, to_screen: Callable, k: float) -> Rect2:

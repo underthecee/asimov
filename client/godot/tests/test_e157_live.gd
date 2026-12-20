@@ -12,12 +12,13 @@
 #  - Engine 157 (welcome.verbs.act's `for`, `count`, `what`): at a field plot a click walks up beside it and sends
 #    work_at on it (its source alone: working for someone is no click), the body at work by its view and its yield in
 #    the feed, and a second click on it sends nothing; at the market food_sell is there, a click on the goods stall
-#    opens its page with the food row while there is food to spare, whose key 0 sends sell_food (count 1), the stall's
-#    foot and the chat say the sale (a refusal in plain words where there is none to sell); at the plaza a click on
-#    the notice board opens it, its first chip and key 1 send give_chest (coin 1), the engine gives it and the foot and
-#    the chat say so; the board and the stage are one at a time, each opened by a click.
+#    opens its page with the food row while there is food to spare, whose "Sell 1" chip, clicked for real, sends
+#    sell_food (count 1) (no number is a key, 2026-12-20: its 0 sends nothing), the stall's foot and the chat say the
+#    sale (a refusal in plain words where there is none to sell); at the plaza a click on the notice board opens it,
+#    a real click on its first chip sends give_chest (coin 1) (its 1 sends nothing), the engine gives it and the foot
+#    and the chat say so; the board and the stage are one at a time, each opened by a click.
 #  - Engine 156: no act field; nothing of Engine 157's offered, no food row on the stall, a board with no chips that
-#    takes no digit key (where the plaza's view reads a chest), the plot's work with no `for`.
+#    takes no number key (where the plaza's view reads a chest), the plot's work with no `for`.
 #  - Both: E is no key (no list, nothing sent), no act rejected (a field the world doesn't take is "bad_args"), no drop.
 # Exits 1 on any failure or timeout.
 extends SceneTree
@@ -196,6 +197,26 @@ func _spot_any(kind: String, id: int, off: bool):
 	return null
 
 
+func _press(c) -> bool:
+	## A real left click on `c` where it is drawn (root.push_input: the GUI first, as a player's click); false where `c`
+	## isn't a drawn control.
+	if not (c is Control) or (c as Control).get_global_rect().size.x <= 0.0:
+		return false
+	var at := (c as Control).get_global_rect().get_center()
+	var mv := InputEventMouseMotion.new()
+	mv.position = at
+	mv.global_position = at
+	root.push_input(mv)
+	for down in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = down
+		ev.position = at
+		ev.global_position = at
+		root.push_input(ev)
+	return true
+
+
 func _click_on(kind: String, id := -1) -> bool:
 	## A click where the map draws `kind` (and `id`) on the screen this frame; false (and no click) where it doesn't.
 	var p = _spot(kind, id)
@@ -268,7 +289,7 @@ func _run() -> void:
 	for f in ["for", "count", "what"]:
 		check(ctl.client.supports_act_field(f) == e157, "act field %s: %s in %s" % [f, ctl.client.supports_act_field(f),
 				"Engine 157" if e157 else "Engine 156"])
-	check(ctl.board != null and ctl.board.digit_keys and ctl.stall != null and ctl.convo != null, "no board, stall or stage")
+	check(ctl.board != null and ctl.board.get("digit_keys") == null and ctl.stall != null and ctl.convo != null, "no board, stall or stage")
 	await _field()
 	await _market()
 	await _plaza()
@@ -290,8 +311,9 @@ func _done() -> void:
 				+ " with no for; E no key; nothing rejected")
 		if e157:
 			what = ("the plot's click, its work_at, the body at work and its yield, a second click sending nothing; food_sell,"
-					+ " the stall's click, the food row's sale and its foot; the board's click, its gift by chip and key, its foot"
-					+ " and the chat; board and stage one at a time by clicks; E no key; nothing rejected")
+					+ " the stall's click, the food row's sale by a real click on its chip (0 no key) and its foot; the board's"
+					+ " click, its gift by a real click on its chip (1 no key), its foot and the chat; board and stage one at a"
+					+ " time by clicks; E no key; nothing rejected")
 		var said := (" -- notes: " + "; ".join(notes)) if not notes.is_empty() else ""
 		print("e157 live: ok on %s (%s)%s" % ["Engine 157" if e157 else "Engine 156", what, said])
 	else:
@@ -342,7 +364,12 @@ func _plaza() -> void:
 		var out0: int = ctl.client.out_log.size()
 		var c0: int = ctl.chat_lines.size()
 		ctl._game_input(_key(KEY_1))
-		check(_same(_acts(out0), [{"action": "give_chest", "count": 1, "what": "coin"}]), "key 1 sent %s" % [_acts(out0)])
+		check(_acts(out0).is_empty() and ctl.board.is_open(), "key 1 on the board sent %s" % [_acts(out0)])
+		for _i in 3:
+			await process_frame
+		check(_press(ctl.board.find_child("GiveCoin1", true, false)), "the board's Give 1 coin chip isn't drawn")
+		await process_frame
+		check(_same(_acts(out0), [{"action": "give_chest", "count": 1, "what": "coin"}]), "a click on Give 1 coin sent %s" % [_acts(out0)])
 		if await _until(func(): return not _receipt_of("give_chest", n0).is_empty(), 20000, "the gift's receipt"):
 			var r := _receipt_of("give_chest", n0)
 			var d: Dictionary = r["data"]
@@ -363,7 +390,7 @@ func _plaza() -> void:
 	if hear.is_empty():
 		notes.append("nobody in earshot at the plaza: the stage's exclusion is left to test_e157_integration")
 	else:
-		if not ctl.board.is_open() and await _seen_spot("notice_board") != null:
+		if not ctl.board.is_open() and await _seen_spot("notice_board") != null:  # (a view's redraw may have put it away)
 			_click_on("notice_board")
 		var who := int(hear[0])
 		var them = await _seen_spot("person", who)
@@ -417,6 +444,11 @@ func _market() -> void:
 			"the stall's click with %d to spare: page %s, food row %s, sent %s" % [surplus, ctl.stall.is_open(), row != null, _acts(out0)])
 	if surplus > 0:
 		ctl._game_input(_key(KEY_0))
+		check(_acts(out0).is_empty() and ctl.stall.is_open(), "0 at the food row sent %s" % [_acts(out0)])
+		for _i in 3:
+			await process_frame
+		check(_press(ctl.stall.find_child("SellFood1", true, false)), "the food row's Sell 1 chip isn't drawn")
+		await process_frame
 	else:
 		notes.append("no food to spare at the market (keep %s, food %s): the act sent as the food row would" % [fs.get("keep"), v.get("food")])
 		ctl._sell_food(1)

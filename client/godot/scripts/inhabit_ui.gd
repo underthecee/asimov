@@ -837,9 +837,9 @@ static func goods_status(v: Dictionary, tbl = null) -> Array:
 	return out
 
 
-static func needs(v: Dictionary, tbl = null) -> String:
+static func needs(v: Dictionary, tbl = null, pockets := true) -> String:
 	## What this body needs now, from its own numbers: food first, as its mind would see it; then, with goods, why
-	## its work goes at half pace (goods_table.body_note).
+	## its work goes at half pace (goods_table.body_note; `pockets`: whether the pockets strip is on the screen).
 	var price := int(v.get("food_price", 0))
 	var h := int(v["hunger"])
 	if int(v["food"]) == 0 and h >= 550:
@@ -848,7 +848,7 @@ static func needs(v: Dictionary, tbl = null) -> String:
 		return "You need food and can't pay for it: ask family or someone here, or work for coin."
 	if int(v["food"]) == 0:
 		return "You have no food left for later."
-	return GoodsTable.body_note(v, tbl)
+	return GoodsTable.body_note(v, tbl, pockets)
 
 
 static func intent(v: Dictionary, names: Dictionary) -> String:

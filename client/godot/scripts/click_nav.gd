@@ -9,6 +9,9 @@
 # page (stall_ui.gd), and the pointer over someone or something says what a click would do (hover_label).
 # 2026-12-19: the notice board at the plaza (map_view.notice_board_rect, drawn while the view reads the chest) is
 # clicked the same way and opens its page (notice_board.gd). There is no list to pick from: the click is the act.
+# 2026-12-20, Stardew's grammar: Space is the click's twin for what is already in reach (nearby_target: work, a thing
+# beside you, the stall's or the board's page, else whoever can hear you), and the pointer's pill always says the
+# act a click does, from afar too ("Click to cut wood", "Click to walk & talk · Ari").
 extends RefCounted
 
 const VerbWords := preload("res://scripts/verb_words.gd")
@@ -78,10 +81,12 @@ static func pick(pos: Vector2, frame: Dictionary, me_id: int, hearers: Array, th
 
 
 static func hover_label(p: Dictionary, names: Dictionary, hearers: Array, hail: Array, things: Array,
-		sources: Array = [], source_tbl: Dictionary = {}, work_at_ids: Array = []) -> String:
+		sources: Array = [], source_tbl: Dictionary = {}, work_at_ids: Array = [], role := "", working := -1) -> String:
 	## What a click on what the pointer is over would do, for the pill beside it: talk to someone who can hear you,
-	## call to someone walking by, walk over to anyone else, pick up or use a thing, work a source, trade at the goods
-	## stall, read the notice board.
+	## call to someone walking by, walk up to anyone else and talk, pick up or use a thing, work a source (from afar
+	## too: the click walks there and starts; `role` and `working`, your trade and the source your work holds, say
+	## whether a full one is full to you, as the click does: work_ui.hover_label), trade at the goods stall, read the
+	## notice board.
 	var id := int(p.get("id", -1))
 	match str(p.get("kind", "")):
 		"person":
@@ -90,7 +95,7 @@ static func hover_label(p: Dictionary, names: Dictionary, hearers: Array, hail: 
 				return "Click to talk · %s" % who
 			if hail.has(id):
 				return "Click to call · %s" % who
-			return "Click to walk over · %s" % who
+			return "Click to walk & talk · %s" % who  # the click walks up to them, and the talk opens as you arrive
 		"thing":
 			var kind := ""
 			for t in things:
@@ -104,13 +109,72 @@ static func hover_label(p: Dictionary, names: Dictionary, hearers: Array, hail: 
 		"source":
 			for s in sources:
 				if s is Dictionary and s.has("id") and int(s["id"]) == id:
-					return WorkUI.hover_label(s, source_tbl, WorkUI.has_id(work_at_ids, id))
+					return WorkUI.hover_label(s, source_tbl, WorkUI.has_id(work_at_ids, id), role, id == working)
 			return "Click to work"
 		"goods_stall":
 			return "Click to trade · Goods stall"
 		"notice_board":
 			return "Click to read · Notice board"
 	return ""
+
+
+static func nearby_target(v: Dictionary, hearers: Array, things: Array, sources: Array, work_ids: Array,
+		has_stall: bool, has_board: bool) -> Dictionary:
+	## Space, Stardew's action button (2026-12-20): the one best thing in reach to act on now, {kind, id} in pick's
+	## kinds, or {} with nothing in reach. In order: a work source the server offers to work from here (`work_ids`:
+	## view.offer.work_at, only ever in reach), never the one your body works already (view.work); a thing on the
+	## ground in reach (its `reach`: within a tile) of `things`, those the caller has an act for; the goods stall's page
+	## while the view holds its stock (`has_stall`: at the market); the notice board's while it reads the chest
+	## (`has_board`: at the plaza); else whoever can hear you (`hearers`). Of several, the nearest to the view's `pos`
+	## by its tiles (present and seen, for people), ties to the lower id.
+	var me = _at(v.get("pos"))
+	var busy := WorkUI.held_source(v)
+	var spots := {}
+	for s in sources:
+		if s is Dictionary and typeof(s.get("id")) in [TYPE_INT, TYPE_FLOAT]:
+			spots[int(s["id"])] = _at(s.get("pos"))
+	var id := _nearest(work_ids.filter(func(x): return typeof(x) in [TYPE_INT, TYPE_FLOAT] and int(x) != busy), spots, me)
+	if id >= 0:
+		return {"kind": "source", "id": id}
+	spots = {}
+	for t in things:
+		if t is Dictionary and typeof(t.get("id")) in [TYPE_INT, TYPE_FLOAT] and t.get("reach", false):
+			spots[int(t["id"])] = _at(t.get("pos"))
+	id = _nearest(spots.keys(), spots, me)
+	if id >= 0:
+		return {"kind": "thing", "id": id}
+	if has_stall:
+		return {"kind": "goods_stall", "id": -1}
+	if has_board:
+		return {"kind": "notice_board", "id": -1}
+	spots = {}
+	for q in v.get("present", []) + v.get("seen", []):
+		if q is Dictionary and typeof(q.get("id")) in [TYPE_INT, TYPE_FLOAT] and not spots.has(int(q["id"])) and q.get("pos") is Array:
+			spots[int(q["id"])] = _at(q["pos"])
+	id = _nearest(hearers, spots, me)
+	return {"kind": "person", "id": id} if id >= 0 else {}
+
+
+static func _at(pos):
+	## A tile as the view gives it ([x, y], JSON's floats too) as a Vector2, else null: where isn't known.
+	if pos is Array and (pos as Array).size() >= 2 and typeof(pos[0]) in [TYPE_INT, TYPE_FLOAT] and typeof(pos[1]) in [TYPE_INT, TYPE_FLOAT]:
+		return Vector2(float(pos[0]), float(pos[1]))
+	return null
+
+
+static func _nearest(ids: Array, spots: Dictionary, me) -> int:
+	## Of `ids`, the one whose tile in `spots` is nearest `me` (one with no tile known, or no `me`, after all that have
+	## one), ties to the lower id; -1 for none.
+	var best := -1
+	var best_d := INF
+	for x in ids:
+		var i := int(x)
+		var at = spots.get(i)
+		var d: float = (me as Vector2).distance_to(at) if me is Vector2 and at is Vector2 else INF
+		if best < 0 or d < best_d or (d == best_d and i < best):
+			best = i
+			best_d = d
+	return best
 
 
 static func dir(from: Vector2i, to: Vector2i) -> Vector2i:

@@ -1,5 +1,6 @@
 """The start page as a title screen: its art route, its backdrop, its title and story, and its villager previews."""
 import asyncio
+import html
 import json
 import os
 import re
@@ -86,11 +87,12 @@ def test_the_page_names_the_working_title_and_tells_the_story():
     assert "The village is live" not in p and "working title" not in p
     assert p.count("Enter Village") == 1 and wp.START_PAGE.count("Enter Village") == 1
     assert "innerHTML" not in p and "onclick" not in p and "style=" not in p
-    for key in ("<kbd>Enter</kbd>", "<kbd>M</kbd>", "<kbd>J</kbd>", "<kbd>Esc</kbd>"):
+    for key in ("<kbd>Enter</kbd>", "<kbd>Space</kbd>", "<kbd>M</kbd>", "<kbd>J</kbd>", "<kbd>Esc</kbd>"):
         assert key in p
-    # the clean view has no E list, arrival card (H), numbered choice or Y/N keys (2026-12-19): none are offered
-    for gone in ("<kbd>E</kbd>", "<kbd>H</kbd>", "<kbd>Y</kbd>", "<kbd>N</kbd>", "<kbd>1</kbd>", "<kbd>9</kbd>", "arrival card",
-                 "use, take or work"):
+    # the clean view has no E list, arrival card (H), numbered choice or Y/N keys (2026-12-19), and its pages take no
+    # number key (2026-12-20): none are offered
+    for gone in ("<kbd>E</kbd>", "<kbd>H</kbd>", "<kbd>O</kbd>", "<kbd>Y</kbd>", "<kbd>N</kbd>", "<kbd>0</kbd>", "<kbd>1</kbd>",
+                 "<kbd>9</kbd>", "<kbd>Shift</kbd>", "arrival card", "use, take or work"):
         assert gone not in p, gone
     for i in ("spots", "situation", "spotbox", "who", "whonum", "enter", "invitebox", "mobile"):
         assert p.count(f'id="{i}"') == 1, i
@@ -104,20 +106,22 @@ def test_the_controls_wait_in_a_drawer_and_the_valley_stays_open():
     drawers = re.findall(r'<details class="controls-drawer"><summary>Controls</summary>(.*?)</details>', p, re.S)
     assert len(drawers) == 1 and p.count("<details") == 1
     keys = drawers[0]
-    for key in ("<kbd>Enter</kbd>", "<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>", "<kbd>M</kbd>",
+    for key in ("<kbd>Enter</kbd>", "<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>", "<kbd>Space</kbd>", "<kbd>M</kbd>",
                 "<kbd>J</kbd>", "<kbd>Esc</kbd>"):
         assert key in keys, key
-    # the clean view's controls (2026-12-19): talk is typed, the world is clicked; nothing of the E list, the arrival
-    # card, the numbered choices or the Y/N answer keys
-    rows = [re.sub(r"<[^>]+>", "", r.replace("</td><td>", " | ")) for r in re.findall(r"<tr>(.*?)</tr>", keys, re.S)]
-    assert rows == ["click | a villager to talk: type freely, Enter to send, Esc to close",
-                    "click | a field, tree, thing, stall or notice board to work or use it",
-                    "Enter | talk to whoever is nearest", "WASD / arrows / click | walk", "M | village map", "J | journal",
-                    "Esc | menu / close"], rows
+    # the clean view's controls, Stardew's grammar (2026-12-20): move, act & talk, talk, map, journal, close; talk is
+    # typed and the world clicked (or Space on what is in reach). Nothing of the E list, the arrival card, the numbered
+    # choices, the Y/N answer keys or a page's number keys
+    rows = [html.unescape(re.sub(r"<[^>]+>", "", r.replace("</td><td>", " | ")))
+            for r in re.findall(r"<tr>(.*?)</tr>", keys, re.S)]
+    assert rows == ["WASD / Click | move",
+                    "Click / Space | act & talk: a villager, a field, a tree, a thing, a stall, the notice board or your bed",
+                    "Enter | talk to whoever is nearest: type freely, Enter to send, Esc to close", "M | map", "J | journal",
+                    "Esc | close / menu"], rows
     more = re.findall(r'<p class="more">(.*?)</p>', keys, re.S)
     assert [re.sub(r"<[^>]+>", "", m) for m in more] == ["R rejoin · wheel zooms · F11 full screen"], more
-    for gone in ("<kbd>E</kbd>", "<kbd>H</kbd>", "<kbd>Y</kbd>", "<kbd>N</kbd>", "<kbd>1</kbd>", "<kbd>9</kbd>", "arrival card",
-                 "choice", "answer"):
+    for gone in ("<kbd>E</kbd>", "<kbd>H</kbd>", "<kbd>O</kbd>", "<kbd>Y</kbd>", "<kbd>N</kbd>", "<kbd>0</kbd>", "<kbd>1</kbd>",
+                 "<kbd>9</kbd>", "Shift", "1-9", "1–9", "Y/N", "arrival card", "choice", "answer"):
         assert gone not in keys, gone
     # and it says every key the game's own foot shows (map_view.game_hints) and the talk's own way out
     # (convo_stage.TYPING_HINT), so the page and the client can't drift apart again
@@ -127,7 +131,7 @@ def test_the_controls_wait_in_a_drawer_and_the_valley_stays_open():
     hints = gd[gd.index("static func game_hints("):]
     hints = hints[:hints.index("\n\n\n")]
     shown = set(re.findall(r'\["([^"]+)",', hints))
-    assert shown == {"Enter", "Esc", "WASD", "M", "J"}, shown
+    assert shown == {"Enter", "Esc", "WASD", "Space", "M", "J"}, shown
     for key in shown:
         assert ("".join(f"<kbd>{c}</kbd>" for c in key) if key == "WASD" else f"<kbd>{key}</kbd>") in keys, key
     with open(os.path.join(scripts, "convo_stage.gd"), encoding="utf-8") as f:
@@ -136,6 +140,24 @@ def test_the_controls_wait_in_a_drawer_and_the_valley_stays_open():
     for part in typing.split("  ·  "):
         key, does = part.split(" ", 1)
         assert f"<kbd>{key}</kbd> {does}" in keys, part
+    # and the in-game menu (Esc, session_arc.KEYS_TEXT) and docs/web-play.md's table say the drawer's rows word for word,
+    # as far as each of their parts goes, with the same keys (tests/test_session_arc.gd pins the menu's seven)
+    with open(os.path.join(scripts, "session_arc.gd"), encoding="utf-8") as f:
+        arc = f.read()
+    menu = arc[arc.index("const KEYS_TEXT := "):]
+    menu = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', menu[:menu.index("\n\n")]))
+    parts = [re.sub(r"\[/?b\]", "", part) for line in menu.split("\\n") for part in line.split("  ·  ")]
+    assert len(parts) == len(rows) == 6, parts
+    for part, row in zip(parts, rows):
+        assert row.replace(" | ", " ", 1).startswith(part), (part, row)
+    assert set(re.findall(r"\[b\]([^\[]+)\[/b\]", menu)) == shown | {"Click"}, menu
+    with open(os.path.join(ROOT, "docs", "web-play.md"), encoding="utf-8") as f:
+        doc = f.read()
+    block = doc[doc.index("| Keys | Does |"):]
+    table = re.findall(r"^\| (.+?) \| (.+?) \|$", block[:block.index("\n\n")], re.M)
+    assert table[:2] == [("Keys", "Does"), ("---", "---")] and len(table) == 2 + len(rows), table
+    for (key, does), row in zip(table[2:], rows):
+        assert row.startswith(f"{key.replace('**', '')} | {does}"), (key, does, row)
     outside = p.replace(drawers[0], "")
     assert "<kbd>" not in outside and "<aside" not in p and "How to get around" not in outside
     # zero-chrome horizon dock under the title; narrower while the gate is shut
