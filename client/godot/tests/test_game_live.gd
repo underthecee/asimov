@@ -1,18 +1,20 @@
 # Against a running live server started paused and stepped to a waking hour, in a world that gives on typed words:
 #   godot --headless --path client/godot --script res://tests/test_game_live.gd -- --url ws://127.0.0.1:8765/ --inhabit AGENT
 #   xvfb-run -a godot --path client/godot --script res://tests/test_game_live.gd -- --url URL --inhabit AGENT --shots DIR
-#   ... --later 1   against a world started with --contracts: the deal's coin is promised by dusk, not handed over
 # The clean view in the real client (main.tscn, ctl_inhabitant.gd with game on; joon 2026-12-07), on the server's own
 # view. The panels are off the screen. A plain line goes to whoever stands nearest among those who can hear, the
 # engine takes it as said to them, and their answer is in the chat and over their head. A line that opens with
-# another hearer's name goes to that one. A line to someone out of earshot is not sent and is kept. E lists
-# nothing but handing over, a deal, things and the two acts with no other way; a deal's terms are picked a key at
-# a time and reach the engine as its `offer` act. --shots saves a frame at each step (needs
-# a display). Exits 1 on any failure or timeout.
+# another hearer's name goes to that one. A line to someone out of earshot is not sent and is kept. Talk is typed and
+# the world is clicked (2026-12-19): E, Y, N, H and the digits are no keys and send nothing; a click on someone in
+# earshot (not the nearest) opens the conversation on them, its line taking the keys and no button on it, and a plain
+# line typed there and sent with Enter reaches them and shows in its thread. --shots saves a frame at each step
+# (needs a display). Exits 1 on any failure or timeout.
 extends SceneTree
 
 const LiveClient := preload("res://scripts/live_client.gd")
 const Game := preload("res://scripts/game_rules.gd")
+const ClickNav := preload("res://scripts/click_nav.gd")
+const LINE := "Fine weather today, isn't it?"
 
 var main: Node
 var ctl
@@ -25,9 +27,8 @@ var waited := 0
 var last_tick := -1
 var shots := ""
 var summary := ""
-var dealt := -1
-var paid := 0
-var later := false
+var clicked := -1
+var said_before := 0
 
 
 func _init() -> void:
@@ -38,8 +39,6 @@ func _init() -> void:
 			god.connect_to(a[i + 1])
 		elif a[i] == "--shots":
 			shots = a[i + 1]
-		elif a[i] == "--later":
-			later = true  # in a world that holds promises (--contracts): the deal's coin is promised by dusk
 	main = load("res://main.tscn").instantiate()
 	root.add_child.call_deferred(main)
 
@@ -65,8 +64,51 @@ func _said_to(t: int) -> bool:
 	return false
 
 
+func _said_n(t: int) -> int:
+	## How many of our lines the engine says were said to `t`.
+	var n := 0
+	for e in ctl.client.seen_events:
+		if e["kind"] == "receipt" and int(e["actor"]) == int(ctl.client.me["id"]) and str(e["data"].get("action", "")) == "say" \
+				and e["data"].get("ok", false) and int(e["data"].get("to", -1)) == t:
+			n += 1
+	return n
+
+
 func _chat_has(text: String) -> bool:
 	return ctl.chat_lines.any(func(l): return text in str(l))
+
+
+func _key(code: Key) -> InputEventKey:
+	var ev := InputEventKey.new()
+	ev.keycode = code
+	ev.physical_keycode = code
+	ev.pressed = true
+	return ev
+
+
+func _click_person(id: int) -> bool:
+	## A left click on villager `id` as the map drew them (their body, from the feet up), through the controller's own
+	## input (_game_input, then _click), at a point where ClickNav.pick finds them (a body drawn in front keeps its
+	## part): false with none.
+	var map = main.get("map")
+	var feet: Dictionary = map.frame.get("feet", {})
+	var k := float(map.frame.get("k", 1.0))
+	for f in feet:
+		if int(f) != id:
+			continue
+		for fy in [0.5, 0.25, 0.75, 0.1, 0.9]:
+			for fx in [0.0, -0.5, 0.5]:
+				var at: Vector2 = (feet[f] as Vector2) + Vector2(fx * ClickNav.BODY_W * k, -fy * ClickNav.BODY_H * k)
+				var p: Dictionary = ClickNav.pick(at, map.frame, int(ctl.client.me["id"]), ctl.hearers(), ctl.client.view.get("things", []),
+						map.frame.get("goods_stall", Rect2()), ctl.client.view.get("sources", []), map.frame.get("notice_board", Rect2()))
+				if str(p["kind"]) == "person" and int(p["id"]) == id:
+					var ev := InputEventMouseButton.new()
+					ev.button_index = MOUSE_BUTTON_LEFT
+					ev.pressed = true
+					ev.position = at
+					ctl._game_input(ev)
+					return true
+	return false
 
 
 func _step_once() -> bool:
@@ -204,103 +246,70 @@ func _process(_delta: float) -> bool:
 				return true
 			ctl.ui["talk_line"].text = ""
 			ctl.ui["talk_line"].release_focus()
-			# E: handing over, things, and the two acts with no other way
-			ctl._e_key()
-			var acts: Array = ctl.e_items.map(func(x): return str(x["action"]))
-			for act in acts:
-				if not (act in Game.E_PERSON or act in Game.E_HERE or act in ["take", "use", "drop", "hand", "offer", "buy_good", "take_remedy", "stall", "work_at", "notice_board"]):
-					_fail("E lists %s" % [acts])
+			ctl.convo.close()
+			# talk is typed and the world is clicked (2026-12-19): E, Y, N, H and the digits are no keys (no list, no ask
+			# answered by a key, no card), and nothing goes out for them
+			for code in [KEY_E, KEY_Y, KEY_N, KEY_H, KEY_1, KEY_2]:
+				ctl._game_input(_key(code))
+			if not ctl.e_items.is_empty() or not ctl.pending.is_empty() or ctl.convo.visible:
+				_fail("a key the clean view has none for did something: list %s, pending %s, stage %s" % [ctl.e_items, ctl.pending, ctl.convo.visible])
+				return true
+			for gone in ["_answer_ask", "_e_for_thing", "_deal_pick", "_deal_show", "_deal_back", "_deal_send"]:
+				if ctl.has_method(gone):
+					_fail("the controller still has %s" % gone)
 					return true
-			_shot("4-e-list")
-			summary = "a plain line went to %s, the nearest, who answered in the chat; \"%s, ...\" went to %s; a line to %s, out of earshot, was kept; E lists %s" \
-					% [ctl.names[first], str(ctl.names[second]).split(" ")[0], ctl.names[second], far, acts]
-			# "Offer a deal" on the E list: the terms a key at a time, then the engine's own `offer` act
-			var at := acts.find("offer")
-			if at < 0:
-				_fail("E has no deal to offer with %s in earshot: %s" % [ctl.names.get(ctl.near_to), acts])
-				return true
-			dealt = int(ctl.e_items[at]["target"])
-			if dealt != ctl.near_to:
-				_fail("the deal is for %s, and a line would go to %s" % [dealt, ctl.near_to])
-				return true
-			ctl._e_pick(at)
-			var shapes: Array = ctl.e_items.map(func(x): return str(x.get("set", {}).get("shape", "")))
-			if ctl.e_head != "A deal with %s" % ctl.names[dealt] or shapes.slice(0, 2) != ["buy", "sell"]:
-				_fail("the deal's first pick is %s: %s" % [ctl.e_head, shapes])
-				return true
-			ctl._e_pick(0)  # buy
-			var when := ""
-			if ctl.e_head == "When do you hand yours over?":
-				when = str(ctl.e_items[1]["label"]).trim_prefix("Pay ") if later else ""
-				ctl._e_pick(1 if later else 0)  # by the first dusk on offer, or now, hand to hand
-			elif later:
-				_fail("this world holds no promises: the deal asks %s" % ctl.e_head)
-				return true
-			ctl._e_pick(0)  # 1 food
-			if ctl.e_head != "For how much coin?":
-				_fail("after the food the deal asks: %s" % ctl.e_head)
-				return true
-			ctl._deal_back()
-			if ctl.e_head != "How much food do you want?":
-				_fail("Backspace went to: %s" % ctl.e_head)
-				return true
-			ctl._e_pick(0)
-			paid = int(ctl.e_items[-1]["set"]["b"])
-			ctl._e_pick(ctl.e_items.size() - 1)  # the most coin offered for it
-			var terms := "Offer %s %d coin for 1 food." % [ctl.names[dealt], paid]
-			if later:
-				terms = "Offer %s %d coin %s for 1 food now." % [ctl.names[dealt], paid, when]
-			if ctl.e_items.size() != 1 or not ctl.e_items[0].has("send") or ctl.e_head != terms:
-				_fail("the deal's last pick is %s: %s" % [ctl.e_head, ctl.e_items])
-				return true
-			if later:
-				# "Offer it" pressed when the dusk picked has come too near (review of #172): nothing is sent, the
-				# time is asked again, and the food and coin picked are kept. The clock is this client's view only.
-				var real_tick: int = int(ctl.client.view["tick"])
-				ctl.client.view["tick"] = real_tick - real_tick % 144 + 104
-				ctl._e_pick(0)
-				if not ctl.pending.is_empty() or ctl.e_head != "When do you hand yours over?" or not _chat_has("That dusk is too near to promise now."):
-					_fail("a deal due at a dusk 4 ticks off: pending %s, the list asks %s" % [ctl.pending, ctl.e_head])
+			for gone in ["_ask_rect", "_e_rect", "_brief_rect"]:
+				if main.get("map").get(gone) != null:
+					_fail("the map still keeps %s" % gone)
 					return true
-				if ctl.e_items.any(func(x): return str(x["label"]) == "Pay " + when):
-					_fail("the dusk that is too near is still offered: %s" % [ctl.e_items.map(func(x): return x["label"])])
-					return true
-				ctl.client.view["tick"] = real_tick
-				ctl._deal_show()
-				ctl._e_pick(1)
-				if ctl.e_head != terms:
-					_fail("with the time picked again the deal reads: %s" % ctl.e_head)
-					return true
-			ctl._e_pick(0)
-			if not ctl.e_items.is_empty() or str(ctl.pending.get("label", "")) == "":
-				_fail("the offer wasn't sent: pending %s, list %s" % [ctl.pending, ctl.e_items])
+			if ctl.get("deck") != null or ctl.get("card") != null or ctl.get("brief_on") != null:
+				_fail("the clean view holds a task deck or an arrival card: %s / %s / %s" % [ctl.get("deck"), ctl.get("card"), ctl.get("brief_on")])
 				return true
+			# a click on someone in earshot who isn't the nearest: the stage opens on them, its line has the keys and
+			# there is no button on it; a plain line typed there and sent with Enter goes to them
+			var hear2: Array = ctl.hearers()
+			clicked = -1
+			for id in hear2:
+				if int(id) != ctl.near_to and _click_person(int(id)):
+					clicked = int(id)
+					break
+			if clicked < 0:
+				_fail("nobody in earshot but the nearest could be clicked: hearers %s, nearest %s" % [hear2, ctl.near_to])
+				return true
+			if not ctl.convo.is_open() or int(ctl.convo.target_id) != clicked or not ctl.chat_open or not ctl.ui["talk_line"].has_focus():
+				_fail("a click on %s: stage %s on %s, chat open %s, line focused %s" % [ctl.names[clicked], ctl.convo.is_open(),
+						ctl.convo.target_id, ctl.chat_open, ctl.ui["talk_line"].has_focus()])
+				return true
+			var buttons: Array = ctl.convo.find_children("*", "BaseButton", true, false)
+			if not buttons.is_empty():
+				_fail("the stage has buttons: %s" % [buttons.map(func(b): return str(b.name))])
+				return true
+			_shot("4-click-talk")
+			said_before = _said_n(clicked)
+			ctl.ui["talk_line"].text = LINE
+			ctl.ui["talk_line"].text_submitted.emit(LINE)
+			if int(ctl.pending.get("say_to", -1)) != clicked or str(ctl.ui["talk_line"].text) != "":
+				_fail("a plain line on %s's stage went elsewhere: pending %s (nearest %s)" % [ctl.names[clicked], ctl.pending, ctl.names.get(ctl.near_to)])
+				return true
+			summary = "a plain line went to %s, the nearest, who answered in the chat; \"%s, ...\" went to %s; a line to %s, out of earshot, was kept; E, Y, N and H did nothing" \
+					% [ctl.names[first], str(ctl.names[second]).split(" ")[0], ctl.names[second], far]
 			phase = 25
 			waited = 0
 		25:
 			if _step_once():
 				waited += 1
 			if waited > 8:
-				_fail("the engine never took the offer: %s" % [ctl.chat_lines.slice(-3)])
+				_fail("the engine never said the stage's line reached %s: %s" % [ctl.names[clicked], ctl.chat_lines.slice(-3)])
 				return true
-			var offered := false
-			var settled := ""
-			for e in ctl.client.seen_events:
-				if int(e.get("actor", -1) if e.get("actor") != null else -1) == int(ctl.client.me["id"]) and e["kind"] == "offered":
-					var d: Dictionary = e["data"]
-					var coin := int((d.get("later", {}).get("give", {}) if later else d.get("gives", {})).get("coin", 0))
-					if int(d.get("with", -1)) != dealt or coin != paid or int(d.get("gets", {}).get("food", 0)) != 1 or d.has("later") != later:
-						_fail("the engine has the offer as %s" % [d])
-						return true
-					offered = true
-				if e["kind"] == "deal" and offered:
-					settled = "taken" if e["data"].get("ok", false) else "turned down (%s)" % str(e["data"].get("why", ""))
-				if e["kind"] == "receipt" and offered and str(e["data"].get("action", "")) == "offer" and not e["data"].get("ok", true):
-					settled = "refused (%s)" % str(e["data"].get("why", ""))
-			if not offered or settled == "":
+			if _said_n(clicked) <= said_before or not ctl.pending.is_empty():
 				return false
-			_shot("4d-deal-answered")
-			summary += "; a deal picked on the E list reached the engine as %d coin%s for 1 food to %s and was %s" % [paid, " promised" if later else "", ctl.names[dealt], settled]
+			var thread: String = ctl.convo._thread.get_parsed_text() if ctl.convo.is_open() else ""
+			if not ctl.convo.is_open() or int(ctl.convo.target_id) != clicked or not thread.contains(LINE):
+				_fail("the stage on %s doesn't hold the line: open %s, thread %s" % [ctl.names[clicked], ctl.convo.is_open(), thread.right(300)])
+				return true
+			_shot("4b-typed-on-the-stage")
+			summary += "; a click on %s opened the conversation on them, its line ready and no button on it, and a line typed there reached them" % ctl.names[clicked]
+			ctl.convo.close()
 			# out of the plaza onto open ground, where a body sees SEE tiles and nobody is in earshot
 			var r: Array = ctl.client.places[str(v["place"])]["rect"]
 			ctl.client.walk(Vector2i(int(r[0]) + int(r[2]) + 2, int(v["pos"][1])))

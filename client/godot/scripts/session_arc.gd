@@ -391,16 +391,6 @@ func _process(_delta: float) -> void:
 			_centre(p)
 
 
-static func beat_span(view_w: float, card_open: bool) -> Vector2:
-	## The arrival beat's band across the screen, [left, width]: the whole width, or, while the arrival card is up
-	## (map_view._draw_game_brief: min(440, 42%) wide, 16 from the right), what is left of it, so neither covers
-	## the other (160 wide at least, where the screen leaves that much beside the card; never under it).
-	if not card_open:
-		return Vector2(0.0, view_w)
-	var card := minf(440.0, view_w * 0.42) + 16.0
-	return Vector2(0.0, maxf(0.0, minf(maxf(160.0, view_w - card - 16.0), view_w - card)))
-
-
 func _draw() -> void:
 	var a := beat_alpha(Time.get_ticks_msec() / 1000.0)
 	if a <= 0.0:
@@ -408,9 +398,8 @@ func _draw() -> void:
 	# Frameless arrival beat matching the Frame B landing screen: bare shadowed title, pale-gold hairline, the
 	# premise, and on a line of its own whom you have stepped into.
 	var view := get_viewport_rect().size
-	var span := beat_span(view.x, ctl != null and bool(ctl.get("brief_open")))
-	var mid := span.x + span.y / 2.0
-	var room := span.y - 40.0
+	var mid := view.x / 2.0  # across the whole screen: no card is drawn beside it (2026-12-19)
+	var room := view.x - 40.0
 	var big := Look.FS + 25
 	while big > Look.FS and Look.width(GAME_TITLE, big, Look.bold()) > room:  # a narrow band: a smaller title, never
 		big -= 2                                                                # one running under the card

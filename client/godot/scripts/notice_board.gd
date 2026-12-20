@@ -1,6 +1,7 @@
-# Aorangi Wave B (03-client-ux-spec.md §2.2): the notice board at the plaza. The E item "Read the notice board"
-# opens a parchment page in the stall page's slot (top right, from y = TOP, the conversation stage's width), and E or
-# Esc or its × chip put it away. It posts only what is true: the chest's coin as the engine holds it (the view's
+# Aorangi Wave B (03-client-ux-spec.md §2.2): the notice board at the plaza. A click on the board standing there
+# (map_view.notice_board_rect, 2026-12-19; before, the E item "Read the notice board") opens a parchment page in
+# the stall page's slot (top right, from y = TOP, the conversation stage's width), and E or Esc or its × chip put it
+# away. It posts only what is true: the chest's coin as the engine holds it (the view's
 # reading, sent only at the plaza, so the page closes the moment a view comes without it), last night's tithes when
 # the protocol sends them, the granary when an E156 world keeps one, and your own tithes this year, the client's sum
 # of your `tithe` events. No civic meter, no progress bar: the overflow above the reserve has no use in the world
@@ -16,7 +17,7 @@
 # reading's granary, and reading_of keeps one as the Journal keeps it.
 # Wiring (ctl_inhabitant, C-E2/C-EI): open(civic, my_tithes, "", client.view), so the chips and the reading's tick
 # come with the first view; keep board and convo one-at-a-time (like stall) before setting board.digit_keys = true,
-# so keys 1-4 never steal conversation starter keys 1-3; give -> live_client.act_args("give_chest", {"what": what,
+# so keys 1-4 never steal the chat line's digits; give -> live_client.act_args("give_chest", {"what": what,
 # "count": count}); your give_chest receipts -> take_receipt(e); chest_read = reading_of(civic, tick) and the
 # Journal's reading_line(..., chest_read.granary); dawn_card's ctx.board_read = last_read(); forget() for another body.
 # lines_for() is pure, so tests/test_notice_board.gd reads it headless; tithes_this_year() sums the engine's own
@@ -41,7 +42,7 @@ const GIVE_COIN := [1, 5, 10]   # Engine 157: the coin chips, keys 1 to 3
 const FOOD_KEY := 4             # the food chip's key: one food to the granary
 
 var sfx = null           # an Sfx with play(name): "page" as it opens, as the stall page's
-var digit_keys := false  # opt-in: enable only once ctl_inhabitant keeps board and convo one-at-a-time, so 1–4 never steal convo starters
+var digit_keys := false  # opt-in: enable only once ctl_inhabitant keeps board and convo one-at-a-time, so 1–4 never steal typed digits
 
 var _built := false
 var _lines: Array = []

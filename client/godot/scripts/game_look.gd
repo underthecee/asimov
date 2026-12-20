@@ -46,7 +46,7 @@ const DOCK_BG := Color(0.071, 0.118, 0.173, 0.94)
 const DOCK_INK := Color(0.071, 0.118, 0.173)
 const DOCK_BRACKET := Color(0.851, 0.769, 0.588) # #d9c496 pale alpine gold corner brackets & accent
 const DOCK_TEXT := Color(0.980, 0.965, 0.925)    # #faf6ec warm cream dialogue
-const DOCK_MUTED := Color(0.718, 0.784, 0.859)   # #b7c8db secondary copy & starters
+const DOCK_MUTED := Color(0.718, 0.784, 0.859)   # #b7c8db secondary copy
 const DOCK_DIM := Color(0.545, 0.643, 0.749)     # #8ba4bf quiet timestamps, roles, hints
 const DOCK_LINE := Color(0.851, 0.769, 0.588, 0.42)
 const PORTRAIT_BG := Color(0.796, 0.714, 0.565)  # #cbb690 warm stone portrait well
@@ -264,7 +264,7 @@ static func keys_width(pairs: Array) -> float:
 
 
 static func keys(ci: CanvasItem, at: Vector2, pairs: Array, alpha := 1.0) -> void:
-	## A row of [key, what it does] from `at` (its top left): "Enter" talk, "E" use.
+	## A row of [key, what it does] from `at` (its top left): "Enter" talk, "WASD" walk.
 	var x := at.x
 	for p in pairs:
 		x += keycap(ci, Vector2(x, at.y), str(p[0]), alpha) + 7.0

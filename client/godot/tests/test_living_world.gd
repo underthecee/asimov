@@ -1,10 +1,9 @@
 # Headless, no server:  godot --headless --path client/godot --script res://tests/test_living_world.gd
 # Lane 9 slice B, the living world on the map (map_view.gd): talk between villagers is drawn quieter than a line
-# to you or your own, whom you wait on for an answer (a line or an offer) is known once each and in order, one
-# turns to face you along the larger axis, and an edge mark for something off the screen sits on the edge toward
-# it, inside the margin. Lane 10A: one standing awake breathes (idle_bob), how someone feels is read from the view
-# (mood_of, Art.face), the edge mark keeps off the top left plate and the stage (clamp_compass), and slice 3's
-# awaiting_reply counts as waiting on someone.
+# to you or your own, whom you wait on for an answer (a line or an offer) is known once each and in order, and one
+# turns to face you along the larger axis. Lane 10A: one standing awake breathes (idle_bob), how someone feels is
+# read from the view (mood_of, Art.face), and slice 3's awaiting_reply counts as waiting on someone. 2026-12-19: the
+# keys at the bottom left are Enter, WASD, M and J only (no E, no ask keys: talk is typed, the world clicked).
 extends SceneTree
 
 const MapView := preload("res://scripts/map_view.gd")
@@ -17,6 +16,13 @@ var bad := []
 func check(ok: bool, what: String) -> void:
 	if not ok:
 		bad.append(what)
+
+
+static func _has_static(script: Script, name: String) -> bool:
+	for m in script.get_script_method_list():
+		if str(m.get("name", "")) == name:
+			return true
+	return false
 
 
 func _init() -> void:
@@ -60,22 +66,7 @@ func _init() -> void:
 	check(MapView.FACING_ROW["left"] == 1 and MapView.FACING_ROW["right"] == 2 and MapView.FACING_ROW["up"] == 3
 			and MapView.FACING_ROW["down"] == 0, "FACING_ROW isn't Art.facing_of's rows")
 
-	# 4. The edge compass.
 	var view := Vector2(1280, 720)
-	var on := MapView.compass_point(Vector2(640, 300), view)
-	check(on["on_screen"] and on["pos"] == Vector2(640, 300), "on screen: %s" % on)
-	check(MapView.compass_point(Vector2(10, 360), view)["on_screen"] == false, "inside the 20px rim is off screen")
-	var right := MapView.compass_point(Vector2(3000, 360), view)
-	check(not right["on_screen"] and is_equal_approx(right["pos"].x, 1280 - 28.0) and is_equal_approx(right["pos"].y, 360.0)
-			and is_equal_approx(right["angle"], 0.0), "right: %s" % right)
-	var up := MapView.compass_point(Vector2(640, -900), view)
-	check(is_equal_approx(up["pos"].y, 28.0) and is_equal_approx(up["pos"].x, 640.0) and is_equal_approx(up["angle"], -PI / 2.0), "up: %s" % up)
-	var m := MapView.compass_point(Vector2(-500, 1500), view, 40.0)
-	check(Rect2(Vector2.ZERO, view).grow(-39.9).has_point(m["pos"]), "corner outside the margin: %s" % m)
-	check(is_equal_approx(m["pos"].x, 40.0) or is_equal_approx(m["pos"].y, 680.0), "corner not on the margin's edge: %s" % m)
-	var dir: Vector2 = Vector2(-500, 1500) - view / 2.0
-	check(absf(Vector2.from_angle(m["angle"]).cross(dir.normalized())) < 0.001, "the angle doesn't point at it")
-	check(absf((m["pos"] - view / 2.0).normalized().cross(dir.normalized())) < 0.001, "the mark isn't on the line to it")
 
 	# 5. Breathing: none asleep or walking; small, smooth, never under the ground, each on their own beat.
 	for px in [12.0, 30.0, 50.0, 90.0]:
@@ -125,25 +116,6 @@ func _init() -> void:
 	for mood in ["happy", "worried", "tired", "sick", ""]:
 		check(Art.face(mood) >= 0 and Art.face(mood) < Art.EXPR.size(), "%s's face isn't on the sheet" % mood)
 
-	# 7. The edge mark keeps off the top left plate and an open stage.
-	var hud := Rect2(12, 12, 300, 110)
-	check(MapView.clamp_compass(Vector2(640, 28), view, hud, 0.0) == Vector2(640, 28), "a clear mark moved")
-	check(MapView.clamp_compass(Vector2(1252, 360), view, hud, 0.0) == Vector2(1252, 360), "the right edge moved with no stage")
-	var under := MapView.clamp_compass(Vector2(1252, 360), view, hud, 420.0)
-	check(is_equal_approx(under.x, 1280 - 28 - 420.0) and under.y == 360.0, "under the stage: %s" % under)
-	var on_hud := MapView.clamp_compass(Vector2(28, 60), view, hud, 0.0)
-	check(on_hud.x == 28.0 and is_equal_approx(on_hud.y, hud.end.y + 18.0), "on the plate: %s" % on_hud)
-	check(not hud.grow(10.0).has_point(on_hud), "still on the plate: %s" % on_hud)
-	var top_left := MapView.clamp_compass(Vector2(-50, 28), view, hud, 0.0)
-	check(top_left.x == 28.0 and top_left.y >= hud.end.y + 18.0, "the top left corner: %s" % top_left)
-	check(MapView.clamp_compass(Vector2(320, 28), view, hud, 0.0).y > hud.end.y, "the plate's grown edge isn't kept")
-	check(MapView.clamp_compass(Vector2(400, 28), view, hud, 0.0) == Vector2(400, 28), "past the plate moved")
-	check(MapView.clamp_compass(Vector2(28, 300), view, hud, 0.0) == Vector2(28, 300), "below the plate moved")
-	check(MapView.clamp_compass(Vector2(28, 40), view, Rect2(), 0.0) == Vector2(28, 40), "no plate moved it")
-	var tiny := MapView.clamp_compass(Vector2(300, 200), Vector2(400, 300), Rect2(), 500.0, 20.0)
-	check(tiny.x == 20.0, "a stage wider than the screen pushed it off: %s" % tiny)
-	check(MapView.clamp_compass(Vector2(5, 200), view, Rect2(), 0.0, 40.0).x == 40.0, "the margin isn't kept")
-
 	# 8. Slice 3's awaiting_reply counts as waiting, and two arguments still work.
 	check(Array(MapView.waiting_on({}, {}, {})) == [], "an empty awaiting waits")
 	check(Array(MapView.waiting_on({}, {}, {6: 120})) == [6], "awaiting alone isn't waited on")
@@ -169,14 +141,19 @@ func _init() -> void:
 		check(dp["pos"].y < deal_dock.position.y - 8.0 and dp["pos"].x > 183.0 and float(dp["room"]) >= 200.0,
 				"whisper at 640x480 deal (hud_bottom=%.0f) collided with portrait or dock: %s" % [hb, dp])
 
-	# 10. Ask banner cues (words-only / typed-acts) and first-minute orientation pulse.
-	check(MapView.ask_cues(false, false) == [["Y", "give"], ["N", "not now"]], "default ask_cues")
-	check(MapView.ask_cues(true, true) == [["Enter", "answer in words"]], "words-only typed ask_cues")
-	check(MapView.ask_cues(false, true).size() == 3 and MapView.ask_cues(false, true)[0] == ["Enter", "say yes/no"],
-			"typed ask_cues with chips")
-	check(MapView.orient_pulse(1.0, -99.0) == 0.0 and MapView.orient_pulse(0.5, 1.0) == 0.0
-			and MapView.orient_pulse(2.0, 1.0) > 0.2 and MapView.orient_pulse(1.0 + MapView.ORIENT_S, 1.0) == 0.0,
-			"orient_pulse window")
+	# 10. The keys at the bottom left (map_view.game_hints): Enter talks, WASD walks, M the map, J the journal; no E
+	# and no ask keys (2026-12-19). While the line is open, Enter says it and Esc leaves; a kept line, Enter says it.
+	var keys := MapView.game_hints(false, false)
+	check(keys == [["Enter", "talk"], ["WASD", "walk"], ["M", "map"], ["J", "journal"]], "the clean view's keys: %s" % [keys])
+	check(MapView.game_hints(false, true)[0] == ["Enter", "say your kept line"] and MapView.game_hints(false, true).size() == 4,
+			"a kept line's keys: %s" % [MapView.game_hints(false, true)])
+	check(MapView.game_hints(true, false) == [["Enter", "say it"], ["Esc", "back"]], "the open line's keys: %s" % [MapView.game_hints(true, false)])
+	for set in [MapView.game_hints(false, false), MapView.game_hints(false, true), MapView.game_hints(true, false)]:
+		for k in set:
+			check(not str(k[0]) in ["E", "Y", "N", "H", "1", "1-3"], "a key the clean view no longer has: %s" % [k])
+	check(_has_static(MapView, "game_hints") and _has_static(MapView, "tag_top"), "the method list can't see map_view's own")
+	for gone in ["ask_cues", "orient_pulse", "compass_point", "clamp_compass", "fit_cue", "brief_rows", "brief_fit"]:
+		check(not _has_static(MapView, gone), "map_view still has %s" % gone)
 
 	# 11. Living-world conversation feel: NPC-to-NPC overheard facing, bubble pacing, and apart reply cue.
 	var pairs := {4: {"with": 5, "at": 10.0}, 6: {"with": 7, "at": 0.5}}
@@ -213,11 +190,8 @@ func _init() -> void:
 	check(mv.fx.active_count() == 0, "reset_fx didn't clear fx")
 	mv.free()
 
-	# Wave E C-EI: a say-back's Y and N confirm (C-E1b N1); a place's tag keeps off the chat's and the keys' plates at
-	# 1024x640 (819 x 512 of the layout's units at --ui-scale 1.25; playtest §3.7), and is where it was with none
-	check(MapView.ask_cues(false, false, true) == [["Y", "confirm"], ["N", "not that"]]
-			and MapView.ask_cues(false, true, true) == [["Enter", "say yes/no"], ["Y", "confirm"], ["N", "not that"]]
-			and MapView.ask_cues(true, true, true) == [["Enter", "answer in words"]], "a say-back's ask_cues")
+	# Wave E C-EI: a place's tag keeps off the chat's and the keys' plates at 1024x640 (819 x 512 of the layout's units
+	# at --ui-scale 1.25; playtest §3.7), and is where it was with none
 	var lw_size := Vector2(819.2, 512.0)
 	var lw_th := Look.FS_SMALL + 8.0
 	var lw_chat := Rect2(12, 330, 368, 132)

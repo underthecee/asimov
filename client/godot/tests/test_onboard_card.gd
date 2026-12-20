@@ -1,15 +1,14 @@
 # Headless, no server:  godot --headless --path client/godot --script res://tests/test_onboard_card.gd
-# The clean view's arrival card (onboard_card.gd): when it shows (on in a browser, off on the desktop unless
-# --brief 1, never in a launch that saves a frame or opens a deal, the panels, a say or a trade), what stands
-# between this body and others (promises open, words broken and not made good, fires), and its lines: who, at most
-# three things waiting on you with an ask first (else a hello to whoever is awake beside you), where, who is awake
-# here, family, what you carry, how to begin, and colours that read.
+# The arrival card's words (onboard_card.gd; the clean view no longer draws the card, 2026-12-19): when it would
+# show (on in a browser, off on the desktop unless --brief 1, never in a launch that saves a frame or opens a deal,
+# the panels, a say or a trade), what stands between this body and others (promises open, words broken and not made
+# good, fires), and its lines: who, at most three things waiting on you with an ask first (else a hello to whoever is
+# awake beside you), where, who is awake here, family, what you carry, how to begin, and colours that read.
 extends SceneTree
 
 const Card := preload("res://scripts/onboard_card.gd")
 const Look := preload("res://scripts/game_look.gd")
 const Promises := preload("res://scripts/promise_list.gd")
-const MapView := preload("res://scripts/map_view.gd")
 
 const DAY := 144
 
@@ -300,12 +299,6 @@ func _init() -> void:
 	check(missed_card == ["You owe Ari Kaor 1 wood when you next meet."], "card missed delivery: " + str(missed_card))
 	var soon_warm := soon_card.filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
 	check(soon_warm.has("Ari Kaor promised to visit you by bedtime tomorrow."), "card tw soon: " + str(soon_warm))
-
-	var fitted := MapView.fit_cue(["Enter", "talk to Roellen Kaorri"], 135.8)
-	check(Look.keys_width([fitted]) <= 135.8, "fitted cue exceeds 135.8px: %s (%f)" % [fitted, Look.keys_width([fitted])])
-	var rows320 := MapView.brief_rows(Card.cues(v48, "Roellen Kaorri"), 135.8, 36.0, 184.0)
-	var cue_h := (8.0 + rows320.size() * 28.0) if not rows320.is_empty() else 0.0
-	check(14.0 + 36.0 + cue_h + 6.0 <= 184.0, "320x320 brief card overflows room: rows=%d" % rows320.size())
 
 	# Wave E C-EI (C-E1b N1): a say-back asks whether it heard you right: Y confirms it, N says not that
 	var sayback := v.duplicate()

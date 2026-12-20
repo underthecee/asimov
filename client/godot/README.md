@@ -17,7 +17,8 @@ The Python engine is the only source of truth, over protocol 3 (`plan/client-pro
 
 `--inhabit` opens the clean view: the map fills the screen around your body, drawn close up, 13 tiles from top to
 foot, which is what a body sees in the open (worldmap.SEE each way); past what it can see the map dims. It shows
-only what the server sent that villager. There are no panels and nothing to click.
+only what the server sent that villager. There are no panels, no buttons and no lists (2026-12-19): **talk is
+typed** and **the world is clicked**.
 
 - **WASD or the arrows** walk, at 5 tiles a second at most (the engine allows more, so it always follows).
 - **Enter or T** opens the chat line. A line goes to **whoever stands nearest** among those who can hear you (the
@@ -32,20 +33,19 @@ only what the server sent that villager. There are no panels and nothing to clic
   changed hands, promises made, kept and broken, and why something of yours didn't work. It fades after a while;
   Enter brings it back. Words also show over their speakers: a bubble with the speaker's first name, warm when
   it is to you, three lines at most for other people's talk, and only a small mark over talk further off than 4 tiles.
-- **E** lists what has no other way to be done: hand food or coin to the one beside you, hand over what you owe,
-  pick up, use or put down a thing, buy at the market, go to work. **1 to 9** pick. A give still takes two picks.
-- **Offer a deal** is on the E list for whoever a line would go to now: the nearest in earshot, or the one the
-  line in the box names (joon's card, 2026-12-08, with typed deals off on 32B). Its terms are picked a key at a
-  time: buy food, sell food or borrow coin; your side now, by dusk today or by dusk tomorrow (the later two and the
-  loan only in a world started with `--contracts`); how much food; how much coin, from half the market's price to
-  twice it; then "Offer it". Backspace goes back a pick. It sends the engine's `offer` act with the same sides and
-  `later` the Trade panel builds (`offer_box.gd`, `promise_list.gd`; the steps are `game_rules.gd` `deal_menu`).
-  Their side is always handed over now. The engine checks it, the villager's nature decides and they say the
-  outcome in the chat; a refusal comes back with its reason. `--deal 1` opens the list for screenshots, and `--deal loan` opens it on a loan's time step (in a
-  world that holds promises, as a `--sandbox` world does: "Pay it back by dusk").
-- **Y / N** answer a villager who asked you for something.
+- **A click** does what the thing under the pointer is for (`click_nav.gd`, `ctl_inhabitant.gd` `_click`; the pill
+  by the pointer says what first). On someone in earshot, their conversation opens with its line ready to type and
+  you walk up to them; someone walking by is called to and stops while you walk up. On a work source (a plot, a
+  tree, a bench), you walk up beside it and work it. On a thing (wood, a bucket, the well, your bed), you walk up
+  to it and pick it up or use it, as the server offers; your bed at home by night rests until morning. On the goods
+  stall or the notice board at the plaza, its page opens. On the ground, you walk there. A thing in the pockets
+  strip is put down or used by a click. Nothing is handed to someone by a click: a give, a trade or a deal is said.
+- **The conversation** (`convo_stage.gd`) is the villager's portrait and name, the promises between you, the
+  thread of what passed between you and the line to type in: Enter says it, Esc leaves. There is nothing to press
+  on it. An ask shows in the thread and the chat; you answer it in words ("yes, take two", "not now").
 - The top left says who you are, the time, what you carry and what your body needs. A count that changes turns
-  green or red for a moment, and "+1 food" rises beside your body. The bottom left shows the keys that work now.
+  green or red for a moment, and "+1 food" rises beside your body. The bottom left shows the keys that work now:
+  Enter talk, WASD walk, M the village map, J the journal. Esc opens the menu.
 
 **The look** is one small kit, `scripts/game_look.gd`: a dark plate under everything the client says and cream
 paper under everything a person says, with one set of colours and two text sizes. Its header says what it follows
@@ -55,12 +55,12 @@ contrast ratio. People get a skin tone, hair and hair style from their id (`art.
 one face; a child is smaller and an elder grey, from the server's `role`. The close-up's ground is calmer than
 the panels' (`soft_*` tiles) so people and words read over it. All art is drawn by `tools/make_art.py`.
 
-Left off the screen for now: the action menu, the plan queue, the Trade panel and the Promises list, the "ask
-for" chips (a world started with `--sandbox` gives on plain words) and click-to-walk. `--panels 1` shows all of
-them, and the AI playtest harness (`scripts/aiplay.py`) launches with it.
+Left off the screen: the action menu and its E list, the plan queue, the Trade panel and the Promises list, the
+"ask for" chips, starter lines, deal steps and suggestion cards (a world started with `--sandbox` gives on plain
+words). `--panels 1` shows the panels, and the AI playtest harness (`scripts/aiplay.py`) launches with it.
 
-`scripts/game_rules.gd` holds the rules (whom a line is for, the chat's lines, the E list, the status line, which
-talk is shown in words), `ctl_inhabitant.gd` the state and the chat's widgets, and `map_view.gd` (`_draw_game`
+`scripts/game_rules.gd` holds the rules (whom a line is for, the chat's lines, the status line, which talk is shown
+in words), `ctl_inhabitant.gd` the state and the chat's widgets, and `map_view.gd` (`_draw_game`
 and the `_draw_game_*` it calls) the drawing. The panels
 are still built and kept hidden, so the lines they would show are still followed. `tests/test_game.gd` checks the
 rules; `tests/test_game_live.gd` says a line in the real client to the nearest villager and to a named one, against
