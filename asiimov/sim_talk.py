@@ -25,6 +25,12 @@ from .sim_base import (
 from .sim_deals import OFFER_WARMS
 from .verbs import PLAYER_STEPS, WALK_ACTS
 
+# Engine 158 (§3.3, check-1's KNOWN `decide_at_none`): the private decision says where the one deciding is in the
+# words of every other prompt's head (Sim._request, Living._life_head): "You are on your way to the X." on a walk and
+# "You are out in the open, between places." in the open, never "You are at None.". At a place it reads as it did. A
+# prompt seam: False for 157.
+DECIDE_WHERE = True
+
 # say-3c: a clipped reply backs up to a sentence end only if this much is kept. 93 until engine 54 (Steering
 # 2026-12-03 15:16Z): the relay AI playtest heard "…and I won't be…" from a reply that was whole at 157 characters,
 # with its last sentence end at 76. At 40 it ends there, on a whole sentence.
@@ -660,7 +666,9 @@ class Talk:
             + (f"{count_words(g, 1)} costs {self._good_price(g)} coin at the stall. "
                + self._deal_good_extra(t, g, goods_items[g]) if g in goods_items else "")
             for g in deal_goods)
-        situation = (f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. You are at {t['place']}. "
+        where = f"You are at {t['place']}." if t["place"] or not DECIDE_WHERE else \
+            f"You are on your way to the {t['route']['to']}." if t["route"] else "You are out in the open, between places."
+        situation = (f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. {where} "
                      f"Hunger {t['needs']['hunger']}/1000. You carry {t['inv']['food']} food and {t['inv']['coin']} coin. "
                      + (f"You carry {t['inv'][craft]} {craft}. " if craft else "")
                      + deal_info

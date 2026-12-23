@@ -12,6 +12,11 @@ from .sim_base import DEFAULT_STEP_TICKS, IDLE_TICKS, SUB, WORKPLACE, _is_int
 # can be planned: at engine 6 it took a hunger crisis, and 13 of 22 4B guard-days had none.
 # verbs-1 (B4): these lists are read from the verb table (verbs.py), each the literal it was, in its order.
 ACTIVITY_PLACE = {"socialize": "plaza", "shop": "market", "explore": "woods"}  # work: WORKPLACE; else home
+# Engine 158 (playtest P1, §3.1): a walker the player's line or hail stopped on a tile inside the place the player's body
+# stands in is with the body while it waits there (_waits_inside), so its answer isn't `apart` and a give to it lands.
+# Read by _near itself, so _apart, the declare menu, the settles and the view (inhabitant.view's `seen` reach) agree, and
+# by the presence check (invariants.Bodies.waits_inside). A seam: False for 157.
+HEAR_INSIDE = True
 
 
 class Movement:
@@ -131,11 +136,22 @@ class Movement:
         """reach-1 (B1.3): whether a person act, a line or a handover between the two can happen. With the
         player's body on either side it is reach at the act's own time: one place, or one of them in the open
         and their tiles at most REACH apart, so a walker can be reached on its way. Between two villagers it
-        is `_together`, as ever, so a world with no player is untouched."""
+        is `_together`, as ever, so a world with no player is untouched. Engine 158 (P1): or one of the two a
+        walker halted inside the other's place (_waits_inside)."""
         held = self.state.get("player", {}).get("agent")
         if held is None or held not in (a["id"], b["id"]):
             return self._together(a, b)
-        return self._within(a, b, REACH)
+        return self._within(a, b, REACH) or self._waits_inside(a, b)
+
+    def _waits_inside(self, a: dict, b: dict) -> bool:
+        """Engine 158 (P1): one of the two is at a place and the other a walker halted (_halted) on a tile of it
+        (_inside): while it waits there, the two are together. hold-2's line reaches such a walker and stops it, and
+        its answer used to come back `apart` (the body was more than REACH from the tile it stopped on). With the
+        player's body one of the two (_near asks only then, and the view of reach asks for the body); always False
+        with HEAR_INSIDE off."""
+        if not HEAR_INSIDE:
+            return False
+        return any(x["place"] is not None and self._halted(y) and self._inside(x, y) for x, y in ((a, b), (b, a)))
 
     def _halted(self, a: dict) -> bool:
         """Standing on its way because the player stopped it (a `halt` re-based its route) and not yet off again."""

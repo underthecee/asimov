@@ -1180,7 +1180,7 @@ class Hub:
             return "away"
         if rest_until(sim.state["tick"]) is None:
             return "day"
-        if inhabitant.view(sim, conn.agent)["asks"]:
+        if inhabitant.open_asks(sim, conn.agent):  # the view's own asks, read without building a whole view (§3.5)
             return "ask"
         if any(c is conn for c in self.waiters.values()):
             return "pending"

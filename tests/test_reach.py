@@ -395,6 +395,7 @@ def _bodies_at(b: Bodies) -> Bodies:
     c.map, c.held, c.tick, c.f = b.map, b.held, b.tick, b.f
     c.routes, c.at = {k: dict(v) for k, v in b.routes.items()}, {k: list(v) for k, v in b.at.items()}
     c.working, c.kind, c.spots = set(b.working), b.kind, b.spots  # make-work-real: who is at work, and the sources' spots
+    c.halted = dict(b.halted)  # Engine 158 (P1): who stands halted, until when
     return c
 
 
@@ -654,7 +655,8 @@ def test_a_line_that_fails_costs_the_listener_one_tick():
 def test_a_line_to_one_who_just_set_off_reaches_it_inside_the_place_and_stops_it(late):
     """A late line lands at the tick's fixed point, after the listener's turn walked it off; a line typed on the
     next tick finds it one tick into its walk. Either way it is still seen at the place's anchor, inside the place
-    the speaker stands in, and the line stops it there."""
+    the speaker stands in, and the line stops it there. Engine 158 (P1): while it waits there it is with the body
+    (Movement._waits_inside), so its answer isn't `apart`, and a give to it lands where the two stand."""
     sim, b, l = about_to_leave(to="explore", at="field")  # field to woods: a walk of two ticks
     place, check = l["place"], Checker(sim)
     if not late:
@@ -668,6 +670,19 @@ def test_a_line_to_one_who_just_set_off_reaches_it_inside_the_place_and_stops_it
     assert halt.data["pos"] == anchor(sim, place) and place_at(sim.map, halt.data["pos"]) == place
     assert halt.data["depart"] == tick + LISTEN_TICKS - 1 and l["route"]["to"] == "woods"
     assert l["occasion"]["why"] == "spoken"
+    me, n = sim.state["agents"][b], len(sim.events)
+    assert not check.step([])  # its answer, from the tile it stopped on
+    reply = next(e for e in sim.events[n:] if e.kind == "reply" and e.actor == l["id"])
+    assert reply.data["with"] == b and "apart" not in reply.data, reply.data
+    assert sim._halted(l) and sim._near(me, l) and not near(sim.tile(me), sim.tile(l), REACH)  # more than a tile off
+    food, n = l["inv"]["food"], len(sim.events)
+    assert me["inv"]["food"] > 0
+    assert not check.step([act("give_food", l["id"])])  # and the presence check holds the give to it as well
+    gave = [e for e in sim.events[n:] if e.kind == "receipt" and e.actor == b and e.data["action"] == "give_food"]
+    assert gave and gave[-1].data["ok"] and gave[-1].data["why"] == "gave" and gave[-1].data["to"] == l["id"], \
+        [e.data for e in gave]
+    assert l["inv"]["food"] == food + 1 and me["place"] == place  # handed where it stands: the body walked nowhere
+    assert not [e for e in sim.events[n:] if e.actor == b and e.kind == "activity"]
     for _ in range(OCCASION_TICKS + LISTEN_TICKS + 30):
         assert not check.step([])
         if l["route"] is None:

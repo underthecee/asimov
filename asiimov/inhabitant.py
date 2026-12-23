@@ -164,6 +164,16 @@ def welcome_world(sim, aid: int) -> dict:
     return out
 
 
+def open_asks(sim, aid: int) -> list[dict]:
+    """The asks aimed at `aid` that still wait on its answer (player-ask-1), the engine's own records, in their order:
+    `aid` is the body the player holds and the ask's hour isn't up (one at `until` times out first: step() settles it
+    before any act applies). The view's `asks` are these, and the live runner's rest refusal reads them alone, so no
+    whole view is built for it (Engine 158, §3.5). Read them, don't change them."""
+    p = sim.state.get("player", {})
+    tick = sim.state["tick"]
+    return [q for q in p.get("asks", []) if p["agent"] == aid and q["until"] > tick]
+
+
 def view(sim, aid: int, cache: dict | None = None) -> dict:
     """The villager at the current view tick, as the spec's whitelist. `offer` is what a deliberation would
     be offered from here (Sim._view, _situation and _offer, as _player_deliberate computes it); the engine
@@ -194,7 +204,8 @@ def view(sim, aid: int, cache: dict | None = None) -> dict:
                      "place": agents[o]["place"], "pos": _pos(sim, agents[o]), "route": _route(agents[o]["route"]),
                      **going.get(o, {}), **_sick(sim, agents[o]),
                      **({"reach": True, "asleep": agents[o]["asleep"], **_carries(sim, a, agents[o])}
-                        if sim.reach(a, agents[o]) else {})}
+                        if sim.reach(a, agents[o]) or sim._waits_inside(a, agents[o]) else {})}  # Engine 158 (P1): or
+                    # halted by your line inside your place, as the engine holds it (Movement._near)
                     for o in sight if o not in here]
            + [{"id": o, "name": agents[o]["name"], "role": agents[o]["role"], "place": None,
                "pos": g["track"][0][1:], "route": None, **g}  # not in sight yet: where it will first be seen
@@ -208,8 +219,7 @@ def view(sim, aid: int, cache: dict | None = None) -> dict:
                      "says": says(sim.events, _ev(sim.events[q["event"]]), aid),
                      **{k: q[k] for k in ("what", "price", "gives", "gets", "paid") if k in q},
                      **({"question": sim.events[q["event"]].data["question"]} if q["action"] == "sayback" else {})}
-                    for q in st.get("player", {}).get("asks", [])
-                    if st["player"]["agent"] == aid and q["until"] > tick]}  # one at `until` times out first
+                    for q in open_asks(sim, aid)]}
     it = a["intent"]
     if it:  # its own mind's words: what this body meant to do (Steering, 2026-11-10; never another's)
         out["intent"] = {"goal": it["goal"], "i": it["i"],
@@ -591,8 +601,9 @@ def scrub(e: dict, aid: int, log=None, near: set | None = None) -> dict:
     words for an act aimed at this villager. reach-1: given `near`, an event by someone outside it that doesn't
     name this villager carries only what SIGHT lists: that it moved or spoke, never the words. hold-2: nor does an
     answer the engine marked `apart` (spoken once this villager had walked out of reach). living-1: a villager's own
-    line (`spoke`) reaches a client as a line said aloud (`voiced`), which it already draws."""
-    e = living_shown(e)
+    line (`spoke`) reaches a client as a line said aloud (`voiced`), which it already draws; given the log, an answer
+    only where it answers its own listener (Engine 158, P2 §3.10: sim_living.shown)."""
+    e = living_shown(e, log)
     if e["actor"] == aid:  # its own, with its own intent's goal and steps (what it meant to do)
         data = {k: v for k, v in e["data"].items() if k not in ("stream", "index", "pick_stream", "jitter_min")}
         if e["kind"] == "missed" and "other" in data and not (isinstance(data["other"], dict)

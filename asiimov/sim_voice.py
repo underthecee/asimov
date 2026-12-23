@@ -48,8 +48,13 @@ HEARD_NOTHING = " You do nothing more about it now."
 # first-hand source the log never held): where the listener had heard what it is told before, its heard turn says
 # from whom and when, beside what it now knows: from the claim it holds where that isn't this telling's (heard_again),
 # else from the first line said aloud to it about the claim before this one (heard_before). A claim told again with
-# fewer hops, or as fresh, takes the place of the one held (R9), so the log is what still knows. A seam: False for 155.
+# fewer hops, or fresher, takes the place of the one held (R9), so the log is what still knows. A seam: False for 155.
 HEARD_AGAIN = True
+# Engine 158 (F6's 119 named tellers, the Wave E check-1 audit §6.3): a third source, where neither of those finds one:
+# the first telling (a talk's `claims`, or a `told`) that passed the claim to the listener from someone it names, before
+# the line, other than this telling (heard_earlier). Most such tellings were never said aloud, or only after the line
+# or apart, so heard_before missed them, and a later telling had taken the claim's place. A prompt seam: False for 157.
+HEARD_EARLIER = True
 
 
 def heard_when(tick: int, now: int) -> str:
@@ -79,6 +84,36 @@ def heard_before(events, listener: int, origin: int, upto: int):
         if e.kind == "voiced" and e.data.get("turn") == "pass" and e.data.get("to") == listener \
                 and e.data.get("claim") == origin and not e.data.get("apart"):
             return e
+    return None
+
+
+def heard_earlier(events, listener: int, origin: int, upto: int, told_in: int, quoted: int | None = None):
+    """Engine 158 (F6): the first telling before event `upto` that passed the claim begun at event `origin` to
+    `listener` from someone it names, other than the telling `told_in`, as (the teller's id, that talk or `told`); or
+    None. A talk passes claims in its `claims` ([[to, the teller's claim id]], the other of the pair telling) and a
+    `told` in its `claim` (its actor telling). A claim's id is the event that gave it, so each passing is traced back to
+    the origin through the tellings before it, and its hop counted. A pass at hop `quoted` or past it (the relay stake's
+    quoted hops) is hearsay, unless a tell delivered it: the listener heard people say it, and names nobody
+    (Claims._pass). Whether the listener took the claim up doesn't matter: it was told, and its notes say by whom."""
+    if not (HEARD_AGAIN and HEARD_EARLIER):
+        return None
+    hops = {}  # (holder, the event that gave it the claim) -> its hop, for every passing of this origin so far
+    for i in range(origin + 1, min(upto, len(events))):  # nothing before its first cause speaks of it
+        e = events[i]
+        if e.kind == "talk":
+            pair = (e.actor, e.data["with"])
+            passes = [(x, pair[1] if x == pair[0] else pair[0], cid, False) for x, cid in e.data.get("claims", ())]
+        elif e.kind == "told":
+            passes = [(e.data["to"], e.actor, e.data["claim"], True)]
+        else:
+            continue
+        for x, y, cid, relay in passes:
+            h = 0 if cid == origin else hops.get((y, cid))
+            if h is None:
+                continue  # another claim's passing
+            hops[(x, i)] = h + 1
+            if x == listener and i != told_in and (relay or quoted is None or h + 1 < quoted):
+                return y, e
     return None
 
 
@@ -282,6 +317,10 @@ class Voice:
             first = heard_before(self.events, a["id"], c["origin"], q["event"]) if not again else None
             if first is not None:
                 again = f" You heard this already, from {agents[first.actor]['name']} {heard_when(first.tick, tick)}."
+            elif not again:  # Engine 158: else the first telling that reached it, said aloud or not (heard_earlier)
+                told = heard_earlier(self.events, a["id"], c["origin"], q["event"], told_in, len(self._relay()["quote"]))
+                if told is not None:
+                    again = f" You heard this already, from {agents[told[0]]['name']} {heard_when(told[1].tick, tick)}."
             fact = again + fact
             come = q.get("come")  # relay-3 (R3): what the engine drew at the `told` this turn answers, if it drew
             if come:  # come-held-at-turn: read again at the turn's own tick, which may be ticks after the `told`; a
