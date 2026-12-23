@@ -517,10 +517,11 @@ class Claims:
         self._met(y, x["id"])
         self._met(x, y["id"])
         if r.get("ask") and self._come() is not None:
-            drawn = self._come_draw(x, r, tid)
-            for q in self.state.get("voice", []):  # R3: where the delivery is said aloud, the hearer's turn states it
-                if drawn and q["event"] == tid:
-                    q["come"] = drawn
+            if self._come_draw(x, r, tid) is not None:
+                # Queue only the question. The answer can change before the hearer speaks.
+                for q in self.state.get("voice", []):
+                    if q["event"] == tid:
+                        q["ask"] = r["ask"]
         return tid
 
     # ------------------------------------------------------------------ relay-3: a heard request becomes an act
@@ -535,17 +536,9 @@ class Claims:
         return _clamp(self._come()["base"] + x["traits"]["agreeableness"] // 2 + self._rel(x, asker["id"])["affinity"] // 4)
 
     def _come_draw(self, x: dict, r: dict, tid: int) -> str | None:
-        """relay-3 (R2): the request tell `r` carried has reached its hearer `x` (the `told` event `tid`). One keyed
-        draw on (the line's origin, the hearer) decides whether it comes. A yes is a `come` event and a record in x's
-        state, an errand in its free time from here on (_come_due); a no writes nothing. The request is drawn once
-        for a line and a hearer: told it again, by a second teller, `x` neither goes twice nor changes its mind,
-        for as long as it holds how the first went. A sick hearer isn't drawn (Steering 2026-12-04 00:30Z): the
-        sick run no errand, so a yes would be a visit that lapses; told again once it is well, it is drawn as
-        usual. relay-3b (C): while a draw about this asker holds (_come_held), any line told answers as it drew and
-        nothing new is written; where a yes to this asker is still open (its errand outlived the bedtime that ended
-        its draw), a later day's line holds yes again and rolls nothing (Review at #141). Returns "yes" or "no", the answer that now holds, or None where nothing was drawn."""
-        agents, tick = self.state["agents"], self.state["tick"]
-        asker = agents[r["for"]]
+        """Keep the first answer until bedtime. Private living recipients choose once per asker in _commit.
+        A pending answer flags the later voice turn to read the actual held choice when it speaks."""
+        asker = self.state["agents"][r["for"]]
         if str(x["id"]) in self.state.get("sick", {}).get("ill", {}):
             return None
         held = self._come_held(x, asker["id"])
@@ -557,17 +550,34 @@ class Claims:
             return "yes"
         if any(c["origin"] == r["origin"] for c in x.get("comes", [])):
             return None
+        if self._wanting(x) and self._talk_params()["consent"] == "private":
+            visits = self.visits.setdefault(x["id"], {})
+            if asker["id"] not in visits:
+                think = self._talk_params()["think"]
+                data = {"with": asker["id"], "move": claim_rules.COME_ASK, **({"think": think} if think else {})}
+
+                def land(eid, out):
+                    answer = (out or {}).get("answer")
+                    if answer in ("yes", "no") and self._come_held(x, asker["id"]) is None:
+                        self._come_answer(x, r, tid, answer, [tid, eid], {})
+
+                # Attempts 0..15 are other calls. Multiple senders can reach one recipient in a tick.
+                visits[asker["id"]] = self._private_request(x, asker, tid, data, 16 + asker["id"], land)
+            return "pending"
         stream = f"come:{r['origin']}:{x['id']}"
         roll, limit = self.rng.at(stream, 0, 0, 999), self._come_limit(x, asker)
-        if roll >= limit:
-            x.setdefault("drawn", []).append({"to": asker["id"], "drawn": "no", "event": tid})
-            return "no"
-        eid = self._emit("come", "rule", x["id"], {"to": asker["id"], "stream": stream, "roll": roll, "limit": limit}, [tid])
-        x.setdefault("comes", []).append({"to": asker["id"], "origin": r["origin"], "event": eid, "tick": tick,
-                                          "via": self.events[tid].actor})  # relay-3b (D): who told it, for the `came`
-        x.setdefault("drawn", []).append({"to": asker["id"], "drawn": "yes", "event": tid})
-        self._note(x["id"], f"mean to go and find {asker['name']}, who asked for me")
-        return "yes"
+        return self._come_answer(x, r, tid, "yes" if roll < limit else "no", [tid],
+                                 {"stream": stream, "roll": roll, "limit": limit})
+
+    def _come_answer(self, x, r, tid, answer, parents, basis):
+        x.setdefault("drawn", []).append({"to": r["for"], "drawn": answer, "event": tid})
+        if answer == "yes":
+            eid = self._emit("come", "rule", x["id"], {"to": r["for"], **basis}, parents)
+            x.setdefault("comes", []).append({"to": r["for"], "origin": r["origin"], "event": eid,
+                                              "tick": self.state["tick"], "via": self.events[tid].actor})
+            asker = self.state["agents"][r["for"]]
+            self._note(x["id"], f"mean to go and find {asker['name']}, who asked for me")
+        return answer
 
     def _come_facts(self, a: dict, sp: dict) -> str:
         """relay-3b (A): the answer's tail to `sp`, who asked for `a` to come: the draw while it holds, in the hearer's

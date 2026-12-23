@@ -63,7 +63,7 @@ def tw_anchor(read: dict, text: str, speaker: str, listener: str, hour_now: int,
             or (where == home(listener) and where != home(speaker) and not home_carried("listener", text, listener)):
         held["where"] = NO_PLACE
         unsaid.append("where")
-    if read["day"] != NO_PLACE and not day_carried(read["day"], text, day_now):
+    if read["day"] != NO_PLACE and not day_carried(read["day"], text, day_now, hour_now):
         held["day"] = NO_PLACE
         unsaid.append("day")
     if read["hour"] != NO_PLACE and int(read["hour"]) not in hours_carried(text, hour_now):

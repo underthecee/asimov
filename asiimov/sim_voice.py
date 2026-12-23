@@ -242,10 +242,8 @@ class Voice:
             said = _quotable(self.events[q["event"]].data["says"], SAY_MAX)
             fact = f" You know {agents[c['by']]['name']}." if c["by"] in self._met_in_person(a) else \
                 f" You have never met {agents[c['by']]['name']}."
-            come = q.get("come")  # relay-3 (R3): what the engine drew at the `told` this turn answers, if it drew
-            if come:  # come-held-at-turn: read again at the turn's own tick, which may be ticks after the `told`; a
-                # promise to come kept meanwhile (G2), or a draw that ended at a bedtime, no longer holds
-                come = self._come_held(a, c["by"])
+            # The decision may have landed after the pass, or expired before this turn.
+            come = self._come_held(a, c["by"]) if q.get("ask") == claim_rules.COME_ASK else None
             asked = HEARD_COME[come].format(asker=agents[c["by"]]["name"]) if come else ""
             situation = self._situation(a, view, "heard", heard_tail(o["name"], said, claim, fact, asked))
             if come:  # the reply's first field, and its one value (llm.schema_for)
@@ -310,7 +308,7 @@ class Voice:
         if far:  # said across town: the listener didn't hear it, so it has nothing to answer (its share stays spent)
             return
         self.state.setdefault("voice", []).append({"k": "heard", "by": q["to"], "to": a["id"], "origin": q["origin"],
-                                                   "event": vid, **({"come": q["come"]} if q.get("come") else {})})
+                                                   "event": vid, **({"ask": q["ask"]} if q.get("ask") else {})})
 
     def _said_back(self, a: dict, q: dict, eid: int, out: dict | None):
         """The listener's answer: its words back, a second `voiced`, its causes the call, the teller's line it

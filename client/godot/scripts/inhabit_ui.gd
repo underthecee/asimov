@@ -82,7 +82,7 @@ static func _thing_receipt(d: Dictionary, me_id: int, names: Dictionary) -> Stri
 
 
 # hold-2: the engine's reasons on a receipt that went through and moved food, coin or a thing.
-const GOODS_WHY := ["gave", "sold", "kin gave food", "bought", "supplied", "took", "dropped", "handed", "picked", "stolen",
+const GOODS_WHY := ["gave", "paid", "sold", "kin gave food", "bought", "supplied", "took", "dropped", "handed", "picked", "stolen",
 		"bought good", "sold good"]  # economy-1: a good bought from its maker or at the stall, or sold to the stall
 
 
@@ -393,12 +393,23 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 	return ""  # act (the button press itself), day_rhythm, intent_* bookkeeping
 
 
+static func payment_line(d: Dictionary, mine: bool, who: String) -> String:
+	var good := str(d["action"]).trim_prefix("give_")
+	var pays := int(d["pays"])
+	var extra := int(d.get(good, pays)) - pays
+	var lead := "You paid %s" % who if mine else "%s paid you" % who
+	var gift := " plus %d %s as a gift" % [extra, good] if extra > 0 else ""
+	return "%s %d %s toward the debt%s" % [lead, pays, good, gift]
+
+
 static func _receipt(e: Dictionary, d: Dictionary, mine: bool, a: String, me: Dictionary, names: Dictionary) -> String:
 	var me_id := int(me.get("id", -1))
 	var why := str(d.get("why", ""))
 	var said: String = WHY.get(why, why)
 	if "%d" in said:
 		said = said % int(d.get("food", 0))
+	if why == "paid" and d.get("ok", false):
+		return payment_line(d, mine, _who(d["to"], me_id, names) if mine else a) + "."
 	var doing: String = DOING.get(str(d.get("action", "")), str(d.get("action", "")).replace("_", " "))
 	if not mine:  # someone's act aimed at this villager; its mind decided the ask, and your villager's nature the answer
 		var line := "%s %s" % [a, ASKED.get(str(d.get("action", "")), "tried to " + doing + " with you")]
@@ -533,6 +544,8 @@ static func promise_line(e: Dictionary, me_id: int, names: Dictionary) -> String
 		return "[color=#80d080]%s[/color]" % line if mine else line
 	var to := _who(d.get("to"), me_id, names)
 	var to_me: bool = d.get("to") != null and int(d["to"]) == me_id
+	if e["kind"] in ["kept", "mended"] and d.has("payments") and (by_me or to_me):
+		return Promises.payoff(by_me, to if by_me else a, Offer.words(d["gives"], {}), e["kind"] == "mended") + "."
 	# G2: a promise to come hands nothing over (its `kept`, `mended` and `breach` name an empty side; its `missed` says so)
 	var side = d.get("owed", {}) if e["kind"] == "breach" else d.get("gives")
 	var come: bool = d.get("come", 0) == 1 if e["kind"] == "missed" else side is Dictionary and Offer.empty(side)

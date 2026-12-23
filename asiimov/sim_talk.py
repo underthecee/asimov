@@ -6,7 +6,6 @@ there stays there. The methods were moved here whole from sim.py on 2026-12-03; 
 for byte what they were.
 """
 import re
-import json
 from collections import defaultdict
 
 from .claims import COME_ASK, asks_come, day_name
@@ -153,10 +152,13 @@ def decide_ask(name: str, move: str, price, think: int = 0) -> str:
     The ask is stated as it would stand, not as an "if" (Steering 2026-11-19 12:36Z: asked "would you ... if they
     asked for it", 32B said yes to .02 of 240). The answer is used only once a line has been heard as an ask."""
     first = (f" thought is what goes through your mind first, in {THINK_ASK[think]}. Nobody hears it." if think else "")
-    if move == "wants_to_buy_food":
-        return (f" {name} offers {price} coin for 1 of your food. Would you sell it to them now?{first}"
-                " answer is your own choice: yes or no.")
-    return f" {name} asks you for 1 of your food. Do you hand it to them now?{first} answer is your own choice: yes or no."
+    if move == COME_ASK:
+        ask = f"{name} asks you through a messenger to come and find them in your free time. Will you go?"
+    elif move == "wants_to_buy_food":
+        ask = f"{name} offers {price} coin for 1 of your food. Would you sell it to them now?"
+    else:
+        ask = f"{name} asks you for 1 of your food. Do you hand it to them now?"
+    return f" {ask}{first} answer is your own choice: yes or no."
 
 
 ID_REF = re.compile(r"#(\d+)\b")
@@ -444,22 +446,29 @@ class Talk:
         t["talk_private"] = held
 
     def _decide_prompt(self, t: dict, sp: dict, move: str, price, facts: list) -> tuple[str, dict]:
-        """The private decision's prompt (spec §3.2). Every byte is the engine's: the soul, the engine's own line
-        on the speaker, the time and place, the holdings, the two facts it can see of the speaker, today's record
-        and the question. Never the speaker's words, nor any section that could hold them or a mind's text."""
+        """Private consent uses engine facts only. A messenger brings the request, without sight of the asker."""
         tick = self.state["tick"]
         m = (tick % TICKS_PER_DAY) * 10
         rel = t["relationships"].get(str(sp["id"]), {})
         known = f"- {sp['name']}: affinity {rel.get('affinity', 0)}" + (f", {rel['note']}" if rel.get("note") else "")
-        kin = sp["id"] in self.state["families"][t["family"]]["members"]
-        rec = self._talk_record(t, sp["id"])
+        if self._feels(t):
+            known += "\n\n" + self._feel_block(t, sp["id"], private=True)
+            on = next((x.get("on") for x in t["life"].get("aims", ()) if x["who"] == sp["id"]), None)
+            if on:
+                for subject, (_, side) in self._aim_sides(t, {sp["name"]: sp["id"]}).items():
+                    if side == on:
+                        known += f"\nOne of my aims concerns {subject}."
+        think = self._talk_params()["think"]
         situation = (f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. You are at {t['place']}. "
-                     f"Hunger {t['needs']['hunger']}/1000. You carry {t['inv']['food']} food and {t['inv']['coin']} coin. "
-                     f"{sp['name']} ({sp['role']}{', your family' if kin else ''}) is here with you. "
-                     f"They carry {'food' if facts[0] else 'no food'}." + (" They look hungry." if facts[1] else "")
-                     + self._tail_owed(t, sp, talk_record_line(sp["name"], rec["yes"], rec["no"]))  # contract-1
-                     + decide_ask(sp["name"], move, price, self._talk_params()["think"]))
-        return assemble_decide(t, known, situation, think=bool(self._talk_params()["think"]))
+                     f"Hunger {t['needs']['hunger']}/1000. You carry {t['inv']['food']} food and {t['inv']['coin']} coin.")
+        if move != COME_ASK:
+            kin = sp["id"] in self.state["families"][t["family"]]["members"]
+            rec = self._talk_record(t, sp["id"])
+            situation += (f" {sp['name']} ({sp['role']}{', your family' if kin else ''}) is here with you. "
+                          f"They carry {'food' if facts[0] else 'no food'}." + (" They look hungry." if facts[1] else "")
+                          + self._tail_owed(t, sp, talk_record_line(sp["name"], rec["yes"], rec["no"])))
+        situation += decide_ask(sp["name"], move, price, think)
+        return assemble_decide(t, known, situation, think=bool(think))
 
     def _talk_decide(self, t: dict, sp: dict, sid: int, move: str | None, price, rolled: bool = False):
         """text-1: when the player's line `sid` lands on `t` in a held world, decide once for the day whether `t`
@@ -505,13 +514,16 @@ class Talk:
                                                            "roll": roll, "limit": limit}, [sid]), answer)
             return
         assert t["id"] not in self.decides, "one line lands on a listener per tick"
-        prompt, counts = self._decide_prompt(t, sp, move, price, facts)
-        view = {"role": t["role"], "traits": json.loads(json.dumps(t["traits"])), "decide": dict(data)}
-        req = MindRequest("decide", t["id"], self.state["tick"], prompt, prompt_hash(prompt), view,
-                          attempt=DECIDE_ATTEMPT)
         # Anything but a parsed yes is a no (spec §3.2): a failed call never gives.
-        self.decides[t["id"]] = (req, [sid], sum(counts.values()), {"kind": "decide", "attempt": DECIDE_ATTEMPT, **data},
-                                 lambda eid, out: hold(eid, "yes" if (out or {}).get("answer") == "yes" else "no"))
+        self.decides[t["id"]] = self._private_request(
+            t, sp, sid, data, DECIDE_ATTEMPT,
+            lambda eid, out: hold(eid, "yes" if (out or {}).get("answer") == "yes" else "no"))
+
+    def _private_request(self, t, sp, parent, data, attempt, apply):
+        prompt, counts = self._decide_prompt(t, sp, data["move"], data.get("price"), data.get("facts", []))
+        view = {"role": t["role"], "traits": dict(t["traits"]), "decide": dict(data)}
+        req = MindRequest("decide", t["id"], self.state["tick"], prompt, prompt_hash(prompt), view, attempt=attempt)
+        return req, [parent], sum(counts.values()), {"kind": "decide", "attempt": attempt, **data}, apply
 
     def _settle_talk(self, t: dict, occ: dict, eid: int, answer: str, withheld: str | None = None,
                      decided: int | None = None, typed: bool = False, bought: int | None = None, paid: int = 0,

@@ -312,7 +312,7 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "127"  # 127 (automatic, main + 1 at merge, joon 2026-12-11 05:42Z; provisional, after vow-past = 126, #258) = aim_comes, an intention about a promise to come ends once that promise is over, Core 1 bar 2 (Steering 2026-12-12 00:04Z point 3b, plan/three-cores-steering.md; results/raw/mind/paid-run-2/README.md: in the arm with `cause`, 16 of 26 comes kept left a meeting intention open an hour or more, 22 of 44 written by the turn that asked about the come, and the 3 replies that said "as promised" of a meeting no promise stood for came from two such). Behind the living stake's row `aim_comes`, which rides aim_on's key (--living-aim-on, with --living-triggers wants; off by default, outside --sandbox): where the ledger holds an open promise to come between a wanting villager and someone it may name, its turn also offers "my promise to come to NAME" or "NAME's promise to come to me", the mind's choice and never read from its words (sim_living._aim_sides). Once no promise to come is open that way, kept or broken (or, a meeting's other half, fallen away with the first's breach), the intention ends at the tick's end ("settled", citing what ended the last of them; Living._side_cleared), wakes its holder no more, and a note tells the holder ("my promise to come to NAME is over; I no longer mean to: ..."). invariants.wants_violations holds it to the log. A world without the row (124's aim_on worlds included) differs from 125 by the engine name alone.
+ENGINE_VERSION = "130-review"  # Private visit decisions and immediate performance of promises.
 # 126 = vow-past (#258; automatic, main + 1 at merge, joon 2026-12-11 05:42Z), after part B (125, #255) = vow-past, a question about a coming that already happened asks no one to come (Steering 2026-12-11 23:55Z and 23:59Z, plan/three-cores-steering.md), keyed on nothing: contracts.vow_asked sets aside the clause of did/have/had you + a word for the coming itself ("Did you come by to see me yesterday?"), as it sets aside a relayed ask; "Did you say you'd come tomorrow?" still asks. Paid run 2's past-visit question booked 4 comes from replies (2 promising nothing, 2 an "as promised" the ledger never held; results/raw/mind/paid-run-2/booked-labels.jsonl 1729c982), paid run 1's once. Worlds whose player asks such a question differ where a villager answers it: no vow reading.
 # 125 = Part B (#255, merged 2026-12-12 00:35:08Z; automatic, main + 1 at merge), after aim_on (124, #254) = part B, a give toward a debt pays it; Steering 2026-12-11 15:35Z (plan/three-cores-steering.md, "plan-step gives"), keyed on nothing. A villager's own give (a plan or turn step, never a body a player holds, nor a gift handed back) of a good it owes the one it hands it to is paid toward that debt, picked in `settle`'s order among the debts that owe that good (only within the good: settle may hand another good first): the open clause due soonest that owes that good, else the latest word broken and not made good (never the player's half of a meeting, nor a clause on the player's own word). Same good only. The receipt says so (why "paid", `toward` the clause, `pays` how much counted); partial payments add up (the open clause owes what is left; a breach names the clause as made, and what it still owes is that less what was paid); what is past the debt is a gift; a debt paid in full closes `kept`, or `mended` if it was broken, at once, citing the give and moving nothing more; every `kept` and `mended` names the gives that paid toward it (`payments`) and moves only what is left. Both minds note it. The paid run had 27 plan-step give_coin, 5 to a creditor and 5 repaying, and the ledger moved on none (results/raw/ledger-core/paid-run-acts/). invariants.paid_violations follows every clause of goods from the log (Debts) and holds the state to it.
 # 124 = aim_on (#254, merged 2026-12-12 00:16:47Z; automatic, main + 1 at merge, joon 2026-12-11 05:42Z), after remembered days (123, #253) = aim_on, an intention ends once the debt it is about is clear, Core 1 bars 2 and 3 (Steering 2026-12-11 17:33Z, plan/three-cores-steering.md; results/raw/mind/aims-outlive-debts/: in paid run 1's wants worlds 9 of 15 intentions about a debt outlived it, and 5 gives to the one paid followed). Behind the living stake's row `aim_on` (--living-aim-on, with --living-triggers wants; off by default, outside --sandbox): where the ledger holds a debt of goods between a wanting villager and someone it may name, its turn offers the side ("what I owe NAME", "what NAME owes me", or none) its intention is about, the mind's choice and never read from its words (sim_living._aim_sides); kept with the intention where the ledger still holds that side as the reply lands. Once nothing is owed on that side (no open clause of goods, no word of goods broken and not made good, whatever closed it), the intention ends at the tick's end ("settled", citing the kept or mended that cleared it; Living._aims_scan), wakes its holder no more, and a note tells the holder ("I owe NAME nothing now; I no longer mean to: ..."). A part payment or a breach ends nothing. invariants.wants_violations holds it to the log. With it rides the ledger thread's sale-apart fix (fafa417), a fault the mind thread found reachable on 122: a buyer's yes to a quote, given once the body has parted from the seller, was filed "not together" yet settled as a sale that failed, a `deal` citing a yes that went nowhere, which invariants.deal_violations reads as a typed sale without the buyer's yes. Now a yes given apart is no sale: the quote ends in a sell_to receipt "not together" citing it (Talk._quote_settle; verbs.QUOTE_END), and deal_violations holds that end to a yes apart. A world without the row differs from 123 by the engine name alone, except where a yes to a quote lands apart (talk key `buy`, in --sandbox).
@@ -576,6 +576,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self.player_pending: dict[int, tuple] = {}  # agent id -> a player act to apply in _commit (no mind call)
         self._own_tiles: dict[str, list] = {}  # place -> its own tiles, filled as bodies stand there (derived from the map)
         self.decides: dict[int, tuple] = {}  # text-1: listener id -> (request, parents, prompt tokens, data, apply)
+        self.visits: dict[int, dict] = {}  # recipient -> asker -> private request, once per pair this tick
         self.chooses: dict[int, tuple] = {}  # choose-1: villager id -> (request, prompt tokens, data, apply)
         self.lives: list = []  # living-1: this tick's turn and dawn calls: (villager id, request, parents, prompt tokens, apply)
         self.reads: dict[int, tuple] = {}  # typed-acts: listener id -> (request, parents, prompt tokens, data, land)
@@ -604,7 +605,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         """Everything needed to continue this world from the next tick, as JSON. Taken between ticks.
         Serialize it without sort_keys, so a rule that iterates a dict sees the same order after restore."""
         assert not self.pending and not self.player_pending and not self.decides and not self.chooses \
-            and not self.reads and not self.lives, "snapshots are taken between ticks"
+            and not self.reads and not self.lives and not self.visits, "snapshots are taken between ticks"
         return {"engine": ENGINE_VERSION, "seed": self.seed, "order": self.order, "tick": self.state["tick"],
                 "n_events": len(self.events), "hash": self.state_hash(), "state": self.state,
                 "rng": self.rng.counters,
@@ -917,27 +918,26 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         lately = self._lately(a, view["occasion"]["who"]) if kind == "answer" else ""  # its last lines with them
         # mind-wants (the shared agenda): a wanting villager answers knowing what it means to do, as its turns do
         aims = self._aims_block(a) if kind == "answer" and self._wanting(a) else ""
-        prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions,
-                                         move=kind == "answer" and bool(view.get("answers")),
-                                         gives=kind == "answer" and bool(view.get("gives")), tell=tell, told=heard,
-                                         states=states, promises=mine, own=own, feel=feel, lately=lately, aims=aims)
+
+        def render(text: str, *, move: bool = False, gives: bool = False, fields: list = states) -> tuple[str, dict]:
+            # Every wording of this answer uses the same memories. Private consent is a separate decision.
+            return assemble_prompt(a, self.state, kind, text, actions=actions, move=move, gives=gives, tell=tell,
+                                   told=heard, states=fields, promises=mine, own=own, feel=feel, lately=lately, aims=aims)
+
+        prompt, counts = render(situation, move=kind == "answer" and bool(view.get("answers")),
+                                gives=kind == "answer" and bool(view.get("gives")))
         raw_told = told if kind == "answer" else {}  # contract-1c: the tails, before they become prompts
         if kind == "answer" and told:  # text-1: the same prompt with each thing a hearing can find stated in the tail
             # (each fits "Here:" to its own room, on a copy: what the request's own prompt showed stays the view's)
-            told = {g: assemble_prompt(a, self.state, kind, fit(t), tell=tell, told=heard, states=states,
-                                       promises=mine, own=own, feel=feel, lately=lately, aims=aims)[0]
-                    for g, t in told.items()}
+            told = {g: render(fit(t))[0] for g, t in told.items()}
             view["typed"]["told"] = {g: prompt_hash(p) for g, p in told.items()}
         if kind == "answer" and hear is not None:  # contract-2: the hearing's prompt, as text-1's plain held yes is built
-            hear = assemble_prompt(a, self.state, kind, self._situation(a, bare, kind, hear, free),
-                                   gives=True, tell=tell, told=heard, states=states, promises=mine, own=own, feel=feel,
-                                   lately=lately, aims=aims)[0]
+            hear = render(self._situation(a, bare, kind, hear, free), gives=True)[0]
             view["typed"]["hearing" if hearing else "hear"] = prompt_hash(hear)
         buy = None
         if sale is not None:  # buy-words: the line to read, and the prompt its words are written on if it asks to buy
             b = view["typed"]["buy"]
-            b_prompt = assemble_prompt(a, self.state, kind, fit(sale), move=True, tell=tell, told=heard, states=states,
-                                       promises=mine, own=own, lately=lately)[0]
+            b_prompt = render(fit(sale), move=True)[0]
             buy = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "answers": list(b["answers"]),
                    "prompt": b_prompt}
             if b["answers"] == ["yes"]:  # two-step buy: its yes is the engine's quote, and no words are asked for it
@@ -954,9 +954,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             view["typed"]["owe"] = {"line": pick, **({"kept": kept.id} if kept is not None else {})}
         elif settled is not None:  # contract-1c: the same prompts with the settled answer stated, for a reading's yes
             t_yes, field = settled
-            ask = lambda t, gives: assemble_prompt(a, self.state, kind, fit(t), gives=gives, tell=tell, told=heard,
-                                                   states=states + [field], promises=mine, own=own, feel=feel,
-                                                   lately=lately, aims=aims)[0]
+
+            def ask(t: str, gives: bool) -> str:
+                return render(fit(t), gives=gives, fields=states + [field])[0]
+
             owe = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "hands": [field],
                    "prompt": ask(t_yes, bool(view.get("gives")))}
             if told:  # and each a hearing can find, as text-1 words them
@@ -1167,6 +1168,16 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         for eid in shadow:
             req, reply = interps[eid]
             self._interp_land(req, reply, _parse(reply))
+
+        # A messenger can arrive in an errand before commit or in a conversation after the other replies.
+        self._talk()
+        if self.visits:
+            visits = [entry for aid in self._order(self.visits) for entry in self.visits[aid].values()]
+            replies = iter(dispatch(self.mind, [entry[0] for entry in visits], self.workers))
+            for req, parents, prompt_tokens, data, apply in visits:
+                reply = next(replies)
+                apply(self._emit_mind(req, reply, data, parents, prompt_tokens), _parse(reply))
+            self.visits.clear()
 
     def _emit_mind(self, req: MindRequest, reply, data: dict, parents, prompt_tokens: int) -> int:
         return self._emit(f"mind_{req.kind}", "mind", req.agent_id, data, parents, mind={
@@ -1414,7 +1425,6 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 self._maybe_turn(a, occupancy)  # living-1: a turn of its own, where the engine's occasions left room
 
         self._commit(late, during)
-        self._talk()
         self._feel_scan()  # living-3: who spoke with whom this tick, a day of talking for each
         self._aims_scan()  # aim_on: an intention about a side of the ledger now clear ends, noted
         for a in agents:  # what everyone awake at the market saw of its stock as the tick ended (walkers: None)

@@ -14,7 +14,7 @@ const LIFE_S := 4.2        # how long a ledger cue lingers before fading away
 const FADE_IN_S := 0.18
 const FADE_OUT_S := 1.2
 const MAX_LEN := 72        # one quiet line at a glance
-const LEDGER_RECEIPTS := ["give_food", "give_coin", "hand", "agree", "decline", "settle"]
+const LEDGER_RECEIPTS := ["offer", "give_food", "give_coin", "hand", "agree", "decline", "settle"]
 const REFUSED_GIVE_WHY := ["no food to give", "no coin to give", "nothing to give"]
 const ASK_SETTLE_ACTS := ["ask_food", "ask_kin", "buy_from", "trade"]
 
@@ -74,6 +74,9 @@ static func from_event(e: Dictionary, me_id: int, names: Dictionary, kinds: Dict
 	var tick := int(e.get("tick", 0))
 	var actor := int(e["actor"]) if e.get("actor") != null else -1
 	var mine := actor == me_id
+	if kind in ["kept", "mended"] and d.has("payments") and _involves(e, me_id):
+		var other := _other(e, me_id)
+		return _cue(Promises.payoff(mine, _first(names, other), _goods(d["gives"]), kind == "mended"), "good", other)
 	match kind:
 		"contract":
 			var parties = d.get("parties", [])
@@ -89,9 +92,10 @@ static func from_event(e: Dictionary, me_id: int, names: Dictionary, kinds: Dict
 			var who := _first(names, who_id)
 			var what := _clause_goods(clause)
 			var lead := ("Promise recorded · you owe %s %s" % [who, what]) if by == me_id else ("Promise recorded · %s owes you %s" % [who, what])
-			var due := _due_short(clause, tick, per_day)
-			var full := lead + (" " + due if due != "" and (lead + " " + due).length() <= MAX_LEN else "")
-			return _cue(full, "promise", who_id)
+			var due := Promises.by(clause, tick) if clause.get("at") != null else _due_short(clause, tick, per_day)
+			if (lead + " " + due).length() > MAX_LEN:
+				lead = lead.trim_prefix("Promise recorded · ")
+			return _cue(lead if due == "" else lead + " " + due, "promise", who_id)
 		"missed":
 			if not _involves(e, me_id):
 				return {}
@@ -172,9 +176,13 @@ static func from_event(e: Dictionary, me_id: int, names: Dictionary, kinds: Dict
 			var who := _first(names, other)
 			var why := str(d.get("why", ""))
 			if not d.get("ok", false):
+				if mine and act == "offer" and other >= 0 and why != "":
+					return _cue("Offer failed · %s" % why, "bad", other)
 				if mine and act in ["give_food", "give_coin", "settle"] and why in REFUSED_GIVE_WHY:
 					return _cue("Nothing moved · %s" % why, "bad", other)
 				return {}
+			if why == "paid" and act in ["give_food", "give_coin"]:
+				return _cue(Words.payment_line(d, mine, who), "good", other)
 			match act:
 				"give_food":
 					if why != "gave":

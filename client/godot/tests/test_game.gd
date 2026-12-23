@@ -115,9 +115,14 @@ func _init() -> void:
 	var acts := Game.items(view, 4, names).map(func(x): return x["action"])
 	check(acts == ["give_food", "give_coin", "settle", "buy_food", "work"], "the E list holds %s" % [acts])
 	var labels := Game.items(view, 4, names).map(func(x): return x["label"])
+	check(labels.has("Buy food · 3 coin each"), "market price missing: %s" % [labels])
 	check(labels.has("Give Ari Kaor 3 coin"), "give coin doesn't name the count it gives: %s" % [labels])
 	check(Game.items(view, -1, names).map(func(x): return x["action"]) == ["buy_food", "work"], "with nobody near, E lists a person's acts")
 	check(Game.items(view, 9, names).map(func(x): return x["action"]) == ["buy_food", "work"], "E lists acts on someone who isn't here")
+
+	for role in ["child", "elder", "farmer"]:
+		var jobs := Game.items(view, -1, names, -1, {}, null, true, {}, role)
+		check(jobs.any(func(it): return it.action == "work") == (role == "farmer"), "wrong work option for " + role)
 
 	# "Offer a deal": on the E list for whoever a line would go to, where the server lets you trade with them
 	acts = Game.items(view, 4, names, 4).map(func(x): return x["action"])

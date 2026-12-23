@@ -117,9 +117,19 @@ CLOCK = (re.compile(_B + r"(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?m\.?|p\.?m\.?|o'?clo
          re.compile(_B + r"quarter\s+(past|to|after)\s+" + _NUM + _E, re.I),
          re.compile(_B + _NUM + r"(?:\s+(in\s+the\s+(?:morning|afternoon|evening)|at\s+night|tonight|sharp|ish|"
                     r"o'?clock|thirty|fifteen|forty-?five)|-?ish|-(?:thirty|fifteen|forty-?five))" + _E, re.I))
-REL_HOURS = re.compile(_B + r"in\s+(?:about\s+|around\s+)?(an|a|one|1|two|2|(?:a\s+)?couple(?:\s+of)?|three|3|a\s+few|few"
-                       r"|four|4|half\s+an)\s+hours?" + _E, re.I)
-_REL = {"an": 1, "a": 1, "one": 1, "1": 1, "half an": 0, "two": 2, "2": 2, "three": 3, "3": 3, "four": 4, "4": 4}
+REL_HOURS = re.compile(_B + r"in\s+(?:about\s+|around\s+)?(\d{1,4}|" + "|".join(_WORDN)
+                       + r"|an|a|(?:a\s+)?couple(?:\s+of)?|a\s+few|few|half\s+an)\s+hours?" + _E, re.I)
+
+
+def _relative_hours(text: str, now: int) -> set[int]:
+    """Keep elapsed hours unwrapped until both the date and the clock have been checked."""
+    offsets = {"a": 1, "an": 1, "half an": 0, "a few": 3, "few": 3}
+    hours = set()
+    for m in REL_HOURS.finditer(text):
+        word = " ".join(m.group(1).lower().split())
+        offset = 2 if "couple" in word else offsets.get(word)
+        hours.add(now + (_n(word) if offset is None else offset))
+    return hours
 
 
 def _n(tok: str) -> int:
@@ -167,20 +177,20 @@ def hours_carried(text, hour_now: int) -> set:
         out.add(hour_now)
     if SOON_MINUTES.search(t):
         out.update({hour_now, (hour_now + 1) % 24})
-    for m in REL_HOURS.finditer(t):
-        k = re.sub(r"\s+", " ", m.group(1).lower()).strip()
-        n = 2 if "couple" in k else 3 if k in ("a few", "few") else _REL.get(k, 1)
-        out.update({(hour_now + n) % 24, (hour_now + n + 1) % 24})
+    for hour in _relative_hours(t, hour_now):
+        out.update({hour % 24, (hour + 1) % 24})
     return out
 
 
-def day_carried(day: str, text, day_now: int | None = None) -> bool:
+def day_carried(day: str, text, day_now: int | None = None, hour_now: int | None = None) -> bool:
     """Whether `text` carries the day `day` (interpret's today, tomorrow, day after tomorrow or another day; plans'
     "a later day" is another day). Any other value (not said) carries itself. A day named by its number ("on Day 2")
     carries the day it is, counted from `day_now`, the day the words were said as the clock names it (Review on #249:
     the world's own day names); without `day_now` it carries only a later day, as any day named by its number does."""
     t = _norm(text)
     named = {_n(m.group(1)) - day_now for m in DAY_NAMED.finditer(t)} if day_now is not None else set()
+    elapsed = {h // 24 for h in _relative_hours(t, hour_now)} if hour_now is not None else set()
+    named.update(elapsed)
     if day == "today":
         return bool(TODAY.search(t)) or 0 in named
     if day == "tomorrow":  # tomorrow itself, not the day after it
@@ -188,7 +198,7 @@ def day_carried(day: str, text, day_now: int | None = None) -> bool:
     if day == "day after tomorrow":
         return bool(AFTER_TOMORROW.search(t)) or 2 in named
     if day in ("another day", "a later day"):
-        return bool(LATER_DAY.search(t) or AFTER_TOMORROW.search(t))
+        return any(d >= 2 for d in elapsed) or bool(LATER_DAY.search(t) or AFTER_TOMORROW.search(t))
     return True
 
 

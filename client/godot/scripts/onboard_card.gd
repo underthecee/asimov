@@ -53,6 +53,8 @@ static func stakes(events: Array, me_id: int, my_family: int = -1) -> Dictionary
 						clauses[int(e.get("id", -1))][i] = {"by": int(c.get("by", -1)), "to": int(c.get("to", -1)),
 								"kind": str(c.get("kind", "hand")), "what": c.get("what", {}), "due": c.get("due"),
 								"state": str(c.get("state", "open"))}
+			"receipt":
+				Promises.apply_payment(clauses, d)
 			"kept", "breach", "missed":
 				var c = clauses.get(int(d.get("contract", -1)), {}).get(int(d.get("clause", -1)))
 				var kind := str(e.get("kind", ""))

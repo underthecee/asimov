@@ -1098,7 +1098,8 @@ func _slice_c_feed(evs: Array) -> void:
 			ledger_cue = {"text": str(last["text"]), "tone": str(last["tone"]), "born": Time.get_ticks_msec() / 1000.0}
 		if journal != null and not journal.visible:
 			for e in fresh_evs:
-				if str(e.get("kind", "")) in ["contract", "kept", "breach", "mended", "missed"] and ConvoStage.involves(e, me_id):
+				var payment: bool = e.get("kind") == "receipt" and e.get("data", {}).get("why") == "paid"
+				if (payment or e.get("kind") in ["contract", "kept", "breach", "mended", "missed"]) and ConvoStage.involves(e, me_id):
 					journal_unread = true
 					break
 		var lsnd := LedgerCue.sound_for(fresh_evs, me_id)
@@ -1915,7 +1916,7 @@ func _e_key() -> void:
 			stall.close()
 		# a deal goes to whoever a typed line would go to now: the nearest in earshot, or the one your line names
 		var to: int = int(aim_now.get("to", -1)) if str(aim_now.get("how", "")) == "say" else near_to
-		e_items = Game.items(client.view, near_to, names, to, roles, goods_tbl, not words_only, source_tbl)
+		e_items = Game.items(client.view, near_to, names, to, roles, goods_tbl, not words_only, source_tbl, client.me.get("role", ""))
 		if e_items.is_empty():
 			_chat_note("Nothing to pick up or use here." if words_only else "Nothing to pick up, hand over or use here.")
 		return

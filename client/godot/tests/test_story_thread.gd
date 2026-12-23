@@ -61,6 +61,17 @@ func _init() -> void:
 	t = thread(me, v, [], {5: true})
 	check(t["beat"] == 2 and t["beat_text"] == "Visit the market or strike a deal" and t["target_place"] == "market",
 			"after a talk, the market: " + str(t))
+	var market := base.duplicate()
+	market["place"] = "market"
+	check(thread(me, market, [], {5: true}, t).is_empty(), "still directing the player to the market on arrival")
+	var sale := {"tick": 25, "kind": "deal", "actor": 4, "data": {"from": 4, "to": 1, "ok": true}}
+	check(thread(me, base, [sale], {5: true}, t).is_empty(), "still asking for a deal after trading")
+	sale.data.ok = false
+	check(thread(me, base, [sale], {5: true}, t) == t, "a failed deal counted")
+	var visit := {"tick": 25, "kind": "arrive", "actor": 1, "data": {"place": "market"}}
+	check(thread(me, base, [visit], {5: true}, t).is_empty(), "sending the player back to the market")
+	visit.actor = 4
+	check(thread(me, base, [visit], {5: true}, t) == t, "someone else's visit counted")
 	var late := base.duplicate()
 	late["tick"] = DAY + 80
 	check(thread(me, late, [], {})["headline"] == "Afternoon in Aorangi", "13:20 isn't afternoon")

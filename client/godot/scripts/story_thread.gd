@@ -377,11 +377,26 @@ static func _shortage_good(cx: Dictionary, good: String) -> Dictionary:
 	return _thread("shortage:%s" % good, "shortage", head, 1, "Find %s at the market" % good, -1, "market")
 
 
+static func _visited_or_traded(cx: Dictionary) -> bool:
+	var today := int(cx["tick"]) - int(cx["tick"]) % int(cx["per_day"])
+	for e in cx["events"]:
+		if not e is Dictionary or int(e.get("tick", -1)) < today:
+			continue
+		var d: Dictionary = e.get("data", {}) if e.get("data") is Dictionary else {}
+		if e.get("kind") == "arrive" and e.get("actor") == cx["me_id"] and d.get("place") == "market":
+			return true
+		if e.get("kind") == "deal" and d.get("ok", false) and cx["me_id"] in [e.get("actor"), d.get("from"), d.get("to")]:
+			return true
+	return false
+
+
 static func _quiet(cx: Dictionary) -> Dictionary:
-	## Nothing pressing: say hello to someone, then go where the day's trade is. Named for the hour, not the dawn.
+	## Stop suggesting errands once the player has visited the market or traded today.
 	var mins := (int(cx["tick"]) % int(cx["per_day"])) * 1440 / int(cx["per_day"])
 	var head := "Morning in Aorangi" if mins < 720 else ("Afternoon in Aorangi" if mins < 1080 else "Evening in Aorangi")
 	if not cx["talked"].is_empty():
+		if cx["v"].get("place") == "market" or _visited_or_traded(cx):
+			return {}
 		return _thread("morning", "quiet_morning", head, 2, "Visit the market or strike a deal", -1, "market")
 	for p in cx["v"].get("present", []):
 		if p is Dictionary and not p.get("asleep", false) and int(p.get("id", -1)) != int(cx["me_id"]):

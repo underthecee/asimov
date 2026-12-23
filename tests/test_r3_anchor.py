@@ -168,3 +168,21 @@ def test_a_two_way_promise_booked_with_a_slot_its_line_doesnt_carry_is_a_breach(
         sim.step([])
     bad = promise_violations(sim.events, n)
     assert any("holds a slot its line doesn't carry" in b for b in bad), bad
+
+
+@pytest.mark.parametrize("delay", ["two days", "48 hours", "72 hours"])
+def test_future_visit_never_becomes_a_walk_right_now(delay):
+    line = f"Meet me in the woods in {delay}."
+    sim, me, t, _ = P.planning(P.Plans("woods", "a later day", line=line))
+    assert P.planned(sim, me, t) is None
+    reading, = (e for e in sim.events if e.kind == "mind_vow")
+    assert reading.data["unheld"] == "later_day"
+
+
+def test_relative_hours_keep_the_day_across_midnight():
+    for now in range(24):
+        for delay in (1, 4, 12, 23, 24, 36, 48, 72):
+            days, hour = divmod(now + delay, 24)
+            day = ("today", "tomorrow", "day after tomorrow", "another day")[days]
+            read = dict(where=NO_PLACE, day=day, hour=str(hour))
+            assert tw_anchor(read, f"I'll visit in {delay} hours", "A", "B", now) == (read, [])

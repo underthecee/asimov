@@ -158,7 +158,7 @@ static func overheard(lines: Array, spots: Dictionary, me: Vector2, me_id: int) 
 
 
 static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, roles := {}, tbl = null,
-		person_buttons := true, source_tbl := {}) -> Array:
+		person_buttons := true, source_tbl := {}, my_role := "") -> Array:
 	## The E list: the server's offer, cut to E_PERSON for the one beside you, the things in reach or in your
 	## hands, and E_HERE. Each {label, action, target[, thing]}. Nothing is added to the offer here. `deal_to`:
 	## whom a typed line would go to now (aim), offered a deal where the server lets you trade with them.
@@ -211,8 +211,13 @@ static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, 
 		if int(it["target"]) < 0 or int(it["target"]) == target:
 			out.append(it)
 	for it in menu:
+		if it["action"] == "work" and my_role in ["child", "elder"]:
+			continue  # Sim._act: no paid trade. Work at a source (work_at) is a separate offer.
 		if int(it["target"]) < 0 and it["action"] in E_HERE:
-			out.append({"label": Words.action_label(it["action"], ""), "action": it["action"], "target": -1})
+			var label := Words.action_label(it["action"], "")
+			if it["action"] == "buy_food" and int(v.get("food_price", 0)) > 0:
+				label = "Buy food · %d coin each" % int(v["food_price"])
+			out.append({"label": label, "action": it["action"], "target": -1})
 	return out.slice(0, 9)
 
 

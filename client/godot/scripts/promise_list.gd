@@ -67,7 +67,11 @@ static func by(c: Dictionary, tick: int) -> String:
 		var parts := []
 		if c.get("place") != null:
 			parts.append(str(PLACES.get(str(c["place"]), "at the %s" % str(c["place"]))))
-		parts.append("%s %s" % [TIMES[str(c["time"])], day] if TIMES.has(str(c.get("time", ""))) else day)
+		match c.get("tw"):
+			"hour": parts.append("at %s %s" % [hhmm(at), day])
+			"day": parts.append("some time " + day)
+			"soon": parts.append(when(c.get("due"), tick))
+			_: parts.append("%s %s" % [TIMES[str(c["time"])], day] if TIMES.has(str(c.get("time", ""))) else day)
 		return " ".join(parts)
 	return ("at the latest " if str(c.get("kind", "hand")) == "come" else "") + when(c.get("due"), tick)
 
@@ -129,6 +133,34 @@ static func summary(give: Dictionary, want: Dictionary, l, who: String, tick: in
 	return "Offer %s %s for %s." % [who, t[0], t[1]]
 
 
+static func apply_payment(book: Dictionary, d: Dictionary) -> void:
+	## Both the journal and the arrival card follow receipts. Never edit the original contract event.
+	if not d.get("ok", false) or d.get("why") != "paid" or d.get("action") not in ["give_food", "give_coin"]:
+		return
+	var ref: Array = d.get("toward", [])
+	if ref.size() != 2 or not book.has(int(ref[0])):
+		return
+	var clauses = book[int(ref[0])]
+	var i := int(ref[1])
+	if i < 0 or (not clauses.has(i) if clauses is Dictionary else i >= clauses.size()):
+		return
+	var c: Dictionary = clauses[i]
+	var good := str(d["action"]).trim_prefix("give_")
+	var n := int(d.get("pays", 0))
+	if c["state"] == "done" or n <= 0 or n > int(c["what"].get(good, 0)):
+		return
+	c["what"] = c["what"].duplicate()
+	c["what"][good] = int(c["what"][good]) - n
+	if c["what"][good] == 0:
+		c["what"].erase(good)
+
+
+static func payoff(mine: bool, who: String, what: String, late: bool) -> String:
+	## The closing event names the whole promise, not another transfer of those goods.
+	var debt := "Your debt to %s" % who if mine else "%s's debt to you" % who
+	return "%s (%s) was paid in full%s" % [debt, what, ", late" if late else ""]
+
+
 static func take(book: Dictionary, e: Dictionary, me_id: int) -> void:
 	## Follow one event into `book`: {contract's event id: [{by, to, what, due, state}]}, a clause each, for the
 	## contracts this body is part of. A clause's state: "open", "done", "broken" (and never made good). come-2: a
@@ -148,10 +180,12 @@ static func take(book: Dictionary, e: Dictionary, me_id: int) -> void:
 				clauses.append({"by": int(c["by"]), "to": int(c["to"]), "what": c.get("what", {}), "due": c.get("due"),
 						"state": str(c.get("state", "open")), "kind": str(c.get("kind", "hand")),
 						"said": str(d.get("said", ""))})  # come-2: a vow's words, as the villager said them
-				for k in ["at", "place", "time", "mine"]:  # plans-1, plan-hours; plans-2a: `mine`, the player's half
+				for k in ["at", "place", "time", "mine", "tw"]:  # plans-1, plan-hours; plans-2a: `mine`, the player's half
 					if c.get(k) != null:
 						clauses[-1][k] = c[k]
 			book[int(e["id"])] = clauses
+		"receipt":
+			apply_payment(book, d)
 		"kept", "breach", "missed", "mended":
 			var cid := int(d.get("contract", -1))
 			var i := int(d.get("clause", -1))
@@ -163,6 +197,9 @@ static func take(book: Dictionary, e: Dictionary, me_id: int) -> void:
 					c["state"] = "done"
 					c["ended"] = int(e.get("tick", 0))
 					c["end"] = str(e["kind"])
+					if d.has("payments"):
+						c["paid"] = true
+						c["what"] = d["gives"]
 					if int(d.get("alone", 0)) == 1:  # plans-1: it waited its hour at the place and nobody came
 						c["alone"] = 1
 				"breach":
@@ -199,7 +236,9 @@ static func lines(book: Dictionary, me_id: int, names: Dictionary, tick: int) ->
 			var come: bool = c["kind"] == "come"
 			var key := int(c["due"]) if c["due"] != null else 1 << 30
 			var said := str(c.get("said", "")).replace("[", "[lb]")  # a villager's words, never BBCode (as inhabit_ui's)
-			if c["state"] == "open" and int(c["by"]) == me_id:
+			if c["state"] != "done" and not come and what == "":
+				ended.append([tick, "Payment with %s awaiting confirmation." % who])
+			elif c["state"] == "open" and int(c["by"]) == me_id:
 				mine.append([key, "You owe %s %s %s." % [who, what, by(c, tick)]])
 			elif c["state"] == "open" and come and said != "":  # come-2: the time they named, in their words
 				theirs.append([key, "%s owes you %s, %s. They said: \"%s\"" % [first, what, by(c, tick), said]])
@@ -210,6 +249,10 @@ static func lines(book: Dictionary, me_id: int, names: Dictionary, tick: int) ->
 			elif c["state"] == "done" and int(c.get("ended", -DAY)) / DAY == tick / DAY:
 				var at := hhmm(int(c["ended"]))
 				var late: bool = c.get("end", "kept") == "mended"
+				if c.get("paid", false):
+					var summary := payoff(int(c["by"]) == me_id, who, what, late)
+					ended.append([int(c["ended"]), "[color=#80d080]%s at %s.[/color]" % [summary, at]])
+					continue
 				var line := ""
 				if int(c["by"]) == me_id:
 					line = ("You went to find %s" % who) if come else ("You handed %s %s" % [who, what])
@@ -258,7 +301,7 @@ static func due_soon(book: Dictionary, me_id: int, names: Dictionary, tick: int,
 				continue
 			var left := int(c["due"]) - tick
 			var key := "%d:%d:%d" % [int(cid), i, int(c["due"])]
-			if left < 0 or left > SOON or said.has(key):
+			if left < 0 or left > SOON or said.has(key) or goods(c).is_empty():
 				continue
 			said[key] = true
 			out.append([int(c["due"]), "[color=#e0b050]Due soon: you owe %s %s %s.[/color]" % [

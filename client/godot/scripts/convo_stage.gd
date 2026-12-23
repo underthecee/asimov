@@ -123,7 +123,7 @@ static func goods_events(events: Array, me: int, them: int) -> Array:
 
 
 static func ledger_receipts(events: Array, me: int, them: int) -> Array:
-	## P2: completed give, hand, ask-answer and settle receipts involving `me` and `them` (including Engine 98
+	## Failed offers and completed give, hand, ask-answer and settle receipts involving `me` and `them` (including Engine 98
 	## typed-act receipts), skipping `started`/non-terminal receipts and skipping a `settle` receipt on a tick
 	## that already has a `kept` or `mended` event with `them`.
 	var settled_ticks := {}
@@ -134,11 +134,8 @@ static func ledger_receipts(events: Array, me: int, them: int) -> Array:
 	for e in events:
 		if str(e.get("kind", "")) != "receipt" or not (involves(e, me) and involves(e, them)):
 			continue
-		var d: Dictionary = e.get("data", {}) if e.get("data") is Dictionary else {}
-		var act := str(d.get("action", ""))
-		if not (act in LedgerCue.LEDGER_RECEIPTS):
-			continue
-		if act == "settle" and settled_ticks.has(int(e.get("tick", -1))):
+		var d = e.get("data")
+		if not d is Dictionary or (d.get("action") == "settle" and settled_ticks.has(int(e.get("tick", -1)))):
 			continue
 		if LedgerCue.convo_receipt_line(e, me, {}) == "":
 			continue

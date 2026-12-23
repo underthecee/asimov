@@ -271,3 +271,23 @@ def test_a_wanting_villagers_answer_carries_what_it_means_to_do_and_a_both_villa
             assert f"# What I mean to do\n- {me['name']}: ask them about the well (set today at" in answers[0].prompt
         else:
             assert all("# What I mean to do" not in r.prompt for r in answers)
+
+
+def test_purchase_answer_keeps_the_same_aim_and_feelings_as_plain_talk():
+    aim = "return this favor tomorrow"
+
+    def turn(req):
+        life = req.view["life"]
+        return {"aim": aim, "aim_who": life["who_name"]} if life.get("kind") == "gift" else {}
+
+    mind = Turns(turn)
+    sim, me, t = played(mind=mind)
+    sim.state["stakes"]["talk"]["buy"] = 1
+    t["cognition"]["deliberation_threshold"] = 0
+    stepped(sim, [{"kind": "act", "action": "give_food", "target": t["id"]}], 3)
+    say(sim, t["id"], "May I buy one food?", move=None)
+    stepped(sim, n=2)
+    reply = mind.of("answer", t["id"])[-1]
+    assert reply.buy["answers"] == ["no"]
+    for prompt in (reply.prompt, reply.buy["prompt"]):
+        assert aim in prompt and "# How I feel" in prompt

@@ -20,7 +20,7 @@ from collections import defaultdict
 from .claims import COME, HEARSAY, RELAY, VOICE
 from .events import Event, write_jsonl
 from .memory import MEMORY_DAYS
-from .minds import ReplayMind
+from .minds import ReplayDivergence, ReplayMind
 from .params import generate_population
 from .sim import DEFAULT_STAKES, HOLD, MEET, TICKS_PER_DAY, Sim
 from .sim_living import living_stake
@@ -38,11 +38,10 @@ def _atomic_write(path: str, text: str):
 class Run:
     """A world running into a directory. Make one with start() or resume(), then advance() and finish()."""
 
-    def __init__(self, out: str, sim: Sim, player: dict, on_disk: int, hashed: int, snapshot_every: int,
+    def __init__(self, out: str, sim: Sim, player: dict, hashed: int, snapshot_every: int,
                  days: int | None = None):
         self.out, self.sim, self.player, self.snapshot_every = out, sim, player, snapshot_every
         self.days = days  # the world's planned length, from run.json
-        self.on_disk = on_disk  # events already in events.jsonl
         self.hashed = hashed    # events covered by self.sha, the running sha256 of the log
         self.sha = hashlib.sha256("".join(e.to_json() + "\n" for e in sim.events[:hashed]).encode())
         self.log = open(os.path.join(out, "events.jsonl"), "a")
@@ -81,10 +80,8 @@ class Run:
         for e in self.sim.events[self.hashed:]:
             line = e.to_json() + "\n"
             self.sha.update(line.encode())
-            if e.id >= self.on_disk:  # while resume re-runs the recorded tail, those lines are already there
-                self.log.write(line)
+            self.log.write(line)
         self.hashed = len(self.sim.events)
-        self.on_disk = max(self.on_disk, self.hashed)
         self.log.flush()  # a killed process loses at most the tick it was in
 
     def _snap_path(self, tick: int) -> str:
@@ -143,7 +140,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     of each remembered line as its clock line names days ("today", "yesterday", "Day N") and lists "# Earlier" in time
     order; a world without it is as before.
     `living`: living-1's stake, recorded in genesis: {"who": a number of villagers (0: everyone) or a
-    list of ids, "triggers": "self" or "clock"} (sim_living.living_stake); villagers with turns of their own. A world
+    list of ids, "triggers": "self", "clock", "both" or "wants"} (sim_living.living_stake); villagers with turns of their own. A world
     without it has none."""
     if free and not hold:
         raise ValueError("free is a part of the hold stake: start the world with hold too")
@@ -182,29 +179,24 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     if os.path.exists(os.path.join(out, "events.jsonl")):
         raise FileExistsError(f"{out} already holds a run; resume it or pick another directory")
     os.makedirs(out, exist_ok=True)
+    # Store each optional setting once. Only living needs the generated population to expand its input.
+    stakes = {"talk": talk or None, "things": things or None, "hold": hstake if hold else None,
+              "relay": stake if relay else None, "contracts": cstake if contracts else None,
+              "meet": MEET if meet else None, "goods": goods or None, "living": living,
+              "memory": MEMORY_DAYS if memory_days else None}
+    enabled = {k: v for k, v in stakes.items() if v is not None}
     cfg = {"seed": seed, "agents": agents, "order": order,
            "player": [[t, act] for t in sorted(player) for act in player[t]],
-           "days": days, "mind": mind_kind, "model": getattr(mind, "model", None), **({"talk": talk} if talk else {}),
-           **({"things": things} if things else {}), **({"hold": hstake} if hold else {}),
-           **({"relay": stake} if relay else {}), **({"contracts": cstake} if contracts else {}),
-           **({"meet": MEET} if meet else {}), **({"goods": goods} if goods else {}),
-           **({"living": living} if living is not None else {}), **({"memory": MEMORY_DAYS} if memory_days else {})}
+           "days": days, "mind": mind_kind, "model": getattr(mind, "model", None), **enabled}
     _atomic_write(os.path.join(out, "run.json"), json.dumps(cfg, indent=1))
     pop = None
-    if talk or things or hold or relay or contracts or meet or goods or living is not None or memory_days:
+    if enabled:
         pop = generate_population(seed, agents)
-        pop["stakes"] = {**json.loads(json.dumps(DEFAULT_STAKES)), **({"talk": dict(talk)} if talk else {}),
-                         **({"things": json.loads(json.dumps(things))} if things else {}),
-                         **({"hold": dict(hstake)} if hold else {}),
-                         **({"relay": json.loads(json.dumps(stake))} if relay else {}),
-                         **({"contracts": dict(cstake)} if contracts else {}),
-                         **({"meet": dict(MEET)} if meet else {}),
-                         **({"goods": json.loads(json.dumps(goods))} if goods else {}),
-                         **({"living": living_stake(pop, seed, living.get("who", 0), living.get("triggers", "self"), living.get("feel", True),
-                                                       bool(living.get("aim_on")))}
-                            if living is not None else {}),
-                         **({"memory": dict(MEMORY_DAYS)} if memory_days else {})}
-    run = Run(out, Sim(seed, agents, mind, genesis=pop, order=order, workers=workers), player, 0, 0, snapshot_every,
+        pop["stakes"] = {**DEFAULT_STAKES, **enabled}
+        if living is not None:
+            pop["stakes"]["living"] = living_stake(pop, seed, living.get("who", 0), living.get("triggers", "self"),
+                                                   living.get("feel", True), bool(living.get("aim_on")))
+    run = Run(out, Sim(seed, agents, mind, genesis=pop, order=order, workers=workers), player, 0, snapshot_every,
               days)
     run._append()
     run._snapshot()  # tick 0, so a run that dies on its first day still resumes
@@ -219,9 +211,6 @@ def resume(out: str, mind, workers: int = 1, snapshot_every: int = TICKS_PER_DAY
     if cfg.get("model") is not None and model != cfg["model"]:
         # One world, one mind: continuing a Qwen world with the stub would silently mix two minds.
         raise ValueError(f"{out} was run with mind {cfg['model']!r}; refusing to continue it with {model!r}")
-    if days is not None and days != cfg.get("days"):
-        cfg["days"] = days
-        _atomic_write(os.path.join(out, "run.json"), json.dumps(cfg, indent=1))
     player = defaultdict(list)
     for t, act in cfg["player"]:
         player[t].append(act)
@@ -239,15 +228,20 @@ def resume(out: str, mind, workers: int = 1, snapshot_every: int = TICKS_PER_DAY
         last = events[-1].tick
         while len(events) > n and events[-1].tick == last:
             events.pop()
-    with open(log_path, "r+b") as f:  # drop the torn line and the old end; keep the recorded tail
-        f.truncate(sum(len(l) + 1 for l in lines[:len(events)]))
+    # Validate the snapshot and replay the recorded tail before opening any world file for writing.
     tail_minds = [e for e in events[n:] if e.origin == "mind"]
     sim = Sim.restore(snap, events, ReplayMind(tail_minds), workers, expected=events)
-    run = Run(out, sim, player, len(events), n, snapshot_every, cfg.get("days"))
-    while len(sim.events) < len(events):
-        run._tick()
+    if n < len(events):
+        sim.run_until(events[-1].tick + 1, player)
+        if len(sim.events) != len(events):
+            raise ReplayDivergence(f"replay produced {len(sim.events)} events, log has {len(events)}")
     sim.expected, sim.mind = None, mind
-    return run
+    if days is not None and days != cfg.get("days"):
+        cfg["days"] = days
+        _atomic_write(os.path.join(out, "run.json"), json.dumps(cfg, indent=1))
+    with open(log_path, "r+b") as f:  # drop the torn line and the old end; keep the recorded tail
+        f.truncate(sum(len(l) + 1 for l in lines[:len(events)]))
+    return Run(out, sim, player, len(events), snapshot_every, cfg.get("days"))
 
 
 def _newest_valid_snapshot(out: str, lines: list[bytes]) -> tuple[dict, int]:

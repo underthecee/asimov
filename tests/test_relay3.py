@@ -471,7 +471,8 @@ def test_a_voiced_hearer_is_told_what_was_drawn_and_states_it_first(agree, state
     chat(sim, t, b, place=t["place"])
     stay(t["place"], t, b)
     assert of(sim.events[n:], "told") and len(of(sim.events[n:], "come")) == int(state == "yes")
-    assert sim.state["voice"][-1].get("come") == state
+    assert sim.state["voice"][-1].get("ask") == COME_ASK
+    assert sim._come_held(b, me["id"]) == state
     for _ in range(8):
         sim.step([])
         if mind.of("heard", b["id"]):
@@ -509,7 +510,8 @@ def test_a_turn_reads_what_holds_at_its_own_tick():
         o["cooldown_until"] = o["sleep_tick"] = sim.state["tick"] + 400
     chat(sim, t, b, place=t["place"])
     stay(t["place"], t, b)
-    assert sim.state["voice"][-1].get("come") == "no"
+    assert sim.state["voice"][-1].get("ask") == COME_ASK
+    assert sim._come_held(b, me["id"]) == "no"
     sim._come_lapse(b)  # the draw ends before the turn is said
     assert sim._come_held(b, me["id"]) is None
     for _ in range(8):
@@ -535,7 +537,7 @@ def test_a_turn_without_a_request_is_the_turn_it_was():
         o["cooldown_until"] = o["sleep_tick"] = sim.state["tick"] + 400
     chat(sim, t, b, place=t["place"])
     stay(t["place"], t, b)
-    assert "come" not in sim.state["voice"][-1]
+    assert "ask" not in sim.state["voice"][-1]
     for _ in range(8):
         sim.step([])
         if mind.of("heard", b["id"]):
@@ -640,3 +642,73 @@ def test_the_launchers_flag_goes_with_relay_and_only_to_a_new_world(tmp_path, mo
     assert "come" not in serve.stakes["relay"]  # only its flag or the preset sets it
     live.main(["--out", str(tmp_path / "sb"), "--no-warm-up", "--agents", "8", "--sandbox"])
     assert serve.stakes["relay"]["come"] == C  # part of the preset since 2026-12-08
+
+
+def private_visit(answer, workers=1):
+    """Same three people, line and delivery from ordinary genesis. Only the hearer's private answer changes."""
+    from asiimov.sim_living import living_stake
+
+    class Visitor(Asks):
+        def decide(self, req):
+            reply = super().decide(req)
+            if req.kind == "decide" and req.view["decide"]["move"] == COME_ASK:
+                assert "come find me" not in req.prompt and "is here with you" not in req.prompt
+                return MindReply(answer, self.model, {"temperature": 0}, "stop")
+            return reply
+
+    pop = generate_population(5, 40)
+    pop["stakes"] = {**stakes(come=C, voice=dict(VOICE)), "living": living_stake(pop, 5, 0, "wants")}
+    sim = Sim(5, 40, Visitor("Neis Rosa"), genesis=pop, workers=workers)
+    sim.run_until(72)
+    sim.step([{"kind": "possess", "agent": 0}])
+    sim.step([{"kind": "act", "action": "say", "text": "Tell Neis Rosa to come find me.", "target": 1}])
+    check = Checker(sim)
+    while sim.state["tick"] < 93:
+        assert not check.step([])
+    return sim
+
+
+def finished_visit(answer, workers=1):
+    sim = private_visit(answer, workers)
+    sim.finish()
+    assert replay(sim.events).state_hash() == sim.state_hash()
+    return sim
+
+
+@pytest.mark.parametrize("answer,held", [('{"answer":"yes"}', "yes"), ('{"answer":"no"}', "no"), ("{}", None)])
+def test_private_visit_requires_the_recipient_to_choose(answer, held):
+    sim = finished_visit(answer)
+    told, = of(sim.events, "told")
+    decision, = [e for e in of(sim.events, "mind_decide") if e.data["move"] == COME_ASK]
+    assert decision.parents == [told.id] and decision.actor == told.data["to"] == 2
+    assert decision.mind["raw_output"] == answer
+    if held != "yes":
+        assert sim._come_held(sim.state["agents"][2], 0) == held
+        assert not of(sim.events, *COME_KINDS)
+        return
+    come, = of(sim.events, "come")
+    came, = of(sim.events, "came")
+    assert come.parents == [told.id, decision.id] and "roll" not in come.data
+    assert came.parents[-1] == come.id and came.data == {"to": 0, "via": 1}
+    assert sim.events == finished_visit(answer, workers=4).events
+    decision.mind["raw_output"] = '{"answer":"no"}'
+    assert come_violations(sim.events)
+
+
+def test_private_visit_remembers_the_encounter_after_a_night_and_restart():
+    sim = private_visit('{"answer":"yes"}')
+    assert of(sim.events, "came")
+    before = sim.snapshot()
+    for action, fact in (("give_coin", "gave you a gift"), ("steal", "robbed you")):
+        branch = Sim.restore(before, sim.events, sim.mind)
+        branch.step([{"kind": "act", "action": action, "target": 2}])
+        branch.run_until(TICKS_PER_DAY)
+        mind = Asks("Neis Rosa")
+        branch = Sim.restore(json.loads(json.dumps(branch.snapshot())), branch.events, mind)
+        branch.run_until(195)
+        branch.step([{"kind": "act", "action": "say", "text": "Tell Neis Rosa to come find me.", "target": 8}])
+        branch.run_until(240)
+        req, = [r for r in mind.of("decide", 2) if r.view["decide"]["move"] == COME_ASK]
+        assert f"Rotaro Vovo {fact} (yesterday)" in req.prompt
+        branch.finish()
+        assert replay(branch.events).state_hash() == branch.state_hash()

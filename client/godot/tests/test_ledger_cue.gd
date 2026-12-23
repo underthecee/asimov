@@ -4,6 +4,8 @@
 # receipts — including Engine 98 typed-act receipts). Pure functions over events and viewport rects.
 extends SceneTree
 
+const Card := preload("res://scripts/onboard_card.gd")
+const Promises := preload("res://scripts/promise_list.gd")
 const LedgerCue := preload("res://scripts/ledger_cue.gd")
 const ConvoStage := preload("res://scripts/convo_stage.gd")
 
@@ -27,7 +29,55 @@ func cue(evs: Array, kinds := {}) -> Array:
 	return out
 
 
+func test_payments() -> void:
+	var contract := {"id": 12, "tick": 30, "kind": "contract", "actor": 4, "data": {"parties": [4, 1], "clauses": [
+		{"by": 1, "to": 4, "what": {"coin": 7}, "due": 108},
+		{"by": 4, "to": 1, "what": {"food": 1, "coin": 5}, "due": 72}]}}
+	# The incoming food count is stripped. Only the portion paid toward the promise is known.
+	var food := {"id": 13, "tick": 31, "kind": "receipt", "actor": 4, "data": {"action": "give_food", "to": 1,
+			"ok": true, "why": "paid", "toward": [12, 1], "pays": 1}}
+	var coin := {"id": 14, "tick": 32, "kind": "receipt", "actor": 4, "data": {"action": "give_coin", "to": 1,
+			"ok": true, "why": "paid", "toward": [12, 1], "coin": 3, "pays": 3}}
+	var events := [contract, food, coin]
+	var book := {}
+	for e in events:
+		Promises.take(book, e, 1)
+	check(book[12][1].what == {"coin": 2} and book[12][0].what == {"coin": 7}, "wrong clause balance")
+	check(Card.stakes(events, 1).owed[0].what == {"coin": 2}, "objective still shows original debt")
+	check(contract.data.clauses[1].what == {"food": 1, "coin": 5}, "mutated source event")
+	check(ConvoStage.ledger_receipts(events, 1, 4) == [food, coin], "payments missing in conversation")
+	var line := LedgerCue.convo_receipt_line(food, 1, NAMES)
+	check("paid you 1 food" in line and "gift" not in line, "unknown surplus invented or payment missing: " + line)
+	check("paid you 3 coin" in LedgerCue.Words.goods_line(coin, {"id": 1}, NAMES), "payment missing in goods feed")
+	var breach := {"id": 15, "tick": 72, "kind": "breach", "actor": 4, "data": {"contract": 12, "clause": 1, "to": 1,
+			"owed": {"food": 1, "coin": 5}}}
+	var gift := coin.duplicate(true)
+	gift.data = {"action": "give_coin", "ok": true, "to": 1, "why": "gave", "coin": 2}
+	Promises.take(book, gift, 1)
+	check(book[12][1].what == {"coin": 2}, "ordinary gift repaid a debt")
+	Promises.take(book, breach, 1)
+	check("2 coin is still owed" in str(Promises.lines(book, 1, NAMES, 72)), "breach reset prior payments")
+	var last := coin.duplicate(true)
+	last.id = 16
+	last.tick = 74
+	last.data.pays = 2
+	Promises.take(book, last, 1)
+	line = LedgerCue.convo_receipt_line(last, 1, NAMES)
+	check("paid you 2 coin" in line and "1 coin" in line and "gift" in line, "wrong surplus: " + line)
+	check(book[12][1].state == "broken" and "awaiting confirmation" in str(Promises.lines(book, 1, NAMES, 74)),
+			"receipt closed promise before confirmation")
+	var closed := {"id": 17, "tick": 74, "kind": "mended", "actor": 4, "data": {"contract": 12, "clause": 1,
+			"to": 1, "gives": {"food": 1, "coin": 5}, "payments": [13, 14, 16], "breach": 15}}
+	Promises.take(book, closed, 1)
+	check("paid in full" in str(Promises.lines(book, 1, NAMES, 74)), "journal missed payoff")
+	for kind in ["kept", "mended"]:
+		closed.kind = kind
+		check("paid in full" in LedgerCue.Words.describe(closed, {"id": 1}, NAMES)
+				and "paid in full" in str(cue([closed])), "confirmation described as another transfer")
+
+
 func _init() -> void:
+	test_payments()
 	# 1. Contract created: you owe, they owe, visit, and bystander ignored.
 	var c_owe := {"id": 10, "tick": 30, "kind": "contract", "actor": 1, "data": {"parties": [1, 4], "clauses": [
 		{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 3}, "due": 108, "state": "open"}]}}
@@ -45,6 +95,20 @@ func _init() -> void:
 		{"by": 5, "to": 1, "kind": "come", "what": {}, "due": DAY + 108, "state": "open"}]}}
 	r = cue([c_visit])
 	check(r.size() == 1 and "Bo owes you a visit" in r[0]["text"], "contract visit: " + str(r))
+	var planned := c_visit.duplicate(true)
+	var clause: Dictionary = planned.data.clauses[0]
+	clause.merge({"at": 108, "place": "woods", "time": "dusk", "due": 114}, true)
+	check("in the woods at dusk today" in cue([planned])[0].text, "cue used expiry instead of meeting")
+	clause.erase("time")
+	for window in ["hour", "day", "soon"]:
+		clause.tw = window
+		clause.due = DAY + 130 if window == "soon" else 114
+		var book := {}
+		LedgerCue.Promises.take(book, planned, 1)
+		var words := LedgerCue.Promises.by(book[12][0], 30)
+		var expected := {"hour": "at 18:00 today", "day": "some time today", "soon": "by bedtime tomorrow"}
+		check(words == "in the woods " + expected[window] and words in cue([planned])[0].text, "wrong window: " + words)
+
 
 	var c_other := {"id": 13, "tick": 30, "kind": "contract", "actor": 4, "data": {"parties": [4, 5], "clauses": [
 		{"by": 4, "to": 5, "kind": "hand", "what": {"food": 1}, "due": 72, "state": "open"}]}}
@@ -145,6 +209,13 @@ func _init() -> void:
 	var offer_gift := {"id": 31, "tick": 97, "kind": "deal", "actor": 4, "data": {"move": "offer", "from": 1, "to": 4, "gives": {"coin": 2}, "gets": {}, "ok": true}}
 	r = cue([offer_gift])
 	check(r.size() == 1 and r[0]["text"] == "Gave Ari 2 coin", "offer gift: " + str(r))
+
+	var refused := {"kind": "receipt", "actor": 1, "data": {"action": "offer", "to": 4, "ok": false, "why": "no use for it"}}
+	check(ConvoStage.ledger_receipts([refused], 1, 4) == [refused], "show failed offer in conversation")
+	check("no use for it" in LedgerCue.convo_receipt_line(refused, 1, NAMES), "show the offer failure reason")
+	check(ConvoStage.ledger_receipts([refused], 1, 5).is_empty(), "offer leaked into another conversation")
+	refused.data.ok = true
+	check(ConvoStage.ledger_receipts([refused], 1, 4).is_empty(), "successful offer already has a deal line")
 
 	# 5. ConvoStage.ledger_receipts keeps give/yes-no receipts in thread and skips started + duplicate settle.
 	var conv_evs := [mended, settle_rcpt, g_started_coin, g_coin, agree, no_coin, other_rcpt]

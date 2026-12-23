@@ -213,8 +213,8 @@ def mood_words(m: int) -> str:
             else "You feel good." if m < 300 else "You feel very good.")
 
 
-def trust_words(t: int | None) -> str:
-    return ("You have no reason yet to trust them or not." if t is None else "You don't trust them." if t <= -300
+def trust_words(t: int) -> str:
+    return ("You don't trust them." if t <= -300
             else "You are not sure you can count on them." if t < 0 else "You trust them a little." if t < 300
             else "You trust them.")
 
@@ -667,7 +667,7 @@ class Living:
                     self._feel_move(a, "known", y, 1, e.kind, e.id)
         st["living_seen"] = len(self.events)
 
-    def _feel_block(self, a: dict, who) -> str:
+    def _feel_block(self, a: dict, who, private: bool = False) -> str:
         """ "# How I feel": about `who` (warmth from affinity, trust, the days they talked, up to two causes with
         their time), then the mood. Empty where nothing is kept."""
         if not self._feels(a):
@@ -678,11 +678,18 @@ class Living:
                 continue
             o, k = self.state["agents"][w], str(w)
             rel = a["relationships"].get(k, {})
-            lines.append(f"About {o['name']}: {warmth_words(rel.get('affinity', 0))} "
-                         f"{trust_words(lf['trust'].get(k))} {known_words(lf['known'].get(k, 0))}")
+            # No promise history says nothing about other reasons to trust or distrust someone.
+            trust = trust_words(lf["trust"][k]) + " " if k in lf["trust"] else ""
+            lines.append(f"About {o['name']}: {warmth_words(rel.get('affinity', 0))} {trust}{known_words(lf['known'].get(k, 0))}")
             from .sim import OCCASIONS
-            cs = [f"{OCCASIONS[w].format(who=o['name'], detail=d)} ({when_words(t, self.state['tick'])})"
-                  for t, w, _, d in lf["causes"].get(k, [])]
+            cs = []
+            for tick, why, _, detail in lf["causes"].get(k, []):
+                if private:  # Only closed event categories enter consent, never the stored text.
+                    if why not in MOOD_BY:
+                        continue
+                    detail = "a gift" if why == "gift" else "payment"
+                fact = OCCASIONS[why].format(who=o["name"], detail=detail)
+                cs.append(f"{fact} ({when_words(tick, self.state['tick'])})")
             if cs:
                 lines.append("Why: " + "; ".join(cs) + ".")
         lines.append(mood_words(lf["mood"]))
@@ -1174,6 +1181,12 @@ class Living:
                 a["life"]["triggers"] = (a["life"]["triggers"] + [ctx["fired"]])[-self._life()["waits"]:]
             return self._receipt(a, eid, "turn", False, "spoken to first",
                                  extra={"kept": ctx["fired"]["event"]} if ctx["fired"] is not None else None)
+        self._turn_act(a, eid, out, ctx)
+        if "promise" in ctx:
+            # A settlement on this turn already kept its clause. Only a still-open promise needs a decision.
+            self._keep_reply(a, eid, ctx["promise"], out.get("keep"))
+
+    def _turn_act(self, a: dict, eid: int, out: dict, ctx: dict):
         name = lambda k: out[k] if isinstance(out.get(k), str) else None  # noqa: E731
         if self._self_set(a) and out.get("wait_for") in WAITS:
             tr = self._trigger(a, out["wait_for"], ctx["people"].get(name("wait_who")), out.get("wait_do"), eid)
@@ -1182,8 +1195,6 @@ class Living:
         if self._wanting(a):  # mind-wants: an intention set, changed or ended in the turn's own words
             self._aim_reply(a, eid, ctx["people"].get(name("aim_who")), out.get("aim"), out.get("aim_on"),
                             ctx.get("aim_on"))
-        if "promise" in ctx:  # Phase 4 step 1: whether it keeps the promise the turn is about, in its own reply
-            self._keep_reply(a, eid, ctx["promise"], out.get("keep"))
         says, action = out.get("say"), out.get("action")
         says = says if isinstance(says, str) and says.strip() else None
         target = ctx["people"].get(name("target"))

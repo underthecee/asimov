@@ -224,3 +224,30 @@ def test_resume_refuses_a_different_mind(tmp_path):
     with pytest.raises(ValueError, match="refusing to continue"):
         persist.resume(out, NoisyMind())
     assert persist.resume(out, StubMind()).days == 2
+
+
+@pytest.mark.parametrize("fault", ["engine", "state", "tail"])
+def test_failed_resume_leaves_world_untouched(tmp_path, fault):
+    full_run(tmp_path, StubMind(), end=80)
+    last = tmp_path / "snapshots" / "00000080.json"
+    if fault == "tail":
+        last.unlink()  # force replay from tick 50
+        events = log_bytes(tmp_path).splitlines()
+        row = json.loads(events[-2])
+        row["data"]["unexpected"] = True
+        events[-2] = json.dumps(row).encode()
+        (tmp_path / "events.jsonl").write_bytes(b"\n".join(events) + b"\n")
+        error = ReplayDivergence
+    else:
+        snap = json.loads(last.read_text())
+        snap["engine" if fault == "engine" else "hash"] = "bad"
+        last.write_text(json.dumps(snap))
+        error = ValueError
+
+    def files():
+        return {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+
+    before = files()
+    with pytest.raises(error):
+        persist.resume(str(tmp_path), StubMind(), snapshot_every=10, days=4)
+    assert files() == before

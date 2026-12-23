@@ -457,7 +457,7 @@ def plan_anchor(out, line: str, says: str, hour_now: int, day_now: int | None = 
     if not isinstance(out, dict):
         return out, []
     text, held, unsaid = f"{line}\n{says}", dict(out), []
-    if out.get("day") in ("tomorrow", PLAN_LATER) and not day_carried(out["day"], text, day_now):
+    if out.get("day") in ("tomorrow", PLAN_LATER) and not day_carried(out["day"], text, day_now, hour_now):
         held["day"] = "today"
         unsaid.append("day")
     time = out.get("time")

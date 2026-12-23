@@ -1,5 +1,5 @@
 # Headless, against a running live server started paused (python -m asiimov.live --paused):
-#   godot --headless --path client/godot --script res://tests/test_inhabit.gd -- ws://127.0.0.1:8765/ AGENT [ticks]
+#   godot --headless --path client/godot --script res://tests/test_inhabit.gd -- ws://127.0.0.1:8765/ AGENT [ticks] [--living]
 # Bar 6 (plan/player-body-spec.md): one client inhabits villager AGENT, a god client steps the world. Every few
 # ticks the inhabitant presses a button from its menu, which comes from the server's offer, and the test
 # checks each applied act's receipt arrives in the inhabitant's own stream, citing the act event the ack
@@ -11,7 +11,8 @@ const WorldModel := preload("res://scripts/world_model.gd")
 const Words := preload("res://scripts/inhabit_ui.gd")
 const Plan := preload("res://scripts/plan_queue.gd")
 const VIEW_KEYS := ["tick", "place", "route", "pos", "activity", "asleep", "hunger", "food", "coin", "plan",
-		"recent", "present", "kin", "market_food", "occasion", "offer", "cooldown_until", "food_price", "intent", "asks", "seen"]
+		"recent", "present", "kin", "market_food", "occasion", "offer", "cooldown_until", "food_price", "intent", "asks", "seen",
+		"things", "carried", "goods", "need", "half_pace", "sick", "prices", "stall", "sources", "work", "wear"]
 
 var god := LiveClient.new()
 var me := LiveClient.new()
@@ -21,6 +22,7 @@ var pressed := []       # intent ids sent
 var buttons := 0
 var started := 0
 var done := false
+var living := "--living" in OS.get_cmdline_user_args()
 var heard_n := 0        # `heard` messages: words spoken near the villager (readable-world E2/C3)
 
 
@@ -303,7 +305,8 @@ func _init() -> void:
 		printerr("aipt1 words: %s | %s" % [mind, lost])
 		quit(1)
 		return
-	me.heard.connect(func(m): heard_n += 1)
+	if not living:
+		me.heard.connect(func(m): heard_n += 1)
 	var a := OS.get_cmdline_user_args()
 	if a.size() > 2:
 		want_ticks = int(a[2])
@@ -331,6 +334,8 @@ func _on_tick(m: Dictionary) -> void:
 	var menu := LiveClient.menu(v)
 	var want := 0
 	for action in v["offer"]:
+		if action in LiveClient.VerbWords.THING_ACTS or action in LiveClient.GOOD_ACTS or action in LiveClient.NON_PERSON_OFFER:
+			continue  # item and work menus, plus the table of goods per seller
 		want += maxi(1, v["offer"][action].size())
 	if menu.size() != want:
 		_fail("menu has %d buttons for an offer of %d" % [menu.size(), want])
@@ -400,6 +405,9 @@ func _process(_delta: float) -> bool:
 		for e in me.seen_events:
 			var line := Words.describe(e, me.me, names)
 			worded += int(line != "")
+			# Living villagers speak directly. A distant speaker without audible words does not count.
+			if living and e.kind == "voiced" and e.data.get("says", "") != "" and line != "":
+				heard_n += 1
 			if e["kind"] == "receipt" and int(e["actor"]) == me.agent and line == "" and not e["data"]["ok"]:
 				_fail("a refused act has no words: %s" % e)
 		if done:
@@ -410,7 +418,7 @@ func _process(_delta: float) -> bool:
 		if applied < 20 or receipted != applied or buttons == 0:  # an ack follows the tick that carries its receipt
 			_fail("%d acts sent, %d applied, %d with receipts, %d buttons shown" % [pressed.size(), applied, receipted, buttons])
 			return true
-		if heard_n == 0:  # the runner's default narrator (a template with no model) speaks for what it witnessed
+		if heard_n == 0:
 			_fail("heard nothing said near villager %d in %d ticks" % [me.agent, seen])
 			return true
 		print("inhabited villager %d for %d ticks: %d buttons shown, %d acts applied, %d with receipts, %d heard"

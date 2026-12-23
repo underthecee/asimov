@@ -74,6 +74,35 @@ def test_a_wanting_villager_decides_its_promises_on_its_own_turn_and_the_log_say
     assert cause_violations(back.events) == []
 
 
+def test_a_turn_decides_only_a_promise_it_did_not_already_settle(tmp_path):
+    sim = checked(village(seed=1), 2)
+    sim.finish()
+    ev = through_json(sim, tmp_path).events
+    choices = {e.parents[-1]: e for e in ev if e.kind == "resolved" and e.data["cause"] == "chose"}
+    seen = set()
+    for receipt in ev:
+        if receipt.kind != "receipt" or receipt.data["action"] != "settle":
+            continue
+        turn = ev[receipt.parents[0]]
+        trigger = ev[turn.parents[0]]
+        if trigger.kind != "trigger" or trigger.data.get("kind") != PROMISE:
+            continue
+        ask = ev[trigger.parents[0]]
+        keep = json.loads(turn.mind["raw_output"])["keep"]
+        if receipt.data["ok"]:
+            paid = ev[receipt.parents[1]]
+            if all(paid.data[k] == ask.data[k] for k in ("contract", "clause")):
+                assert turn.id not in choices
+                seen.add(keep)
+                continue
+            seen.add("other debt")
+        else:
+            seen.add("failed")
+        decision = choices[turn.id]
+        assert ask.id in decision.parents and decision.data["keeps"] == int(keep == "yes")
+    assert seen == {"yes", "no", "other debt", "failed"}
+
+
 def test_its_turn_about_a_promise_asks_whether_it_keeps_it_and_no_other_turn_does():
     mind = Turns()
     sim = village(mind=mind)
@@ -187,6 +216,15 @@ def test_the_checker_holds_every_decision_to_its_cause():
         out = list(ev)
         out[e.id] = dataclasses.replace(e, **kw)
         return cause_violations(out)
+
+    # A choice and payment from the same turn cannot both decide its clause, in either event order.
+    paid = dataclasses.replace(chose, kind="kept", data={k: chose.data[k] for k in ("contract", "clause", "to")},
+                               parents=[chose.data["contract"], chose.parents[-1]])
+    for first, second in ((chose, paid), (paid, chose)):
+        assert cause_violations(ev[:chose.id] + [first, dataclasses.replace(second, id=chose.id + 1)])
+
+    repeated = dataclasses.replace(ev[chose.parents[1]], id=chose.id + 1)
+    assert cause_violations(ev[:chose.id] + [paid, repeated])
 
     assert swapped(chose, parents=chose.parents[:2])  # a choice no turn of its own made
     assert swapped(chose, data={**chose.data, "cause": "maybe"})

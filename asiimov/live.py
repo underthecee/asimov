@@ -1482,9 +1482,9 @@ def main(argv=None):
                          "answers in a line. You hear what is said within your reach. Part of --sandbox")
     ap.add_argument("--relay-come", action="store_true",
                     help="relay-3, a new world only, with --relay: a message you ask a villager to pass on may ask "
-                         "the one it is for to come to you. The world draws on their nature whether they do; one "
-                         "who will comes to find you in their free time, and the feed says so. Part of "
-                         "--sandbox")
+                         "the recipient to come find you. With private consent, living villagers under "
+                         "--living-triggers wants choose for themselves. Others use a roll based on their nature. "
+                         "Part of --sandbox")
     ap.add_argument("--contracts", action="store_true",
                     help="contract-1, a new world only: an offer may carry a promise (`later`: what each side hands "
                          "over by noon or dusk of a day). The world holds it: a villager comes to hand over what it "

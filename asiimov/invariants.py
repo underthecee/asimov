@@ -1644,6 +1644,12 @@ def cause_violations(events: list[Event], start: int = 0, carry: dict | None = N
             if not ok:
                 bad = f"a promise decided as the log doesn't give: {d}"
             decided[key] = e
+        elif e.kind == "kept" and on:
+            key = (d.get("contract"), d.get("clause"))
+            asked[key] = None  # a kept clause can neither be asked again nor answered by a turn
+            r = decided.get(key)
+            if r is not None and r.data.get("cause") == "chose" and r.parents and r.parents[-1] in e.parents:
+                bad = "a turn both decided and kept the same clause"
         elif e.kind == "breach" and on and d.get("why") == "wouldn't":
             key = (d.get("contract"), d.get("clause"))
             con = events[key[0]] if isinstance(key[0], int) and 0 <= key[0] < e.id else None
@@ -1908,7 +1914,7 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
 
 def come_violations(events: list[Event], start: int = 0) -> list[str]:
     """relay-3, from the log alone: a `come` follows a `told` that delivered a tell holding the request, to the one
-    who now says yes, for the one who asked, on a roll under its limit, and once for a line and a hearer; a
+    who now says yes, for the one who asked, by private yes or a roll under its limit, once per line and hearer; a
     `come_due`, a `came` and a `come_lapsed` belong to an open `come` of the same villager; a `came` ends the
     errand that reached; a `come_lapsed` comes a day or more after the yes; and a body a player holds walks no such
     errand: none sets off in it, and one under way when the player took it ends in no `came` within IDLE_TICKS of
@@ -1932,9 +1938,18 @@ def come_violations(events: list[Event], start: int = 0) -> list[str]:
             told = events[e.parents[0]] if e.parents else None
             tell = events[told.parents[-1]] if told is not None and told.kind == "told" and told.parents else None
             ok = (tell is not None and tell.kind == "tell" and tell.data.get("ask") == COME_ASK
-                  and told.data["to"] == e.actor and tell.data["for"] == d["to"] != e.actor
-                  and type(d["roll"]) is int and type(d["limit"]) is int and 0 <= d["roll"] < d["limit"] <= 1000)
-            if not ok or any(x.kind == "come" and x.data["stream"] == d["stream"] for x in events[:e.id]):
+                  and told.data["to"] == e.actor and tell.data["for"] == d["to"] != e.actor)
+            if len(e.parents) == 2:
+                choice = events[e.parents[1]]
+                ok = (ok and set(d) == {"to"} and choice.kind == "mind_decide" and choice.actor == e.actor
+                      and choice.parents == [told.id] and choice.tick == e.tick == told.tick
+                      and choice.data.get("move") == COME_ASK and choice.data.get("with") == d["to"]
+                      and _field(choice, "answer") == "yes")
+            else:
+                ok = (ok and len(e.parents) == 1 and type(d.get("roll")) is int and type(d.get("limit")) is int
+                      and 0 <= d["roll"] < d["limit"] <= 1000 and d.get("stream") == f"come:{told.data['claim']}:{e.actor}")
+            if not ok or any(x.kind == "come" and x.actor == e.actor and events[x.parents[0]].data["claim"] == told.data["claim"]
+                             for x in events[:e.id]):
                 out.append(f"event {e.id}: come {d}" + ("" if ok else f" on {told and told.kind}"))
         elif e.kind in ("come_due", "came", "come_lapsed"):
             c = events[e.parents[-1 if e.kind == "came" else 0]] if e.parents else None
@@ -2054,7 +2069,7 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
                     and not ev.data.get("apart")):
                 out.append(f"voice entry {q}")
             continue
-        if not (set(q) - {"come"} == {"k", "by", "to", "origin", "event"} and q.get("come", "yes") in ("yes", "no")
+        if not (set(q) - {"ask"} == {"k", "by", "to", "origin", "event"} and q.get("ask", COME_ASK) == COME_ASK
                 and q["k"] in ("pass", "heard") and who(q["by"])
                 and who(q["to"]) and q["by"] != q["to"] and 0 <= q["origin"] < q["event"] < len(events)
                 and events[q["event"]].kind in (("voiced",) if q["k"] == "heard" else ("talk", "told"))
