@@ -8,6 +8,7 @@ kill_timeout = "25s"
 
 [env]
   ASIIMOV_AGENTS = "25"
+  ASIIMOV_ALLOW_NO_INVITE = "1"
   ASIIMOV_CORE_V2 = "1"
   ASIIMOV_DIGEST = "/data/world-v3.digest.md"
   ASIIMOV_DIGESTS_DIR = "/data/digests-v3"
